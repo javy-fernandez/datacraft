@@ -290,6 +290,8 @@ struct Persisted {
     backups: Vec<crate::db::backup::BackupRecord>,
     restores: Vec<crate::db::restore::RestoreRecord>,
     object_layout: crate::ui::object_browser::ObjectLayout,
+    /// Groups of connections in the explorer and its A–Z order.
+    connection_layout: crate::ui::explorer::ConnectionLayout,
     save_on_row_change: bool,
     /// Islands Dark theme (Islands Light by default). Replaces the old `dark` (Darcula).
     islands_dark: bool,
@@ -321,6 +323,7 @@ impl Default for Persisted {
             object_organizations: Vec::new(),
             backups: Vec::new(),
             restores: Vec::new(),
+            connection_layout: Default::default(),
             object_layout: crate::ui::object_browser::ObjectLayout::default(),
             save_on_row_change: false,
             islands_dark: false,
@@ -499,6 +502,7 @@ impl DataCraftApp {
                 let mut explorer = ExplorerState::default();
                 explorer.backups = persisted.backups;
                 explorer.restores = persisted.restores;
+                explorer.layout = persisted.connection_layout;
                 explorer
             },
             backup: None,
@@ -2544,6 +2548,9 @@ impl DataCraftApp {
                         let mut cfg = c.cfg.clone();
                         cfg.id = self.next_conn_id();
                         cfg.name = trf("{name} (copy)", &[("name", &cfg.name)]);
+                        // The copy goes into the original's group.
+                        let group = self.explorer.layout.group_of(id).map(str::to_string);
+                        self.explorer.layout.assign(cfg.id, group.as_deref());
                         config::store_secrets(&cfg);
                         self.conns.push(ConnState::new(cfg));
                         self.persist_connections();
@@ -3995,6 +4002,7 @@ impl DataCraftApp {
             || self.session_monitors.iter().any(|m| m.confirming())
             || self.object_browser.schema_search.open
             || self.object_browser.has_dialog()
+            || self.explorer.has_dialog()
             || self.dialog.is_some()
             || self.confirm_delete.is_some()
             || self.confirm_analyze.is_some()
@@ -6793,6 +6801,12 @@ impl eframe::App for DataCraftApp {
                 .cloned()
                 .collect(),
             object_layout: self.object_browser.layout,
+            connection_layout: {
+                let mut layout = self.explorer.layout.clone();
+                let ids: Vec<u64> = self.conns.iter().map(|c| c.cfg.id).collect();
+                layout.retain_connections(&ids);
+                layout
+            },
             save_on_row_change: self.save_on_row_change,
             islands_dark: self.dark,
             font_size: self.font_size,

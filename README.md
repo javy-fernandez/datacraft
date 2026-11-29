@@ -48,6 +48,8 @@ DataCraft starts on an empty **Objects** workspace. Saved query and table tabs r
 
 The Database Explorer loads databases and schemas as you expand them. Object folders start collapsed, so large connections stay manageable.
 
+Connections can be organized into local groups: **⋮ → New Group…** or **Move to Group** in a connection's menu, or drag a connection onto a group (and below the list to take it out). **⋮ → Sort Connections by Name (A–Z)** sorts groups and connections ignoring case. Groups, their collapsed state and the order are remembered; deleting a group keeps its connections.
+
 Use **List** for catalog statistics or **Grid** for compact names arranged from top to bottom. Select an object to inspect its columns, storage information and engine-provided timestamps. Unavailable metadata is shown explicitly; exact row counts are fetched on request.
 
 <table>

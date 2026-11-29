@@ -12,8 +12,11 @@ use crate::worker::ConnId;
 use egui::{FontId, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use std::collections::HashSet;
 
+mod conn_groups;
 mod table_structure;
 use crate::db::table_structure::Group;
+pub use conn_groups::ConnectionLayout;
+use conn_groups::Entry;
 
 #[derive(Default)]
 pub struct ExplorerState {
@@ -38,7 +41,25 @@ pub struct ExplorerState {
     row_width: f32,
     /// Width needed by the longest row drawn in this frame (horizontal scroll).
     widest_row: f32,
+    /// Groups of connections and the A–Z order, saved with the UI state.
+    pub layout: ConnectionLayout,
+    /// Extra indentation of the rows being drawn (connections inside a group).
+    depth_offset: usize,
+    group_dialog: Option<GroupDialog>,
 }
+
+/// "New group" / "Rename group": the name, and the connection to move into a new group.
+struct GroupDialog {
+    old_name: Option<String>,
+    name: String,
+    conn: Option<ConnId>,
+    focus: bool,
+    invalid: bool,
+}
+
+/// Drag payload of a connection row: dropped on a group or on a connection, it moves there.
+#[derive(Clone, Copy)]
+struct ConnDrag(ConnId);
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct TableRef {
@@ -175,6 +196,10 @@ struct RowSpec<'a> {
 }
 
 fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut {
+    let spec = RowSpec {
+        depth: spec.depth + state.depth_offset,
+        ..spec
+    };
     let p = pal(ui);
     let text_color = spec.label_color.unwrap_or(p.text);
     let label_galley = ui.painter().layout_no_wrap(
@@ -375,10 +400,29 @@ fn header(
                     for c in conns {
                         state.expanded.insert(format!("c:{}", c.cfg.id));
                     }
+                    for g in state.layout.groups.clone() {
+                        state.layout.set_collapsed(&g, false);
+                    }
                     ui.close();
                 }
                 if ui.button(tr("Collapse All")).clicked() {
                     state.expanded.clear();
+                    for g in state.layout.groups.clone() {
+                        state.layout.set_collapsed(&g, true);
+                    }
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(tr("New Group…")).clicked() {
+                    state.open_group_dialog(None, None);
+                    ui.close();
+                }
+                let mut sorted = state.layout.sort_by_name;
+                if ui
+                    .checkbox(&mut sorted, tr("Sort Connections by Name (A–Z)"))
+                    .clicked()
+                {
+                    state.layout.sort_by_name = sorted;
                     ui.close();
                 }
             });
@@ -578,15 +622,247 @@ pub fn show(ui: &mut Ui, state: &mut ExplorerState, conns: &[ConnState]) -> Vec<
                     }
                 });
             }
-            for c in conns {
-                connection_rows(ui, state, &mut actions, c, &filter);
-            }
+            connection_list(ui, state, &mut actions, conns, &filter);
             ui.add_space(8.0);
+            // The empty space below the rows takes a dragged connection out of its group.
+            let rest = ui.available_size().max(vec2(0.0, 24.0));
+            let (_, below) = ui.allocate_exact_size(rest, Sense::hover());
+            if let Some(drag) = below.dnd_release_payload::<ConnDrag>() {
+                state.layout.assign(drag.0, None);
+            }
         });
+    state.group_dialog_ui(ui.ctx());
     if (state.row_width - viewport_w.max(state.widest_row)).abs() > 0.5 {
         ui.ctx().request_repaint();
     }
     actions
+}
+
+/// The top level: groups with their connections, then the connections without a group.
+fn connection_list(
+    ui: &mut Ui,
+    state: &mut ExplorerState,
+    actions: &mut Vec<ExplorerAction>,
+    conns: &[ConnState],
+    filter: &str,
+) {
+    let ids: Vec<ConnId> = conns.iter().map(|c| c.cfg.id).collect();
+    let names: Vec<&str> = conns.iter().map(|c| c.cfg.name.as_str()).collect();
+    let layout = state.layout.clone();
+    for entry in layout.arrange(&ids, &names) {
+        match entry {
+            Entry::Connection(i) => connection_rows(ui, state, actions, &conns[i], filter),
+            Entry::Group(name, members) => {
+                let visible: Vec<&ConnState> = members
+                    .iter()
+                    .map(|&i| &conns[i])
+                    .filter(|c| connection_visible(c, filter))
+                    .collect();
+                if !filter.is_empty() && visible.is_empty() {
+                    continue;
+                }
+                let open = !filter.is_empty() || !state.layout.is_collapsed(name);
+                if group_row(ui, state, name, members.len(), open) {
+                    state.layout.set_collapsed(name, open);
+                }
+                if open {
+                    state.depth_offset = 1;
+                    for c in visible {
+                        connection_rows(ui, state, actions, c, filter);
+                    }
+                    state.depth_offset = 0;
+                }
+            }
+        }
+    }
+}
+
+/// Whether the filter leaves the connection in the tree (its name or one of its objects match).
+fn connection_visible(c: &ConnState, filter: &str) -> bool {
+    filter.is_empty()
+        || c.cfg.name.to_lowercase().contains(filter)
+        || c.databases
+            .iter()
+            .any(|d| db_has_match(d, filter) || db_routines_match(c, d, filter))
+}
+
+/// A group's row; returns true when it was toggled.
+fn group_row(ui: &mut Ui, state: &mut ExplorerState, name: &str, count: usize, open: bool) -> bool {
+    let key = format!("g:{name}");
+    let badge = count.to_string();
+    let row = tree_row(
+        ui,
+        state,
+        RowSpec {
+            key: &key,
+            depth: 0,
+            expandable: true,
+            expanded: open,
+            icon: Ico::Folder,
+            label: name,
+            badge: Some(&badge),
+            detail: None,
+            status: None,
+            label_color: None,
+        },
+    );
+    if let Some(drag) = row.resp.dnd_release_payload::<ConnDrag>() {
+        state.layout.assign(drag.0, Some(name));
+        state.layout.set_collapsed(name, false);
+    }
+    drop_highlight(ui, &row.resp);
+    let p = pal(ui);
+    row.resp.context_menu(|ui| {
+        if ui.button(tr("Rename Group…")).clicked() {
+            state.open_group_dialog(Some(name.to_string()), None);
+            ui.close();
+        }
+        if ui
+            .button(RichText::new(tr("Delete Group")).color(p.error))
+            .on_hover_text(tr("Its connections move out of the group"))
+            .clicked()
+        {
+            state.layout.delete(name);
+            ui.close();
+        }
+    });
+    row.toggled
+}
+
+/// A connection row can be dragged onto a group, onto another connection (into its group) or
+/// below the rows (out of any group).
+fn connection_drag(
+    ui: &mut Ui,
+    state: &mut ExplorerState,
+    resp: egui::Response,
+    id: ConnId,
+) -> egui::Response {
+    // The row senses drags too; a click is still a click.
+    let resp = resp.interact(Sense::drag());
+    resp.dnd_set_drag_payload(ConnDrag(id));
+    if let Some(dropped) = resp.dnd_release_payload::<ConnDrag>()
+        && dropped.0 != id
+    {
+        let group = state.layout.group_of(id).map(str::to_string);
+        state.layout.assign(dropped.0, group.as_deref());
+    }
+    drop_highlight(ui, &resp);
+    resp
+}
+
+/// Outlines the row under a dragged connection.
+fn drop_highlight(ui: &Ui, resp: &egui::Response) {
+    if resp.dnd_hover_payload::<ConnDrag>().is_some() {
+        let p = pal(ui);
+        ui.painter().rect_stroke(
+            resp.rect.shrink2(vec2(6.0, 1.0)),
+            5.0,
+            Stroke::new(1.5, p.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// "Move to Group" in a connection's menu.
+fn move_to_group_menu(ui: &mut Ui, state: &mut ExplorerState, id: ConnId) {
+    ui.menu_button(tr("Move to Group"), |ui| {
+        let current = state.layout.group_of(id).map(str::to_string);
+        if ui
+            .add_enabled(current.is_some(), egui::Button::new(tr("No Group")))
+            .clicked()
+        {
+            state.layout.assign(id, None);
+            ui.close();
+        }
+        if !state.layout.groups.is_empty() {
+            ui.separator();
+        }
+        for g in state.layout.groups.clone() {
+            if ui
+                .add(egui::Button::selectable(current.as_deref() == Some(&g), &g))
+                .clicked()
+            {
+                state.layout.assign(id, Some(&g));
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button(tr("New Group…")).clicked() {
+            state.open_group_dialog(None, Some(id));
+            ui.close();
+        }
+    });
+}
+
+impl ExplorerState {
+    fn open_group_dialog(&mut self, old_name: Option<String>, conn: Option<ConnId>) {
+        self.group_dialog = Some(GroupDialog {
+            name: old_name.clone().unwrap_or_default(),
+            old_name,
+            conn,
+            focus: true,
+            invalid: false,
+        });
+    }
+
+    /// Whether a dialog of the explorer is open (the app's shortcuts stay off).
+    pub fn has_dialog(&self) -> bool {
+        self.group_dialog.is_some()
+    }
+
+    fn group_dialog_ui(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.group_dialog else {
+            return;
+        };
+        let mut close = false;
+        egui::Modal::new(egui::Id::new("connection_group_dialog")).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.heading(if dialog.old_name.is_some() {
+                tr("Rename group")
+            } else {
+                tr("New group")
+            });
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut dialog.name)
+                    .char_limit(120)
+                    .hint_text(tr("Group name")),
+            );
+            if std::mem::take(&mut dialog.focus) {
+                response.request_focus();
+            }
+            if dialog.invalid {
+                ui.colored_label(ui.visuals().error_fg_color, tr("Enter a unique group name"));
+            }
+            ui.horizontal(|ui| {
+                let enter = (response.has_focus() || response.lost_focus())
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button(tr("Save")).clicked() || enter {
+                    let name = dialog.name.trim().to_string();
+                    let valid = match &dialog.old_name {
+                        Some(old) => self.layout.rename(old, &name),
+                        None => self.layout.create(&name),
+                    };
+                    if valid {
+                        if let Some(conn) = dialog.conn {
+                            self.layout.assign(conn, Some(&name));
+                        }
+                        close = true;
+                    } else {
+                        dialog.invalid = true;
+                    }
+                }
+                if ui.button(tr("Cancel")).clicked() {
+                    close = true;
+                }
+            });
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+        });
+        if close {
+            self.group_dialog = None;
+        }
+    }
 }
 
 fn db_has_match(d: &DatabaseInfo, filter: &str) -> bool {
@@ -633,7 +909,7 @@ fn connection_rows(
         .databases
         .iter()
         .any(|d| db_has_match(d, filter) || db_routines_match(c, d, filter));
-    if filtering && !name_match && !any_table {
+    if !connection_visible(c, filter) {
         return;
     }
     let ckey = format!("c:{id}");
@@ -663,7 +939,7 @@ fn connection_rows(
             label_color: None,
         },
     );
-    let mut resp = row.resp;
+    let mut resp = connection_drag(ui, state, row.resp, id);
     if let Some((_, color)) = environment {
         let r = resp.rect;
         ui.painter().vline(
@@ -770,6 +1046,7 @@ fn connection_rows(
             ui.close();
         }
         ui.separator();
+        move_to_group_menu(ui, state, id);
         if ui.button(tr("Properties…")).clicked() {
             actions.push(ExplorerAction::Edit(id));
             ui.close();
@@ -800,7 +1077,7 @@ fn connection_rows(
         return;
     }
     if let ConnStatus::Error(e) = &c.status {
-        error_line(ui, 1, e);
+        error_line(ui, state.depth_offset + 1, e);
     }
     for d in &c.databases {
         database_rows(ui, state, actions, c, d, filter, name_match);
@@ -872,7 +1149,7 @@ fn users_rows(
         return;
     }
     if let Some(e) = &node.error {
-        error_line(ui, 2, e);
+        error_line(ui, state.depth_offset + 2, e);
     }
     let Some(list) = &node.list else { return };
     for a in &list.accounts {
@@ -1152,7 +1429,7 @@ fn database_rows(
         return;
     }
     if let Some(e) = c.db_errors.get(&d.name) {
-        error_line(ui, 2, e);
+        error_line(ui, state.depth_offset + 2, e);
     }
     let Some(schemas) = &d.schemas else {
         if loading {
@@ -1675,7 +1952,7 @@ fn routine_group(
         return;
     }
     if let Some(e) = &list.error {
-        error_line(ui, depth + 1, e);
+        error_line(ui, state.depth_offset + depth + 1, e);
     }
     for r in items {
         routine_row(
@@ -1946,6 +2223,10 @@ pub fn db_key(conn: ConnId, db: &str) -> String {
 }
 
 fn conn_of_key(key: &str) -> Option<ConnId> {
+    // A group's row ("g:<name>") belongs to no connection, even when the name is a number.
+    if key.starts_with("g:") {
+        return None;
+    }
     let rest = key.split_once(':')?.1;
     rest.split(':').next()?.parse().ok()
 }
@@ -1972,6 +2253,134 @@ mod tests {
     use super::*;
     use crate::db::ConnectionConfig;
     use egui_kittest::kittest::Queryable;
+
+    fn grouped_connections() -> Vec<ConnState> {
+        [
+            (1, "zeta-prod", Driver::Postgres),
+            (2, "alpha-dev", Driver::MySql),
+            (3, "Beta-stage", Driver::MsSql),
+            (4, "orders@oracle", Driver::Oracle),
+        ]
+        .into_iter()
+        .map(|(id, name, driver)| {
+            let mut cfg = ConnectionConfig::new(id, driver);
+            cfg.name = name.into();
+            ConnState::new(cfg)
+        })
+        .collect()
+    }
+
+    fn explorer_harness(
+        explorer: ExplorerState,
+        size: Vec2,
+        ppp: f32,
+    ) -> egui_kittest::Harness<'static, ExplorerState> {
+        let conns = grouped_connections();
+        let mut first = true;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(ppp)
+            .build_ui_state(
+                move |ui, state: &mut ExplorerState| {
+                    if std::mem::take(&mut first) {
+                        theme::install_fonts(ui.ctx());
+                        theme::apply(ui.ctx(), true);
+                        return;
+                    }
+                    show(ui, state, &conns);
+                },
+                explorer,
+            );
+        h.run_steps(3);
+        h
+    }
+
+    /// Issue #80 through the real widgets: a new group from a connection's menu, Move to Group,
+    /// dragging a connection onto a group and out of it, collapsing and deleting the group.
+    #[test]
+    fn connections_go_into_groups_from_the_menu_and_by_dragging() {
+        let mut h = explorer_harness(ExplorerState::default(), vec2(400.0, 600.0), 1.0);
+        h.get_by_label("zeta-prod").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Move to Group ⏵").click();
+        h.run_steps(2);
+        h.get_by_label("New Group…").click();
+        h.run_steps(2);
+        assert!(h.state().has_dialog());
+        h.get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("Production");
+        h.run_steps(1);
+        h.get_by_label("Save").click();
+        h.run_steps(3);
+        assert_eq!(h.state().layout.group_of(1), Some("Production"));
+        assert!(h.query_by_label("Production").is_some());
+
+        // Into the group by dragging alpha-dev onto it.
+        let from = h.get_by_label("alpha-dev").rect().center();
+        let to = h.get_by_label("Production").rect().center();
+        h.drag_at(from);
+        h.run_steps(1);
+        for t in [0.3, 0.6, 1.0] {
+            h.hover_at(from + (to - from) * t);
+            h.run_steps(1);
+        }
+        h.drop_at(to);
+        h.run_steps(3);
+        assert_eq!(h.state().layout.group_of(2), Some("Production"));
+
+        // And out of it, onto a connection without a group.
+        let from = h.get_by_label("alpha-dev").rect().center();
+        let to = h.get_by_label("Beta-stage").rect().center();
+        h.drag_at(from);
+        h.run_steps(1);
+        for t in [0.3, 0.6, 1.0] {
+            h.hover_at(from + (to - from) * t);
+            h.run_steps(1);
+        }
+        h.drop_at(to);
+        h.run_steps(3);
+        assert_eq!(h.state().layout.group_of(2), None);
+
+        // Collapsing hides its connections; deleting it keeps them.
+        let chevron = h.get_by_label("Production").rect().left_center() + vec2(20.0, 0.0);
+        h.drag_at(chevron);
+        h.drop_at(chevron);
+        h.run_steps(3);
+        assert!(h.state().layout.is_collapsed("Production"));
+        assert!(h.query_by_label("zeta-prod").is_none());
+        h.get_by_label("Production").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Delete Group").click();
+        h.run_steps(3);
+        assert!(h.state().layout.groups.is_empty());
+        assert_eq!(conn_of_key("g:1"), None);
+        assert_eq!(conn_of_key("c:1"), Some(1));
+        assert_eq!(h.state().layout.group_of(1), None);
+        assert!(h.query_by_label("zeta-prod").is_some());
+    }
+
+    /// The README picture of groups and A–Z order: `cargo test render_connection_groups -- --ignored`
+    /// writes target/dialog-snapshots/connection_groups.png.
+    #[test]
+    #[ignore]
+    fn render_connection_groups() {
+        let mut explorer = ExplorerState::default();
+        for g in ["Production", "Development"] {
+            explorer.layout.create(g);
+        }
+        explorer.layout.assign(1, Some("Production"));
+        explorer.layout.assign(4, Some("Production"));
+        explorer.layout.assign(2, Some("Development"));
+        explorer.layout.sort_by_name = true;
+        let mut h = explorer_harness(explorer, vec2(340.0, 300.0), 2.0);
+        h.run_steps(4);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/dialog-snapshots");
+        std::fs::create_dir_all(&dir).unwrap();
+        h.render()
+            .expect("render")
+            .save(dir.join("connection_groups.png"))
+            .unwrap();
+    }
 
     #[test]
     fn single_dbo_schema_shows_object_folders_directly() {
