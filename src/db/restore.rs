@@ -1,7 +1,9 @@
 //! Native restores: `pg_restore` / `psql`, `mysql` / `mariadb` and SQL Server `RESTORE DATABASE`.
 use super::{
     ConnectionConfig, Driver, ResultSet, Session,
-    backup::{Credentials, DumpChild, find_utility, hide, pg_value, quoted_option},
+    backup::{
+        Credentials, DumpChild, find_utility, pg_value, quoted_option, ssl_option, utility_command,
+    },
 };
 use crate::{edit::literal, i18n::tr};
 use anyhow::{Context, bail};
@@ -77,7 +79,7 @@ pub fn utility_path(driver: Driver, format: RestoreFormat) -> String {
         Driver::Postgres if format.archive() => find_utility(&["pg_restore"]),
         Driver::Postgres => find_utility(&["psql"]),
         Driver::MariaDb => find_utility(&["mariadb", "mysql"]),
-        _ => find_utility(&["mysql"]),
+        _ => find_utility(&["mysql", "mariadb"]),
     }
 }
 
@@ -479,8 +481,7 @@ fn restore_command(
     let format = request
         .format
         .context(tr("Inspect the backup before restoring"))?;
-    let mut command = Command::new(&request.utility);
-    hide(&mut command);
+    let mut command = utility_command(&request.utility);
     match cfg.driver {
         Driver::Postgres => {
             if [&cfg.host, &cfg.user, &cfg.password]
@@ -543,12 +544,7 @@ fn restore_command(
                 .env_remove("MYSQL_PWD")
                 .arg(format!("--defaults-file={}", pass.display()))
                 .args(["--protocol=TCP", "--default-character-set=utf8mb4"]);
-            command.arg(match (cfg.driver, request.trust_cert) {
-                (Driver::MySql, false) => "--ssl-mode=VERIFY_IDENTITY",
-                (Driver::MySql, true) => "--ssl-mode=PREFERRED",
-                (_, false) => "--ssl-verify-server-cert",
-                (_, true) => "--skip-ssl-verify-server-cert",
-            });
+            command.arg(ssl_option(&request.utility, cfg.driver, request.trust_cert));
             command.arg(format!("--database={}", request.db));
         }
         _ => bail!(tr("Restore is not available for this engine")),
@@ -802,8 +798,7 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Ve
 }
 
 fn list_archive(utility: &str, source: &str) -> anyhow::Result<Toc> {
-    let mut command = Command::new(utility);
-    hide(&mut command);
+    let mut command = utility_command(utility);
     command
         .env("LC_MESSAGES", "C")
         .arg("--list")

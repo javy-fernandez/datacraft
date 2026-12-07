@@ -99,10 +99,36 @@ jobs:
       - name: Build
         run: cargo build --locked --release --target ${{ matrix.target }}
 
+      - name: Add the MariaDB client tools
+        # mariadb-dump and mariadb back up and restore MySQL and MariaDB without installing them
+        # (#82). MariaDB only builds them for x64: Windows on ARM runs them emulated. They need
+        # the Visual C++ runtime DLLs of the same zip, and plugins to log in to MySQL 8.
+        env:
+          MARIADB: 12.3.4
+          MARIADB_SHA256: 178020ae8ff7d0caf77b5a3ad7e33e574e13001352d31b02503f97224e4b1f77
+        run: |
+          $zip = "mariadb-$env:MARIADB-winx64.zip"
+          Invoke-WebRequest "https://archive.mariadb.org/mariadb-$env:MARIADB/winx64-packages/$zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:MARIADB_SHA256) { throw "Checksum mismatch: $zip" }
+          Expand-Archive $zip -DestinationPath mariadb
+          $src = "mariadb/mariadb-$env:MARIADB-winx64"
+          $dst = "DataCraft/tools/mariadb"
+          New-Item -ItemType Directory "$dst/plugin" -Force | Out-Null
+          Copy-Item "$src/bin/mariadb-dump.exe", "$src/bin/mariadb.exe", "$src/bin/msvcp140.dll", "$src/bin/vcruntime140.dll", "$src/bin/vcruntime140_1.dll", "$src/COPYING" $dst
+          Copy-Item "$src/lib/plugin/caching_sha2_password.dll", "$src/lib/plugin/sha256_password.dll", "$src/lib/plugin/client_ed25519.dll" "$dst/plugin"
+          @(
+            "MariaDB $env:MARIADB client tools, used by DataCraft for MySQL and MariaDB backups and restores."
+            "They are licensed under the GNU GPL version 2 (see COPYING), unlike DataCraft itself."
+            "Unmodified binaries from https://archive.mariadb.org/mariadb-$env:MARIADB/winx64-packages/$zip"
+            "Source code: https://archive.mariadb.org/mariadb-$env:MARIADB/source/"
+          ) | Out-File -Encoding utf8 "$dst/README.txt"
+          & "$dst/mariadb-dump.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "mariadb-dump does not run" }
+
       - name: Package
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          New-Item -ItemType Directory DataCraft | Out-Null
+          New-Item -ItemType Directory DataCraft -Force | Out-Null
           Copy-Item target/${{ matrix.target }}/release/datacraft.exe DataCraft/DataCraft.exe
           Copy-Item LICENSE-MIT, LICENSE-APACHE DataCraft/
           $archive = "DataCraft-$version-windows-${{ matrix.arch }}.zip"

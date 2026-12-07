@@ -144,7 +144,7 @@ Click a column, key, index, or foreign key to focus its matching column in an op
   <sub>Backup settings in context. Available modes and destination rules depend on the engine.</sub>
 </p>
 
-PostgreSQL, MySQL and MariaDB backups require their native dump utilities. SQLite uses its online backup API. SQL Server, Oracle and Snowflake use server-side backup or export facilities with engine-specific privileges and destinations. See [backup modes, prerequisites and limitations](docs/database-backups.md).
+PostgreSQL, MySQL and MariaDB backups require their native dump utilities; the Windows zips include MariaDB's `mariadb-dump` and `mariadb`, used for MySQL and MariaDB when neither is installed. SQLite uses its online backup API. SQL Server, Oracle and Snowflake use server-side backup or export facilities with engine-specific privileges and destinations. See [backup modes, prerequisites and limitations](docs/database-backups.md).
 
 ## Work with whole tables
 

@@ -218,11 +218,59 @@ impl BackupRequest {
 }
 
 pub fn utility_path(driver: Driver) -> String {
-    find_utility(&[match driver {
-        Driver::Postgres => "pg_dump",
-        Driver::MariaDb => "mariadb-dump",
-        _ => "mysqldump",
-    }])
+    find_utility(match driver {
+        Driver::Postgres => &["pg_dump"],
+        Driver::MariaDb => &["mariadb-dump", "mysqldump"],
+        // MariaDB's dump also works with MySQL servers (the Windows zips bring it, #82).
+        _ => &["mysqldump", "mariadb-dump"],
+    })
+}
+
+/// The MariaDB client tools shipped next to the executable (the Windows zips, #82).
+fn bundled_tools() -> Option<PathBuf> {
+    let dir = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join("tools")
+        .join("mariadb");
+    dir.is_dir().then_some(dir)
+}
+
+/// A command for a backup or restore utility: no console window, and the bundled MariaDB client
+/// finds its authentication plugins (MySQL 8's caching_sha2_password).
+pub(super) fn utility_command(utility: &str) -> Command {
+    let mut command = Command::new(utility);
+    hide(&mut command);
+    if let Some(dir) = bundled_tools()
+        && Path::new(utility).starts_with(&dir)
+    {
+        command.env("MARIADB_PLUGIN_DIR", dir.join("plugin"));
+    }
+    command
+}
+
+/// The SSL option of a MySQL-protocol client: MariaDB's and MySQL's spell it differently, and
+/// either may serve either server. Asks the client (`--version`); the engine decides when it
+/// cannot be run.
+pub(super) fn ssl_option(utility: &str, driver: Driver, trust_cert: bool) -> &'static str {
+    let mut command = utility_command(utility);
+    command
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    let mariadb = command
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map_or(driver == Driver::MariaDb, |o| {
+            String::from_utf8_lossy(&o.stdout).contains("MariaDB")
+        });
+    match (mariadb, trust_cert) {
+        (false, false) => "--ssl-mode=VERIFY_IDENTITY",
+        (false, true) => "--ssl-mode=PREFERRED",
+        (true, false) => "--ssl-verify-server-cert",
+        (true, true) => "--skip-ssl-verify-server-cert",
+    }
 }
 
 /// The first of `names` found on `PATH` or in common installation directories, else `names[0]`.
@@ -255,6 +303,8 @@ pub(super) fn find_utility(names: &[&str]) -> String {
             PathBuf::from("/usr/local/bin"),
         ]);
     }
+    // Last: the user's own installation wins.
+    dirs.extend(bundled_tools());
     names
         .iter()
         .flat_map(|name| {
@@ -430,8 +480,7 @@ fn dump_command(
     {
         bail!(tr("Invalid backup parameter"));
     }
-    let mut command = Command::new(&request.utility);
-    hide(&mut command);
+    let mut command = utility_command(&request.utility);
     match cfg.driver {
         Driver::Postgres => {
             if [&cfg.host, &cfg.user, &cfg.password, &request.db]
@@ -505,12 +554,7 @@ fn dump_command(
             } else {
                 "--lock-tables"
             });
-            command.arg(match (cfg.driver, request.trust_cert) {
-                (Driver::MySql, false) => "--ssl-mode=VERIFY_IDENTITY",
-                (Driver::MySql, true) => "--ssl-mode=PREFERRED",
-                (_, false) => "--ssl-verify-server-cert",
-                (_, true) => "--skip-ssl-verify-server-cert",
-            });
+            command.arg(ssl_option(&request.utility, cfg.driver, request.trust_cert));
             if request.include_objects && request.mode != BackupMode::Data {
                 command.args(["--routines", "--events", "--triggers"]);
             } else {
@@ -741,6 +785,52 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// #82: the SSL option follows the client that runs (MariaDB's dump may serve MySQL).
+    #[cfg(unix)]
+    #[test]
+    fn ssl_option_follows_the_client() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("datacraft-ssl-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let client = |name: &str, version: &str| {
+            let path = dir.join(name);
+            fs::write(&path, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let mariadb = client(
+            "mariadb-dump",
+            "mariadb-dump from 12.3.4-MariaDB, client 10.19",
+        );
+        let mysql = client(
+            "mysqldump",
+            "mysqldump  Ver 8.4.3 for macos15 on arm64 (Homebrew)",
+        );
+        assert_eq!(
+            ssl_option(&mariadb, Driver::MySql, false),
+            "--ssl-verify-server-cert"
+        );
+        assert_eq!(
+            ssl_option(&mariadb, Driver::MySql, true),
+            "--skip-ssl-verify-server-cert"
+        );
+        assert_eq!(
+            ssl_option(&mysql, Driver::MariaDb, false),
+            "--ssl-mode=VERIFY_IDENTITY"
+        );
+        // A client that cannot run: the engine decides, as before.
+        let missing = dir.join("missing").to_string_lossy().into_owned();
+        assert_eq!(
+            ssl_option(&missing, Driver::MySql, true),
+            "--ssl-mode=PREFERRED"
+        );
+        assert_eq!(
+            ssl_option(&missing, Driver::MariaDb, false),
+            "--ssl-verify-server-cert"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn native_commands_quote_names_and_do_not_replace_or_purge_existing_backups() {
         let mut request = BackupRequest::new("odd]db'".into(), Driver::MsSql);

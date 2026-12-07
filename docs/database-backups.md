@@ -13,7 +13,7 @@ local metadata; deleting or moving a backup outside DataCraft does not update it
 | Engine | Backup | Destination and requirements |
 | --- | --- | --- |
 | PostgreSQL | Full, structure only, data only; plain SQL or custom archive; optional compression | Local file; matching `pg_dump` installation. Restore with **Restore database…** (below). |
-| MySQL / MariaDB | Full, structure only, data only; optional routines, events, triggers and gzip | Local file; `mysqldump` / `mariadb-dump`. Transaction mode is for InnoDB; disable it to lock non-transactional tables. |
+| MySQL / MariaDB | Full, structure only, data only; optional routines, events, triggers and gzip | Local file; `mysqldump` / `mariadb-dump` (the Windows zips include `mariadb-dump`, used when no client is installed). Transaction mode is for InnoDB; disable it to lock non-transactional tables. |
 | SQLite | Consistent online backup, including committed WAL data | Local SQLite file; no external utility. Implicit rowids are preserved. |
 | SQL Server | Full, differential, transaction log; optional checksums and compression | Path on the database server, writable by its service account. Existing backup media are appended to. Copy-only is enabled by default except for differential backups. |
 | Oracle | Data Pump full export, metadata only, data only; optional export log | Server `DIRECTORY` object and a new `.dmp` filename; full-export and directory privileges. This is a logical export, not an RMAN physical backup. |
@@ -76,6 +76,12 @@ settings: PostgreSQL uses libpq's defaults (`sslmode=prefer`, or `PGSSLMODE` and
 other `PGSSL*` variables of the environment), and MySQL/MariaDB verify the server
 certificate unless **Trust server certificate** is checked. Through a tunnel the host
 name is `127.0.0.1`, so MySQL's identity check needs **Trust server certificate**.
+
+The Windows zips bring MariaDB's `mariadb-dump` and `mariadb` (x64, emulated on ARM)
+in `tools/mariadb`, under the GNU GPL version 2. They are used only when neither MySQL
+nor MariaDB client tools are installed, for MySQL servers as well; the SSL option is
+the one of the client that runs (`--ssl-mode` for MySQL's, `--ssl-verify-server-cert`
+for MariaDB's).
 
 Every client stops at the first error (`--exit-on-error`, `ON_ERROR_STOP`, the
 `mysql` default) and reports the utility's diagnostics. Plain SQL scripts are not
