@@ -160,6 +160,7 @@ impl Organization {
     ) -> bool {
         let mut create = false;
         ui.menu_button(tr("Add to group…"), |ui| {
+            crate::ui::theme::menu(ui);
             if ui.button(tr("Ungrouped")).clicked() {
                 self.assign(tables, None);
                 ui.close();
@@ -212,6 +213,7 @@ impl Organization {
 fn color_menu(ui: &mut Ui) -> Option<Option<[u8; 3]>> {
     let mut chosen = None;
     ui.menu_button(tr("Color"), |ui| {
+        crate::ui::theme::menu(ui);
         if ui.button(tr("Default")).clicked() {
             chosen = Some(None);
             ui.close();

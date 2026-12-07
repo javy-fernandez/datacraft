@@ -649,6 +649,7 @@ impl SessionMonitor {
                         clicked = Some(label.clone());
                     }
                     response.context_menu(|ui| {
+                        crate::ui::theme::menu(ui);
                         if ui.button(tr("Copy Query")).clicked() {
                             ui.ctx().copy_text(session.query.clone());
                             ui.close();

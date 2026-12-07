@@ -417,6 +417,7 @@ impl ConnectionDialog {
             let plus = theme::icon_button(ui, Ico::Plus, true, tr("Add data source"));
             let mut add = None;
             egui::Popup::menu(&plus).show(|ui| {
+                crate::ui::theme::menu(ui);
                 ui.set_min_width(180.0);
                 for d in Driver::ALL {
                     let r = ui.horizontal(|ui| {

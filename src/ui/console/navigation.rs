@@ -149,6 +149,7 @@ pub const ACTIONS: &[(Command, &str, &str)] = &[
 ];
 
 pub(super) fn menu(ui: &mut Ui, cmds: &mut Vec<EditCmd>) {
+    crate::ui::theme::menu(ui);
     for &(cmd, label, key) in ACTIONS {
         if ui
             .add(egui::Button::new(tr(label)).shortcut_text(crate::shortcuts::format(key)))
@@ -1121,7 +1122,7 @@ impl Console {
                             }
                             if r.double_clicked() { navigate = Some(index.statement_chars[i].start); }
                             if r.secondary_clicked() && !self.navigation.selected.contains(&i) {self.navigation.selected=vec![i];self.navigation.highlight=i;}
-                            r.context_menu(|ui| { if ui.add_enabled(!self.is_busy(), egui::Button::new(tr("Execute selected statements"))).clicked() { execute = true; ui.close(); } });
+                            r.context_menu(|ui| { crate::ui::theme::menu(ui); if ui.add_enabled(!self.is_busy(), egui::Button::new(tr("Execute selected statements"))).clicked() { execute = true; ui.close(); } });
                         }
                     });
                     ui.horizontal(|ui| {

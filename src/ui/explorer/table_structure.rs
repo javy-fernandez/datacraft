@@ -165,6 +165,7 @@ pub(super) fn show(
         toggle(state, &key, open);
     }
     resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         if ui
             .add_enabled(connected, egui::Button::new(tr("Refresh")))
             .clicked()
@@ -256,6 +257,7 @@ pub(super) fn show(
                         object.kind, detail, object.definition
                     ))
                     .context_menu(|ui| {
+                        crate::ui::theme::menu(ui);
                         if ui.button(tr("Copy Name")).clicked() {
                             ui.ctx().copy_text(object.name.clone());
                             ui.close();

@@ -1645,6 +1645,7 @@ impl Console {
         )
         .on_hover_text(tr("Transaction mode"));
         egui::Popup::menu(&resp).show(|ui| {
+            crate::ui::theme::menu(ui);
             ui.set_min_width(230.0);
             if ui
                 .add(egui::Button::selectable(!manual, tr("Auto")))
@@ -1742,6 +1743,7 @@ impl Console {
         .on_hover_text(tr("Console data source and database"));
         let before = (self.conn, self.db.clone());
         egui::Popup::menu(&resp).show(|ui| {
+            crate::ui::theme::menu(ui);
             ui.set_min_width(240.0);
             if ui
                 .selectable_label(self.conn.is_none(), tr("<no connection>"))
@@ -2033,6 +2035,7 @@ impl Console {
                     let more =
                         theme::icon_button(ui, Ico::MoreVert, has_rows, tr("Copy to clipboard"));
                     egui::Popup::menu(&more).show(|ui| {
+                        crate::ui::theme::menu(ui);
                         if ui
                             .button(trf("Copy all as {format}", &[("format", &fmt.label())]))
                             .clicked()
@@ -2087,6 +2090,7 @@ impl Console {
                     )
                     .on_hover_text(tr("Extraction format"));
                     egui::Popup::menu(&selector).show(|ui| {
+                        crate::ui::theme::menu(ui);
                         for f in results::ExportFormat::ALL {
                             if ui
                                 .add(egui::Button::selectable(f == fmt, f.label()))
@@ -2148,6 +2152,7 @@ impl Console {
                     // The parent lays out this group from right to left.
                     let settings = theme::icon_button(ui, Ico::Gear, !busy && sql, tr("Page size"));
                     egui::Popup::menu(&settings).show(|ui| {
+                        crate::ui::theme::menu(ui);
                         for size in [100, 500, 1000, 5000] {
                             if ui
                                 .selectable_label(t.page_size == size, size.to_string())
@@ -2298,6 +2303,7 @@ impl Console {
                     24.0,
                 );
                 egui::Popup::menu(&more).show(|ui| {
+                    crate::ui::theme::menu(ui);
                     if ui.button(tr("Count rows exactly")).clicked() {
                         actions.push(ConsoleAction::Inspect(true));
                         ui.close();
@@ -2363,6 +2369,7 @@ impl Console {
                             let text = value.as_deref().unwrap_or("NULL");
                             let response = ui.add(egui::Label::new(text).truncate());
                             response.context_menu(|ui| {
+                                crate::ui::theme::menu(ui);
                                 if ui.button(tr("Copy value")).clicked() {
                                     ui.ctx().copy_text(text.into());
                                     ui.close();
@@ -2525,6 +2532,7 @@ impl Console {
                                     self.result_tab = ResultTab::Output;
                                 }
                                 out.context_menu(|ui| {
+                                    crate::ui::theme::menu(ui);
                                     if ui
                                         .add_enabled(
                                             has_results && !busy,
@@ -2548,6 +2556,7 @@ impl Console {
                                         self.result_tab = ResultTab::Result(i);
                                     }
                                     resp.context_menu(|ui| {
+                                        crate::ui::theme::menu(ui);
                                         if ui
                                             .add_enabled(!busy, egui::Button::new(tr("Close")))
                                             .clicked()
@@ -2906,7 +2915,7 @@ impl Console {
                                     ui.painter().rect_filled(r, 0.0, if problem.error { pal.error } else { pal.accent });
                                     let marker=ui.interact(r.expand(3.0), editor_id.with(("problem", line)), Sense::click()).on_hover_text(tr(problem.message));
                                     if marker.clicked(){issue_jump=Some(problem.position);}
-                                    marker.context_menu(|ui|{
+                                    marker.context_menu(|ui|{ crate::ui::theme::menu(ui);
                                         ui.radio_value(&mut self.navigation.saved.highest_priority,false,tr("All problems"));
                                         ui.radio_value(&mut self.navigation.saved.highest_priority,true,tr("Problems with highest priority"));
                                     });
@@ -2946,7 +2955,9 @@ impl Console {
                         }
                         let has_selection = output.cursor_range.is_some_and(|r| !r.is_empty());
                         output.response.context_menu(|ui| {
+                            crate::ui::theme::menu(ui);
                             ui.menu_button(tr("Navigate"), |ui| navigation::menu(ui, cmds));
+                            ui.separator();
                             editor_menu(ui, busy, crate::db::plan::explain_statement("x", driver, true).is_some(), has_selection, cmds);
                         });
                         if output.response.clicked() && ui.input(|i| i.modifiers.command) {

@@ -2350,6 +2350,7 @@ pub fn show_result(
                                 resp
                             };
                             resp.context_menu(|ui| {
+                                crate::ui::theme::menu(ui);
                                 if editable {
                                     if ui
                                         .add_enabled(
@@ -2942,6 +2943,7 @@ fn record_view_ui(ui: &Ui, view: &mut ResultView, columns_info: Option<&[ColumnI
                             let resp =
                                 ui.add(egui::Label::new(text).wrap().sense(egui::Sense::click()));
                             resp.context_menu(|ui| {
+                                crate::ui::theme::menu(ui);
                                 if ui.button(tr("Copy value")).clicked() {
                                     ui.ctx().copy_text(values[c].clone().unwrap_or_default());
                                     ui.close();
@@ -3315,6 +3317,7 @@ fn row_count_pill(ui: &Ui, view: &ResultView, area: Rect) -> Option<String> {
             let more = theme::icon_button_sized(&mut child, Ico::MoreVert, true, "", 24.0);
             for resp in [rows_btn, more] {
                 egui::Popup::menu(&resp).show(|ui| {
+                    crate::ui::theme::menu(ui);
                     if ui.button(tr("Export to CSV…")).clicked() {
                         if let Err(e) = export_csv(view) {
                             error = Some(trf("Export failed: {error}", &[("error", &e)]));

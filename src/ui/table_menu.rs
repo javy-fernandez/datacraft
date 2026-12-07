@@ -80,6 +80,7 @@ pub fn show(
         if !groups.is_empty() {
             ui.add_enabled_ui(cx.connected && table, |ui| {
                 ui.menu_button(tr("Structure"), |ui| {
+                    crate::ui::theme::menu(ui);
                     for group in groups {
                         if ui.button(group.label()).clicked() {
                             if let Some(t) = tables.first() {
@@ -128,6 +129,7 @@ pub fn show(
             writable && table && crate::db::table_definition::supported(cx.driver),
             |ui| {
                 ui.menu_button(tr("Duplicate Table"), |ui| {
+                    crate::ui::theme::menu(ui);
                     for (data, label) in [(true, "Structure and Data"), (false, "Structure Only")] {
                         if ui.button(tr(label)).clicked() {
                             if let Some(table) = tables.first() {
@@ -153,6 +155,7 @@ pub fn show(
             cx.connected && table && (data_export || structure_export),
             |ui| {
                 ui.menu_button(tr("Dump SQL File"), |ui| {
+                    crate::ui::theme::menu(ui);
                     button!(ui, data_export, "Structure and Data", &|t: &TableRef| {
                         ExplorerAction::DumpTable(t.clone(), true, true)
                     });

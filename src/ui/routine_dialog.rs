@@ -808,6 +808,7 @@ impl RoutineDialog {
                         let pick =
                             theme::icon_button(ui, Ico::ChevronDown, true, tr("Choose a language"));
                         egui::Popup::menu(&pick).show(|ui| {
+                            crate::ui::theme::menu(ui);
                             for l in langs {
                                 if ui.button(*l).clicked() {
                                     o.language = (*l).to_string();
@@ -1046,6 +1047,7 @@ fn type_field(
         );
         let pick = theme::icon_button(ui, Ico::ChevronDown, true, tr("Choose a type"));
         egui::Popup::menu(&pick).show(|ui| {
+            crate::ui::theme::menu(ui);
             egui::ScrollArea::vertical()
                 .max_height(300.0)
                 .show(ui, |ui| {

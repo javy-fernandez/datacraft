@@ -630,6 +630,7 @@ pub(crate) fn columns_editor<T>(
                             let pick =
                                 theme::icon_button(ui, Ico::ChevronDown, true, tr("Choose a type"));
                             egui::Popup::menu(&pick).show(|ui| {
+                                crate::ui::theme::menu(ui);
                                 for t in types {
                                     if ui.button(RichText::new(*t).monospace()).clicked() {
                                         c.data_type = (*t).to_string();

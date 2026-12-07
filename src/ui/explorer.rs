@@ -411,6 +411,7 @@ fn header(
             }
             let more = theme::icon_button(ui, Ico::MoreVert, true, tr("Options"));
             egui::Popup::menu(&more).show(|ui| {
+                crate::ui::theme::menu(ui);
                 if ui.button(tr("New Connection…")).clicked() {
                     actions.push(ExplorerAction::NewConnection);
                     ui.close();
@@ -468,6 +469,7 @@ fn header(
             .and_then(|_| selected_db(state, conns))
             .or_else(|| sel_state.and_then(|c| c.default_db().map(str::to_string)));
         egui::Popup::menu(&plus).show(|ui| {
+            crate::ui::theme::menu(ui);
             if ui.button(tr("New Connection…")).clicked() {
                 actions.push(ExplorerAction::NewConnection);
                 ui.close();
@@ -738,6 +740,7 @@ fn group_row(ui: &mut Ui, state: &mut ExplorerState, name: &str, count: usize, o
     drop_highlight(ui, &row.resp);
     let p = pal(ui);
     row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         if ui.button(tr("Rename Group…")).clicked() {
             state.open_group_dialog(Some(name.to_string()), None);
             ui.close();
@@ -791,6 +794,7 @@ fn drop_highlight(ui: &Ui, resp: &egui::Response) {
 /// "Move to Group" in a connection's menu.
 fn move_to_group_menu(ui: &mut Ui, state: &mut ExplorerState, id: ConnId) {
     ui.menu_button(tr("Move to Group"), |ui| {
+        crate::ui::theme::menu(ui);
         let current = state.layout.group_of(id).map(str::to_string);
         if ui
             .add_enabled(current.is_some(), egui::Button::new(tr("No Group")))
@@ -985,6 +989,7 @@ fn connection_rows(
         }
     }
     resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         let connected = matches!(c.status, ConnStatus::Connected);
         if ui
             .add_enabled(!connected, egui::Button::new(tr("Connect")))
@@ -1161,6 +1166,7 @@ fn users_rows(
         tr("New User…")
     };
     row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         if ui.button(new_label).clicked() {
             actions.push(ExplorerAction::NewUser(id));
             ui.close();
@@ -1207,6 +1213,7 @@ fn users_rows(
             actions.push(ExplorerAction::EditUser(id, a.account.clone()));
         }
         row.resp.context_menu(|ui| {
+            crate::ui::theme::menu(ui);
             if ui
                 .button(if roles {
                     tr("Edit Role…")
@@ -1332,6 +1339,7 @@ fn database_rows(
         }
     }
     row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         if !c.cfg.driver.is_nosql()
             && ui
                 .add_enabled(
@@ -1586,6 +1594,7 @@ fn schema_rows(
         }));
     }
     row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         if ui.button(tr("New Table…")).clicked() {
             actions.push(ExplorerAction::NewTable {
                 conn,
@@ -1682,6 +1691,7 @@ fn backup_rows(
         toggle(state, &key, open);
     }
     row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         if ui.button(tr("Back up database…")).clicked() {
             actions.push(ExplorerAction::Backup(conn, db.into()));
             ui.close();
@@ -1727,6 +1737,7 @@ fn backup_rows(
                 actions.push(ExplorerAction::Backup(conn, db.into()));
             }
             response.context_menu(|ui| {
+                crate::ui::theme::menu(ui);
                 if ui
                     .add_enabled(restore, egui::Button::new(tr("Restore from this backup…")))
                     .clicked()
@@ -1824,6 +1835,7 @@ fn object_groups(
         }
         if kind == ObjectKind::Table && sql {
             row.resp.context_menu(|ui| {
+                crate::ui::theme::menu(ui);
                 if ui.button(tr("New Table…")).clicked() {
                     actions.push(ExplorerAction::NewTable {
                         conn,
@@ -1835,6 +1847,7 @@ fn object_groups(
             });
         } else if sql {
             row.resp.context_menu(|ui| {
+                crate::ui::theme::menu(ui);
                 if ui.button(tr("New View…")).clicked() {
                     actions.push(ExplorerAction::NewView {
                         conn,
@@ -1958,6 +1971,7 @@ fn routine_group(
         ));
     }
     row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         let text = if kind == RoutineKind::Procedure {
             tr("New Procedure…")
         } else {
@@ -2055,6 +2069,7 @@ fn routine_row(
         actions.push(ExplorerAction::EditRoutine(rref.clone()));
     }
     resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         if ui.button(tr("Execute…")).clicked() {
             actions.push(ExplorerAction::ExecuteRoutine(rref.clone()));
             ui.close();
@@ -2134,6 +2149,7 @@ fn table_rows(
         toggle(state, &tkey, open);
     }
     row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
         crate::ui::table_menu::show(
             ui,
             std::slice::from_ref(&tref),
@@ -2213,6 +2229,7 @@ fn column_rows(
             });
         }
         row.resp.context_menu(|ui| {
+            crate::ui::theme::menu(ui);
             if ui.button(tr("Copy Name")).clicked() {
                 ui.ctx().copy_text(col.name.clone());
                 ui.close();

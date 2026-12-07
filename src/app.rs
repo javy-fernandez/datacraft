@@ -4150,8 +4150,10 @@ impl DataCraftApp {
 
     /// Main application menu (under the "DataCraft ⌄" project widget).
     fn app_menu(&mut self, ui: &mut Ui) {
+        crate::ui::theme::menu(ui);
         ui.set_min_width(220.0);
         ui.menu_button(tr("File"), |ui| {
+            crate::ui::theme::menu(ui);
             if ui.button(tr("New data source…")).clicked() {
                 self.open_new_connection_dialog();
                 ui.close();
@@ -4206,6 +4208,7 @@ impl DataCraftApp {
         });
         ui.menu_button(tr("View"), |ui| self.view_menu(ui));
         ui.menu_button(tr("Navigate"), |ui| {
+            crate::ui::theme::menu(ui);
             for &(cmd, label, key) in console::navigation::ACTIONS {
                 if ui
                     .add(egui::Button::new(tr(label)).shortcut_text(crate::shortcuts::format(key)))
@@ -4217,6 +4220,7 @@ impl DataCraftApp {
             }
         });
         ui.menu_button(tr("Help"), |ui| {
+            crate::ui::theme::menu(ui);
             if ui.button(tr("Keyboard shortcuts…")).clicked() {
                 self.show_shortcuts = true;
                 ui.close();
@@ -4233,6 +4237,7 @@ impl DataCraftApp {
     }
 
     fn view_menu(&mut self, ui: &mut Ui) {
+        crate::ui::theme::menu(ui);
         let p = palette(self.dark);
         ui.label(RichText::new(tr("Theme")).small().color(p.muted));
         if ui.radio(!self.dark, "Islands Light").clicked() {
@@ -4258,6 +4263,7 @@ impl DataCraftApp {
             format!("{} / Language", tr("Language"))
         };
         ui.menu_button(language, |ui| {
+            crate::ui::theme::menu(ui);
             for lang in Lang::ALL {
                 if ui.radio(i18n::lang() == lang, lang.native_name()).clicked() {
                     self.set_language(lang);
@@ -4302,6 +4308,7 @@ impl DataCraftApp {
 
     /// "IDE zoom" submenu: zoom in, zoom out, reset and fixed steps.
     fn zoom_menu(&mut self, ui: &mut Ui) {
+        crate::ui::theme::menu(ui);
         ui.set_min_width(180.0);
         if ui
             .add_enabled(
@@ -4438,6 +4445,7 @@ impl DataCraftApp {
                     let mut chosen = None;
                     let mut new_ds = false;
                     egui::Popup::menu(&resp).show(|ui| {
+                        crate::ui::theme::menu(ui);
                         ui.set_min_width(220.0);
                         for c in &self.conns {
                             let sel = current.is_some_and(|x| x.cfg.id == c.cfg.id);
@@ -4482,6 +4490,7 @@ impl DataCraftApp {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let gear = theme::icon_button_sized(ui, Ico::Gear, true, tr("Settings"), 30.0);
                     egui::Popup::menu(&gear).show(|ui| {
+                        crate::ui::theme::menu(ui);
                         self.view_menu(ui);
                         ui.separator();
                         ui.horizontal(|ui| {
@@ -4576,6 +4585,7 @@ impl DataCraftApp {
         }
         let more = stripe_button(&mut top, Ico::More, false, tr("More tool windows"));
         egui::Popup::menu(&more).show(|ui| {
+            crate::ui::theme::menu(ui);
             ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
             ui.checkbox(&mut self.show_results, tr("Services"));
         });
@@ -4635,6 +4645,7 @@ impl DataCraftApp {
         let msg = self.status_msg.clone();
         let bell = stripe_button(&mut top, Ico::Bell, false, tr("Notifications"));
         egui::Popup::menu(&bell).show(|ui| {
+            crate::ui::theme::menu(ui);
             ui.set_min_width(260.0);
             match &msg {
                 Some((m, err)) => {
@@ -4670,6 +4681,7 @@ impl DataCraftApp {
         }
         if !sql_editor {
             egui::Popup::menu(&structure).show(|ui| {
+                crate::ui::theme::menu(ui);
                 let cols = self.consoles.get(self.active).and_then(|c| {
                     let t = c.table.as_ref()?;
                     self.table_columns(c.conn?, c.db.as_deref(), &t.schema, &t.table)
@@ -4893,6 +4905,7 @@ impl DataCraftApp {
                                             self.object_browser.active = true;
                                         }
                                         response.context_menu(|ui| {
+                                            crate::ui::theme::menu(ui);
                                             if ui.button(tr("Close")).clicked() {
                                                 close_objects = true;
                                                 ui.close();
@@ -5018,6 +5031,7 @@ impl DataCraftApp {
                                             close = Some(i);
                                         }
                                         resp.context_menu(|ui| {
+                                            crate::ui::theme::menu(ui);
                                             if ui
                                                 .add_enabled(
                                                     c.table.is_none(),
@@ -5069,6 +5083,7 @@ impl DataCraftApp {
                     ui.add_space(4.0);
                     let more = theme::icon_button(ui, Ico::MoreVert, true, tr("Tabs"));
                     egui::Popup::menu(&more).show(|ui| {
+                        crate::ui::theme::menu(ui);
                         if ui
                             .add(
                                 egui::Button::new(tr("New console"))

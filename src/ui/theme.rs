@@ -968,6 +968,16 @@ pub fn tab(
     (resp, close)
 }
 
+/// Roomier menus than egui's `menu_style` (#84): items get side padding and a little more
+/// height. egui applies its style to every menu and submenu it opens, so each one calls this
+/// first.
+pub fn menu(ui: &mut egui::Ui) {
+    let spacing = ui.spacing_mut();
+    spacing.button_padding = vec2(10.0, 4.0);
+    spacing.interact_size.y = 26.0;
+    spacing.item_spacing.y = 2.0;
+}
+
 #[cfg(test)]
 mod tests {
     // Its only test is macOS/Windows: unused on Linux.

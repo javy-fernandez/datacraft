@@ -1105,53 +1105,56 @@ impl ObjectBrowser {
         {
             self.clear_selection();
         }
-        response.context_menu(|ui| match &item.key {
-            ItemKey::Group(name) => {
-                let groups = self.selected_groups();
-                let tables = self.selected_tables();
-                self.organizations[org_index].color_menu(ui, &tables, &groups);
-                ui.separator();
-                if ui.button(tr("Open group")).clicked() {
-                    self.enter_group(Some(name.clone()));
-                    ui.close();
+        response.context_menu(|ui| {
+            crate::ui::theme::menu(ui);
+            match &item.key {
+                ItemKey::Group(name) => {
+                    let groups = self.selected_groups();
+                    let tables = self.selected_tables();
+                    self.organizations[org_index].color_menu(ui, &tables, &groups);
+                    ui.separator();
+                    if ui.button(tr("Open group")).clicked() {
+                        self.enter_group(Some(name.clone()));
+                        ui.close();
+                    }
+                    if ui.button(tr("Rename group")).clicked() {
+                        self.new_group_dialog(Some(name.clone()), Vec::new());
+                        ui.close();
+                    }
+                    if ui.button(tr("Delete group")).clicked() {
+                        self.organizations[org_index].remove(name);
+                        self.clear_selection();
+                        ui.close();
+                    }
                 }
-                if ui.button(tr("Rename group")).clicked() {
-                    self.new_group_dialog(Some(name.clone()), Vec::new());
-                    ui.close();
+                ItemKey::Table(_) => {
+                    let tables = self.selected_tables();
+                    let groups = self.selected_groups();
+                    if self.organizations[org_index].menu(ui, &tables, &groups) {
+                        self.new_group_dialog(None, tables.clone());
+                    }
+                    ui.separator();
+                    if !groups.is_empty() {
+                        ui.label(tr("Select only tables for table actions"));
+                        return;
+                    }
+                    let mut kinds = items
+                        .iter()
+                        .filter(|item| self.selection.contains(&item.key))
+                        .filter_map(|item| item.table.map(|t| t.kind));
+                    let kind = kinds
+                        .next()
+                        .filter(|first| kinds.all(|kind| kind == *first));
+                    let mut selected_actions = Vec::new();
+                    crate::ui::table_menu::show(
+                        ui,
+                        &tables,
+                        kind,
+                        table_context,
+                        &mut selected_actions,
+                    );
+                    actions.extend(selected_actions.into_iter().map(BrowserAction::Explorer));
                 }
-                if ui.button(tr("Delete group")).clicked() {
-                    self.organizations[org_index].remove(name);
-                    self.clear_selection();
-                    ui.close();
-                }
-            }
-            ItemKey::Table(_) => {
-                let tables = self.selected_tables();
-                let groups = self.selected_groups();
-                if self.organizations[org_index].menu(ui, &tables, &groups) {
-                    self.new_group_dialog(None, tables.clone());
-                }
-                ui.separator();
-                if !groups.is_empty() {
-                    ui.label(tr("Select only tables for table actions"));
-                    return;
-                }
-                let mut kinds = items
-                    .iter()
-                    .filter(|item| self.selection.contains(&item.key))
-                    .filter_map(|item| item.table.map(|t| t.kind));
-                let kind = kinds
-                    .next()
-                    .filter(|first| kinds.all(|kind| kind == *first));
-                let mut selected_actions = Vec::new();
-                crate::ui::table_menu::show(
-                    ui,
-                    &tables,
-                    kind,
-                    table_context,
-                    &mut selected_actions,
-                );
-                actions.extend(selected_actions.into_iter().map(BrowserAction::Explorer));
             }
         });
     }
@@ -1209,6 +1212,7 @@ impl ObjectBrowser {
             }
         }
         response.context_menu(|ui| {
+            crate::ui::theme::menu(ui);
             if ui.button(tr("Find in Schema…")).clicked() {
                 self.schema_search.open(scope);
                 ui.close();
@@ -1463,6 +1467,7 @@ impl ObjectBrowser {
             response
                 .on_hover_text(routine.display())
                 .context_menu(|ui| {
+                    crate::ui::theme::menu(ui);
                     for (icon, label, action) in [
                         (
                             Ico::Play,
@@ -1691,6 +1696,7 @@ impl ObjectBrowser {
                     24.0,
                 );
                 egui::Popup::menu(&more).show(|ui| {
+                    crate::ui::theme::menu(ui);
                     if let Some(selected) = &self.selected {
                         for (label, action) in [
                             (tr("Open data"), ExplorerAction::OpenTable(selected.clone())),
