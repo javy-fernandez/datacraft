@@ -283,35 +283,37 @@ fn system_fonts() -> &'static [(String, Arc<FontData>)] {
 /// fallback for symbols and emoji, and system fonts for CJK, Hangul, Thai…
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    // Grid-fit stems horizontally too (egui's default keeps them where the outline puts them),
-    // so text stays crisp on low-dpi screens such as Windows at 100 % (#83). Inter is the
-    // hinted TrueType build; JetBrains Mono goes through skrifa's auto-hinter.
-    let crisp = egui::epaint::text::FontTweak {
-        hinting_target: egui::epaint::text::HintingTarget::Smooth(
-            egui::epaint::text::SmoothHinting {
-                light: false,
-                symmetric_rendering: false,
-                preserve_linear_metrics: false,
-            },
-        ),
-        ..Default::default()
-    };
+    // On Windows, grid-fit stems horizontally too (egui's default keeps them where the
+    // outline puts them), so text stays crisp at 100 % scale (#83). Inter is the hinted
+    // TrueType build there; JetBrains Mono goes through skrifa's auto-hinter. macOS and
+    // Linux keep egui's default rendering and the unhinted Inter, which look better there.
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
-        fonts.font_data.insert(
-            name.to_owned(),
-            Arc::new(FontData::from_static(bytes).tweak(crisp.clone())),
-        );
+        let data = FontData::from_static(bytes);
+        #[cfg(windows)]
+        let data = data.tweak(egui::epaint::text::FontTweak {
+            hinting_target: egui::epaint::text::HintingTarget::Smooth(
+                egui::epaint::text::SmoothHinting {
+                    light: false,
+                    symmetric_rendering: false,
+                    preserve_linear_metrics: false,
+                },
+            ),
+            ..Default::default()
+        });
+        fonts.font_data.insert(name.to_owned(), Arc::new(data));
     };
-    add(
-        &mut fonts,
-        "Inter",
+    #[cfg(windows)]
+    let (inter, inter_semibold): (&'static [u8], &'static [u8]) = (
         include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
-    );
-    add(
-        &mut fonts,
-        "Inter-SemiBold",
         include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
     );
+    #[cfg(not(windows))]
+    let (inter, inter_semibold): (&'static [u8], &'static [u8]) = (
+        include_bytes!("../../assets/fonts/Inter-Regular.otf"),
+        include_bytes!("../../assets/fonts/Inter-SemiBold.otf"),
+    );
+    add(&mut fonts, "Inter", inter);
+    add(&mut fonts, "Inter-SemiBold", inter_semibold);
     add(
         &mut fonts,
         "JBMono",

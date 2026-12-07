@@ -5,6 +5,9 @@ Fuentes incluidas, ambas con licencia SIL Open Font License 1.1 (redistribuibles
 
 Texto completo de la licencia: https://openfontlicense.org
 
-Inter es la versión TrueType con hinting ("Inter Hinted for Windows" de Inter 3.19) y sus dos pesos
-están reducidos a los caracteres latinos, griegos y cirílicos con fontTools (sin funciones
-OpenType); el hinting hace que el texto se vea nítido en pantallas de baja densidad (#83).
+Inter va en dos versiones con los mismos pesos, reducidas a los caracteres latinos, griegos y
+cirílicos con fontTools (sin funciones OpenType):
+
+- `Inter-*.otf` (macOS y Linux): la versión normal, con el renderizado por defecto de egui.
+- `Inter-*.ttf` (solo Windows): la versión TrueType con hinting ("Inter Hinted for Windows" de
+  Inter 3.19), que con el ajuste a la rejilla de píxeles se ve nítida a escala 100 % (#83).
