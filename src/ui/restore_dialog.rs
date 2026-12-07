@@ -464,8 +464,12 @@ impl RestoreDialog {
                     .show(ui, |ui| {
                         for entry in &preview.entries {
                             ui.add(
-                                egui::Label::new(RichText::new(entry).monospace().size(12.0))
-                                    .truncate(),
+                                egui::Label::new(
+                                    RichText::new(entry)
+                                        .monospace()
+                                        .size(crate::ui::theme::ui_px(12.0)),
+                                )
+                                .truncate(),
                             );
                         }
                     });

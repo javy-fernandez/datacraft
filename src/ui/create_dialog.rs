@@ -674,7 +674,7 @@ pub(crate) fn columns_editor<T>(
         ui,
         Some(Ico::Plus),
         tr("Add Column"),
-        FontId::proportional(13.0),
+        FontId::proportional(crate::ui::theme::ui_px(13.0)),
         false,
         true,
     )
@@ -858,7 +858,13 @@ fn database_options(
 
 /// A menu of `options` with a filter box (collation lists run into the thousands); the empty
 /// value is shown as `empty`.
-fn searchable_combo(ui: &mut Ui, id: &str, value: &mut String, options: &[String], empty: &str) {
+pub(crate) fn searchable_combo(
+    ui: &mut Ui,
+    id: &str,
+    value: &mut String,
+    options: &[String],
+    empty: &str,
+) {
     let filter_id = egui::Id::new((id, "filter"));
     let shown = if value.is_empty() {
         empty.to_string()

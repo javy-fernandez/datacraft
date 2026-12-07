@@ -708,7 +708,7 @@ impl RoutineDialog {
             ui,
             Some(Ico::Plus),
             tr("Add Parameter"),
-            FontId::proportional(13.0),
+            FontId::proportional(crate::ui::theme::ui_px(13.0)),
             false,
             true,
         )
@@ -1098,7 +1098,7 @@ fn columns_editor(ui: &mut Ui, driver: Driver, columns: &mut Vec<Column>) {
         ui,
         Some(Ico::Plus),
         tr("Add Column"),
-        FontId::proportional(13.0),
+        FontId::proportional(crate::ui::theme::ui_px(13.0)),
         false,
         true,
     )

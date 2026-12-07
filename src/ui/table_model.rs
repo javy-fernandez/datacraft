@@ -145,7 +145,7 @@ impl ModelView {
                         rect.min + vec2(10.0, 12.0),
                         egui::Align2::LEFT_TOP,
                         format!("{}.{}", table.schema, table.name),
-                        FontId::proportional(13.0),
+                        FontId::proportional(crate::ui::theme::ui_px(13.0)),
                         p.text,
                     );
                     ui.painter().hline(

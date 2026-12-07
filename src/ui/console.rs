@@ -594,7 +594,7 @@ impl Console {
             Vec::new()
         };
         toolbar_row(ui, |ui| {
-            let font = FontId::proportional(12.5);
+            let font = FontId::proportional(crate::ui::theme::ui_px(12.5));
             if theme::flat_button(ui, Some(Ico::Save), tr("Save"), font.clone(), false, !busy)
                 .clicked()
             {
@@ -703,7 +703,7 @@ impl Console {
                                             ui,
                                             Some(Ico::Column),
                                             &param.name,
-                                            FontId::proportional(12.0),
+                                            FontId::proportional(crate::ui::theme::ui_px(12.0)),
                                             false,
                                             !busy,
                                         )
@@ -746,7 +746,7 @@ impl Console {
                         }
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for (label, snippet) in snippets {
-                                if theme::flat_button(ui, Some(Ico::Code), label, FontId::proportional(12.0), false, !busy).on_hover_text(snippet).clicked() {
+                                if theme::flat_button(ui, Some(Ico::Code), label, FontId::proportional(crate::ui::theme::ui_px(12.0)), false, !busy).on_hover_text(snippet).clicked() {
                                     self.insert_text(ui.ctx(), snippet);
                                 }
                                 ui.separator();
@@ -1252,7 +1252,7 @@ impl Console {
                 ui,
                 None,
                 "↑",
-                FontId::proportional(14.0),
+                FontId::proportional(crate::ui::theme::ui_px(14.0)),
                 false,
                 has_matches,
             )
@@ -1265,7 +1265,7 @@ impl Console {
                 ui,
                 None,
                 "↓",
-                FontId::proportional(14.0),
+                FontId::proportional(crate::ui::theme::ui_px(14.0)),
                 false,
                 has_matches,
             )
@@ -1301,7 +1301,11 @@ impl Console {
                     (1, None) => (tr("1 result").to_string(), p.muted),
                     (n, None) => (trf("{n} results", &[("n", &n)]), p.muted),
                 };
-                ui.label(RichText::new(text).color(color).size(12.5));
+                ui.label(
+                    RichText::new(text)
+                        .color(color)
+                        .size(crate::ui::theme::ui_px(12.5)),
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
@@ -1377,7 +1381,8 @@ impl Console {
                                         .add_enabled(
                                             !entries.is_empty(),
                                             egui::Button::new(
-                                                RichText::new(tr("Copy all queries")).size(12.0),
+                                                RichText::new(tr("Copy all queries"))
+                                                    .size(crate::ui::theme::ui_px(12.0)),
                                             )
                                             .frame(false),
                                         )
@@ -1437,7 +1442,7 @@ impl Console {
                                         pos2(rect.left() + 6.0, cy),
                                         egui::Align2::LEFT_CENTER,
                                         &e.time,
-                                        FontId::proportional(11.5),
+                                        FontId::proportional(crate::ui::theme::ui_px(11.5)),
                                         p.muted,
                                     );
                                     let text_rect = Rect::from_min_max(
@@ -1639,7 +1644,7 @@ impl Console {
             ui,
             None,
             &trf("Tx: {mode}", &[("mode", &mode)]),
-            FontId::proportional(13.0),
+            FontId::proportional(crate::ui::theme::ui_px(13.0)),
             true,
             !(manual && self.is_busy()),
         )
@@ -1687,7 +1692,7 @@ impl Console {
         if !self.manual_tx {
             return;
         }
-        let font = FontId::proportional(12.5);
+        let font = FontId::proportional(crate::ui::theme::ui_px(12.5));
         let ready = self.tx.is_some() && !self.is_busy();
         let aborted = self.tx.is_some_and(|t| t.aborted);
         if theme::flat_button(
@@ -1736,7 +1741,7 @@ impl Console {
             ui,
             Some(ico),
             &label,
-            FontId::proportional(13.0),
+            FontId::proportional(crate::ui::theme::ui_px(13.0)),
             true,
             !busy,
         )
@@ -2084,7 +2089,7 @@ impl Console {
                         ui,
                         None,
                         fmt.label(),
-                        FontId::proportional(13.0),
+                        FontId::proportional(crate::ui::theme::ui_px(13.0)),
                         true,
                         true,
                     )
@@ -2261,7 +2266,7 @@ impl Console {
                             egui::Label::new(
                                 RichText::new(statement)
                                     .monospace()
-                                    .size(11.0)
+                                    .size(crate::ui::theme::ui_px(11.0))
                                     .color(p.muted),
                             )
                             .truncate(),
@@ -2365,7 +2370,11 @@ impl Console {
                         inspector::header(ui, &title, &t.table, connection, db, Ico::Record);
                         for (name, value) in values {
                             let p = pal(ui);
-                            ui.label(RichText::new(name).size(12.0).color(p.muted));
+                            ui.label(
+                                RichText::new(name)
+                                    .size(crate::ui::theme::ui_px(12.0))
+                                    .color(p.muted),
+                            );
                             let text = value.as_deref().unwrap_or("NULL");
                             let response = ui.add(egui::Label::new(text).truncate());
                             response.context_menu(|ui| {
@@ -2903,7 +2912,7 @@ impl Console {
                                     let r = Rect::from_min_size(pos2(gutter_rect.left() + 5.0, y), vec2(17.0, row.height()));
                                     let response = ui.interact(r, editor_id.with(("run_statement", idx)), Sense::click()).on_hover_text(tr("Execute this statement"));
                                     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,!busy,trf("Execute statement {n}",&[("n",&(idx+1))])));
-                                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "▶", FontId::proportional(11.0), green);
+                                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "▶", FontId::proportional(crate::ui::theme::ui_px(11.0)), green);
                                     if response.clicked() && !busy { gutter_run = Some(idx); }
                                 }
                                 if bookmark_lines.contains(&line) {
@@ -3093,7 +3102,7 @@ impl Console {
                                             pos2(rect.right() - 8.0, cy),
                                             egui::Align2::RIGHT_CENTER,
                                             &item.detail,
-                                            FontId::proportional(12.0),
+                                            FontId::proportional(crate::ui::theme::ui_px(12.0)),
                                             pal.muted,
                                         );
                                     }
@@ -3962,7 +3971,11 @@ fn edit_status_icon(ui: &mut Ui, v: &ResultView) {
         } else {
             trf("{n} changes", &[("n", &n)])
         };
-        ui.label(RichText::new(text).color(p.accent).size(12.5));
+        ui.label(
+            RichText::new(text)
+                .color(p.accent)
+                .size(crate::ui::theme::ui_px(12.5)),
+        );
     }
 }
 
@@ -3997,9 +4010,11 @@ fn tx_pill(ui: &mut Ui, tx: &crate::worker::TxInfo) {
             tr("Nothing is committed until you click Commit"),
         )
     };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.clone(), FontId::proportional(12.0), color);
+    let galley = ui.painter().layout_no_wrap(
+        text.clone(),
+        FontId::proportional(crate::ui::theme::ui_px(12.0)),
+        color,
+    );
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 26.0, 20.0), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &text));
     ui.painter().rect(

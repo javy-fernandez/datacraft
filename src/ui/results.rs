@@ -2706,7 +2706,7 @@ pub fn show_result(
             pos2(area_rect.left() + 8.0, area_rect.bottom() - 10.0),
             egui::Align2::LEFT_BOTTOM,
             trf("{n} cells selected", &[("n", &view.selected_cells.len())]),
-            FontId::proportional(11.0),
+            FontId::proportional(crate::ui::theme::ui_px(11.0)),
             p.muted,
         );
     }
@@ -3009,7 +3009,7 @@ pub fn edit_buttons(
         ui,
         Some(Ico::Eye),
         tr("Preview"),
-        FontId::proportional(13.0),
+        FontId::proportional(crate::ui::theme::ui_px(13.0)),
         false,
         dirty,
     )
@@ -3269,7 +3269,7 @@ fn row_count_pill(ui: &Ui, view: &ResultView, area: Rect) -> Option<String> {
             &[("shown", &view.order.len()), ("n", &n), ("plus", &plus)],
         ),
     };
-    let font = FontId::proportional(12.5);
+    let font = FontId::proportional(crate::ui::theme::ui_px(12.5));
     let tw = ui.fonts_mut(|f| {
         f.layout_no_wrap(text.clone(), font.clone(), p.text)
             .size()

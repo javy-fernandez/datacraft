@@ -65,6 +65,7 @@ mongodb = { version = "3.9.1", default-features = false, features = ["compat-3-0
 # SAP HANA / HANA Cloud: pure Rust wire protocol on tokio. Its rustls has no provider feature of
 # its own, so it uses the process's aws-lc one like the rest (no ring).
 hdbconnect_async = { version = "0.33.0", default-features = false, features = ["tokio"] }
+fontdb = "0.23"
 
 # Keep the background scheduler's Keychain reads non-interactive.
 [target.'cfg(target_os = "macos")'.dependencies]

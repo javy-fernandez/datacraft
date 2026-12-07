@@ -521,7 +521,7 @@ impl ConnectionDialog {
                         pos2(text_rect.left(), rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         name,
-                        egui::FontId::proportional(13.0),
+                        egui::FontId::proportional(crate::ui::theme::ui_px(13.0)),
                         p.text,
                     );
                     if resp.clicked() {
@@ -838,7 +838,11 @@ impl ConnectionDialog {
                                     .on_hover_text(m.hint());
                             }
                         });
-                    ui.label(RichText::new(t.mode.hint()).size(12.0).color(p.muted));
+                    ui.label(
+                        RichText::new(t.mode.hint())
+                            .size(crate::ui::theme::ui_px(12.0))
+                            .color(p.muted),
+                    );
                 });
                 ui.end_row();
                 let on = t.mode != TlsMode::Disable;
@@ -868,7 +872,7 @@ impl ConnectionDialog {
         ui.add_space(8.0);
         ui.label(
             RichText::new(tr("The CA file is used by Verify CA and Verify full. The client certificate and key are only needed when the server signs users in by certificate."))
-                .size(12.0)
+                .size(crate::ui::theme::ui_px(12.0))
                 .color(p.muted),
         );
     }
@@ -927,7 +931,7 @@ impl ConnectionDialog {
                 let mut route = vec![tr("Local").to_string()];
                 route.extend(s.hops().iter().map(|h| if h.host.trim().is_empty() { "?".to_string() } else { h.describe() }));
                 route.push(database.clone());
-                ui.label(RichText::new(route.join("  →  ")).size(12.0).color(p.muted));
+                ui.label(RichText::new(route.join("  →  ")).size(crate::ui::theme::ui_px(12.0)).color(p.muted));
             }
             ui.add_space(10.0);
             let selected = self.ssh_hop.min(s.jumps.len());
@@ -939,14 +943,14 @@ impl ConnectionDialog {
             ui.add_space(12.0);
             ui.label(
                 RichText::new(tr("Host and port in General are the database's address as the SSH server reaches it (often localhost). Passwords and passphrases are kept in the system keychain."))
-                    .size(12.0)
+                    .size(crate::ui::theme::ui_px(12.0))
                     .color(p.muted),
             );
             if let Some((host, fingerprint)) = ssh::unknown_key(s) {
                 ui.add_space(14.0);
                 ui.label(RichText::new(trf("The SSH server {host} isn't trusted yet. Its key:", &[("host", &host)])).strong());
                 ui.add(egui::Label::new(RichText::new(&fingerprint).monospace()).selectable(true));
-                ui.label(RichText::new(tr("Compare it with the server's (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server) before trusting it.")).size(12.0).color(p.muted));
+                ui.label(RichText::new(tr("Compare it with the server's (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server) before trusting it.")).size(crate::ui::theme::ui_px(12.0)).color(p.muted));
                 ui.add_space(4.0);
                 trust = ui.button(tr("Trust")).clicked();
             }
@@ -980,7 +984,7 @@ impl ConnectionDialog {
                     pos2(x + 10.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     text,
-                    egui::FontId::proportional(13.0),
+                    egui::FontId::proportional(crate::ui::theme::ui_px(13.0)),
                     p.text,
                 );
             }
@@ -1075,7 +1079,7 @@ impl ConnectionDialog {
         }
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.add_space(16.0);
-        ui.label(RichText::new(tr("User defined driver property. Key pair: set private_key_file (and private_key_file_pwd for an encrypted key) with Authentication → Authenticator. Secret values (passwords, passphrases, tokens) are kept in the system keychain, not in the connections file.")).size(12.0).color(p.muted));
+        ui.label(RichText::new(tr("User defined driver property. Key pair: set private_key_file (and private_key_file_pwd for an encrypted key) with Authentication → Authenticator. Secret values (passwords, passphrases, tokens) are kept in the system keychain, not in the connections file.")).size(crate::ui::theme::ui_px(12.0)).color(p.muted));
     }
 
     fn open_import(&mut self, files: Vec<std::path::PathBuf>) {
@@ -1172,12 +1176,12 @@ impl ConnectionDialog {
                         if f.config.as_ref().is_ok_and(|c| self.items.iter().any(|i| same_target(&i.cfg, c))) {
                             detail = format!("{detail} · {}", tr("already added"));
                         }
-                        ui.add(egui::Label::new(RichText::new(detail).size(12.0).color(p.muted)).truncate());
+                        ui.add(egui::Label::new(RichText::new(detail).size(crate::ui::theme::ui_px(12.0)).color(p.muted)).truncate());
                     });
                 }
             });
             ui.add_space(10.0);
-            ui.label(RichText::new(tr("Passwords aren't imported: DataCraft asks for each one on the first connect. DataGrip's files are only read.")).size(12.0).color(p.muted));
+            ui.label(RichText::new(tr("Passwords aren't imported: DataCraft asks for each one on the first connect. DataGrip's files are only read.")).size(crate::ui::theme::ui_px(12.0)).color(p.muted));
             ui.add_space(14.0);
             let count = import.found.iter().filter(|(_, t)| *t).count();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1421,7 +1425,7 @@ fn segmented<T: PartialEq + Copy>(
         for (i, (v, label)) in options.into_iter().enumerate() {
             let galley = ui.painter().layout_no_wrap(
                 label.to_owned(),
-                egui::FontId::proportional(13.0),
+                egui::FontId::proportional(crate::ui::theme::ui_px(13.0)),
                 p.text,
             );
             let (rect, resp) =
@@ -1611,9 +1615,9 @@ fn url_row(ui: &mut Ui, cfg: &mut ConnectionConfig, url: &mut String, p: &Palett
             *url = jdbc_url(cfg);
         }
         if valid {
-            ui.label(RichText::new(tr("Overrides settings above. A postgresql://, mysql://, mongodb://… URL can be pasted too, with its user and password.")).size(12.0).color(p.muted));
+            ui.label(RichText::new(tr("Overrides settings above. A postgresql://, mysql://, mongodb://… URL can be pasted too, with its user and password.")).size(crate::ui::theme::ui_px(12.0)).color(p.muted));
         } else {
-            ui.label(RichText::new(trf("Not a valid {driver} URL: the fields keep their values", &[("driver", &cfg.driver.label())])).size(12.0).color(p.error));
+            ui.label(RichText::new(trf("Not a valid {driver} URL: the fields keep their values", &[("driver", &cfg.driver.label())])).size(crate::ui::theme::ui_px(12.0)).color(p.error));
         }
     });
     ui.end_row();
@@ -1687,12 +1691,12 @@ fn duckdb_driver_row(ui: &mut Ui, p: &Palette) {
     use crate::db::duckdb::install;
     ui.horizontal(|ui| match install::state() {
         install::State::Installed => {
-            ui.label(RichText::new(trf("DuckDB {version} driver installed", &[("version", &install::VERSION)])).size(12.0).color(p.muted));
+            ui.label(RichText::new(trf("DuckDB {version} driver installed", &[("version", &install::VERSION)])).size(crate::ui::theme::ui_px(12.0)).color(p.muted));
         }
         install::State::Downloading(fraction) => {
             let bar = egui::ProgressBar::new(fraction.unwrap_or(0.0)).desired_width(220.0).show_percentage();
             ui.add(if fraction.is_none() { bar.animate(true) } else { bar });
-            ui.label(RichText::new(tr("Downloading the DuckDB driver…")).size(12.0).color(p.muted));
+            ui.label(RichText::new(tr("Downloading the DuckDB driver…")).size(crate::ui::theme::ui_px(12.0)).color(p.muted));
         }
         state => {
             let size = install::download_size_mb();
@@ -1705,10 +1709,10 @@ fn duckdb_driver_row(ui: &mut Ui, p: &Palette) {
             }
             match state {
                 install::State::Failed(e) => {
-                    ui.add(egui::Label::new(RichText::new(e.lines().next().unwrap_or_default().to_string()).size(12.0).color(p.error)).truncate()).on_hover_text(e);
+                    ui.add(egui::Label::new(RichText::new(e.lines().next().unwrap_or_default().to_string()).size(crate::ui::theme::ui_px(12.0)).color(p.error)).truncate()).on_hover_text(e);
                 }
                 _ => {
-                    ui.label(RichText::new(tr("The DuckDB driver is downloaded once, on request")).size(12.0).color(p.muted));
+                    ui.label(RichText::new(tr("The DuckDB driver is downloaded once, on request")).size(crate::ui::theme::ui_px(12.0)).color(p.muted));
                 }
             }
         }

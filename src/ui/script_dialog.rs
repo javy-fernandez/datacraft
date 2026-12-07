@@ -109,7 +109,7 @@ impl ScriptDialog {
                                         egui::Label::new(
                                             RichText::new(preview(&f.statement))
                                                 .monospace()
-                                                .size(12.0),
+                                                .size(crate::ui::theme::ui_px(12.0)),
                                         )
                                         .wrap(),
                                     );
@@ -190,7 +190,8 @@ fn summary(ui: &mut egui::Ui, progress: &Progress, p: &theme::Palette) {
                 let first = f.error.lines().next().unwrap_or_default();
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("{}:{} — {first}", f.file, f.line)).size(12.0),
+                        RichText::new(format!("{}:{} — {first}", f.file, f.line))
+                            .size(crate::ui::theme::ui_px(12.0)),
                     )
                     .truncate(),
                 )

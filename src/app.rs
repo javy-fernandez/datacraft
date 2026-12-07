@@ -84,6 +84,9 @@ mod readme_screenshots;
 
 const STORAGE_KEY: &str = "datacraft_ui_state";
 const DEFAULT_FONT_SIZE: f32 = 13.0;
+/// Range of the interface text size in Settings: fixed row heights clip text beyond it.
+const UI_FONT_MIN: f32 = 10.0;
+const UI_FONT_MAX: f32 = 18.0;
 
 /// IDE zoom steps.
 pub const ZOOM_STEPS: [f32; 11] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
@@ -114,6 +117,14 @@ pub fn clamp_zoom(z: f32) -> f32 {
     } else {
         1.0
     }
+}
+
+/// A font picker: `None` is the default font, shown first as "<name> (default)".
+fn font_combo(ui: &mut Ui, id: &str, value: &mut Option<String>, default: &str, fonts: &[String]) {
+    let mut name = value.clone().unwrap_or_default();
+    let empty = trf("{font} (default)", &[("font", &default)]);
+    crate::ui::create_dialog::searchable_combo(ui, id, &mut name, fonts, &empty);
+    *value = (!name.is_empty() && name != default).then_some(name);
 }
 
 pub fn zoom_label(z: f32) -> String {
@@ -296,6 +307,10 @@ struct Persisted {
     /// Islands Dark theme (Islands Light by default). Replaces the old `dark` (Darcula).
     islands_dark: bool,
     font_size: f32,
+    /// Interface and editor fonts picked in Settings.
+    fonts: theme::FontChoice,
+    /// Interface text size, in points.
+    ui_font_size: f32,
     max_rows: usize,
     /// Completion list opens while typing in the console.
     auto_complete: bool,
@@ -328,6 +343,8 @@ impl Default for Persisted {
             save_on_row_change: false,
             islands_dark: false,
             font_size: DEFAULT_FONT_SIZE,
+            fonts: Default::default(),
+            ui_font_size: theme::DEFAULT_UI_FONT_SIZE,
             max_rows: 1000,
             auto_complete: true,
             consoles: Vec::new(),
@@ -427,6 +444,11 @@ pub struct DataCraftApp {
     dark: bool,
     applied_dark: Option<bool>,
     font_size: f32,
+    /// Interface and editor fonts, and the interface text size (Settings).
+    fonts: theme::FontChoice,
+    ui_font_size: f32,
+    /// The fonts and size last installed, to reinstall them when they change.
+    applied_fonts: Option<(theme::FontChoice, f32)>,
     max_rows: usize,
     auto_complete: bool,
     status_msg: Option<(String, bool)>,
@@ -488,7 +510,8 @@ impl DataCraftApp {
         };
         let last_conn_id = conns.iter().map(|c| c.cfg.id).max().unwrap_or(0);
 
-        theme::install_fonts(&cc.egui_ctx);
+        theme::set_ui_font_size(persisted.ui_font_size.clamp(UI_FONT_MIN, UI_FONT_MAX));
+        theme::install_fonts_with(&cc.egui_ctx, &persisted.fonts);
         let mut app = Self {
             navigation: navigation::State::new(persisted.navigation_settings()),
             worker: Worker::start(cc.egui_ctx.clone()),
@@ -551,6 +574,9 @@ impl DataCraftApp {
             dark: persisted.islands_dark,
             applied_dark: None,
             font_size: persisted.font_size.clamp(8.0, 32.0),
+            fonts: persisted.fonts.clone(),
+            ui_font_size: persisted.ui_font_size.clamp(UI_FONT_MIN, UI_FONT_MAX),
+            applied_fonts: None,
             max_rows: persisted.max_rows.max(1),
             auto_complete: persisted.auto_complete,
             status_msg: None,
@@ -587,6 +613,7 @@ impl DataCraftApp {
         }
         theme::apply(&cc.egui_ctx, app.dark);
         app.applied_dark = Some(app.dark);
+        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size));
         app.perf.apply_style(&cc.egui_ctx);
         // Keyboard zoom is handled by the app (⌘= / ⌘- / ⌘0) so it is not applied twice.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -4297,6 +4324,69 @@ impl DataCraftApp {
         }
     }
 
+    /// Settings → Fonts: the interface and editor fonts, each with its size. The lists hold
+    /// the bundled font and the installed ones (only monospaced ones for the editor).
+    fn font_settings(&mut self, ui: &mut Ui) {
+        let p = palette(self.dark);
+        ui.label(RichText::new(tr("Fonts")).small().color(p.muted));
+        let families = crate::ui::fonts::families(ui.ctx());
+        let options = |bundled: &str, installed: Option<&Vec<String>>| {
+            let mut names = vec![bundled.to_owned()];
+            names.extend(installed.into_iter().flatten().cloned());
+            names.sort_by_key(|n| n.to_lowercase());
+            names.dedup();
+            names
+        };
+        let ui_fonts = options(theme::INTER, families.map(|f| &f.all));
+        let editor_fonts = options(theme::JETBRAINS_MONO, families.map(|f| &f.mono));
+        egui::Grid::new("font_settings")
+            .num_columns(3)
+            .spacing([8.0, 6.0])
+            .show(ui, |ui| {
+                ui.label(tr("Interface:"));
+                font_combo(
+                    ui,
+                    "ui_font",
+                    &mut self.fonts.ui,
+                    theme::default_ui_font(),
+                    &ui_fonts,
+                );
+                ui.add(
+                    egui::DragValue::new(&mut self.ui_font_size)
+                        .range(UI_FONT_MIN..=UI_FONT_MAX)
+                        .speed(0.1)
+                        .fixed_decimals(0)
+                        .suffix(" pt"),
+                );
+                ui.end_row();
+                ui.label(tr("Editor:"));
+                font_combo(
+                    ui,
+                    "editor_font",
+                    &mut self.fonts.editor,
+                    theme::JETBRAINS_MONO,
+                    &editor_fonts,
+                );
+                ui.add(
+                    egui::DragValue::new(&mut self.font_size)
+                        .range(8.0..=32.0)
+                        .speed(0.1)
+                        .fixed_decimals(0)
+                        .suffix(" pt"),
+                );
+                ui.end_row();
+            });
+        self.ui_font_size = self.ui_font_size.round();
+        self.font_size = self.font_size.round();
+        if families.is_none() {
+            ui.label(
+                RichText::new(tr("Reading the installed fonts…"))
+                    .small()
+                    .color(p.muted),
+            );
+        }
+    }
+
     /// Changes the interface language, remembers it and relabels the native menu.
     fn set_language(&mut self, lang: Lang) {
         i18n::set_lang(lang);
@@ -4437,7 +4527,7 @@ impl DataCraftApp {
                         ui,
                         Some(ico),
                         &label,
-                        FontId::proportional(13.0),
+                        FontId::proportional(crate::ui::theme::ui_px(13.0)),
                         true,
                         true,
                     )
@@ -4767,7 +4857,11 @@ impl DataCraftApp {
                             ConnStatus::Connecting => p.warn,
                             _ => p.muted,
                         };
-                        ui.label(RichText::new(c.status.label()).color(color).size(12.0));
+                        ui.label(
+                            RichText::new(c.status.label())
+                                .color(color)
+                                .size(crate::ui::theme::ui_px(12.0)),
+                        );
                     }
                 }
                 theme::Side::Right => {
@@ -4781,7 +4875,7 @@ impl DataCraftApp {
                             ui,
                             None,
                             &zoom_label(self.zoom),
-                            FontId::proportional(12.5),
+                            FontId::proportional(crate::ui::theme::ui_px(12.5)),
                             false,
                             true,
                         )
@@ -4819,7 +4913,7 @@ impl DataCraftApp {
                             ui.label(
                                 RichText::new(format!("{l}:{col}"))
                                     .color(p.text_muted)
-                                    .size(12.5),
+                                    .size(crate::ui::theme::ui_px(12.5)),
                             );
                         }
                         if let Some(r) = c.results.last() {
@@ -4835,7 +4929,11 @@ impl DataCraftApp {
                                     ],
                                 )
                             };
-                            ui.label(RichText::new(text).color(p.text_muted).size(12.5));
+                            ui.label(
+                                RichText::new(text)
+                                    .color(p.text_muted)
+                                    .size(crate::ui::theme::ui_px(12.5)),
+                            );
                         }
                     }
                     if let Some((msg, is_err)) = &self.status_msg {
@@ -4847,9 +4945,13 @@ impl DataCraftApp {
                             .scope(|ui| {
                                 ui.set_max_width(max_w);
                                 ui.add(
-                                    egui::Label::new(RichText::new(msg).color(color).size(12.5))
-                                        .truncate()
-                                        .sense(Sense::click()),
+                                    egui::Label::new(
+                                        RichText::new(msg)
+                                            .color(color)
+                                            .size(crate::ui::theme::ui_px(12.5)),
+                                    )
+                                    .truncate()
+                                    .sense(Sense::click()),
                                 )
                             })
                             .inner;
@@ -5957,10 +6059,12 @@ impl DataCraftApp {
             let resp = egui::Modal::new(egui::Id::new("settings"))
                 .frame(frame)
                 .show(ctx, |ui| {
-                    ui.set_width(300.0);
+                    ui.set_width(420.0);
                     ui.label(RichText::new(tr("Settings")).font(theme::bold(15.0)));
                     ui.add_space(8.0);
                     self.view_menu(ui);
+                    ui.separator();
+                    self.font_settings(ui);
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label(tr("Max rows per query:"));
@@ -6057,7 +6161,7 @@ impl DataCraftApp {
                                         "You have {version}. Download it from the release page.",
                                         &[("version", &env!("CARGO_PKG_VERSION"))],
                                     ))
-                                    .size(12.0)
+                                    .size(crate::ui::theme::ui_px(12.0))
                                     .color(p.muted),
                                 );
                             });
@@ -6542,9 +6646,11 @@ fn stripe_button(ui: &mut Ui, ico: Ico, active: bool, tooltip: &str) -> egui::Re
 
 fn breadcrumb(ui: &mut Ui, ico: Option<Ico>, text: &str) {
     let p = theme::pal(ui);
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::proportional(12.5), p.text_muted);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(crate::ui::theme::ui_px(12.5)),
+        p.text_muted,
+    );
     let w = 6.0 + if ico.is_some() { 20.0 } else { 0.0 } + galley.size().x + 6.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
     if resp.hovered() {
@@ -6702,7 +6808,14 @@ impl eframe::App for DataCraftApp {
             ctx.set_zoom_factor(self.zoom);
             self.applied_zoom = Some(self.zoom);
         }
-        if self.applied_dark != Some(self.dark) || self.perf.style_outdated() {
+        let fonts = (self.fonts.clone(), self.ui_font_size);
+        let fonts_changed = self.applied_fonts.as_ref() != Some(&fonts);
+        if fonts_changed {
+            theme::set_ui_font_size(self.ui_font_size);
+            theme::install_fonts_with(ctx, &self.fonts);
+            self.applied_fonts = Some(fonts);
+        }
+        if fonts_changed || self.applied_dark != Some(self.dark) || self.perf.style_outdated() {
             theme::apply(ctx, self.dark);
             self.applied_dark = Some(self.dark);
             self.perf.apply_style(ctx);
@@ -6825,6 +6938,8 @@ impl eframe::App for DataCraftApp {
             save_on_row_change: self.save_on_row_change,
             islands_dark: self.dark,
             font_size: self.font_size,
+            fonts: self.fonts.clone(),
+            ui_font_size: self.ui_font_size,
             max_rows: self.max_rows,
             auto_complete: self.auto_complete,
             consoles: self
@@ -6986,6 +7101,9 @@ mod tests {
             dark: true,
             applied_dark: None,
             font_size: DEFAULT_FONT_SIZE,
+            fonts: Default::default(),
+            ui_font_size: theme::DEFAULT_UI_FONT_SIZE,
+            applied_fonts: None,
             max_rows: 1000,
             auto_complete: true,
             status_msg: None,
@@ -7821,5 +7939,92 @@ mod tests {
             preview_text(Driver::Sqlite, &["DELETE FROM t".to_string()]),
             "DELETE FROM t;"
         );
+    }
+
+    fn settings_harness(
+        app: DataCraftApp,
+        dark: bool,
+    ) -> egui_kittest::Harness<'static, DataCraftApp> {
+        let mut first = true;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(560.0, 620.0))
+            .build_ui_state(
+                move |ui, app: &mut DataCraftApp| {
+                    if std::mem::take(&mut first) {
+                        theme::install_fonts_with(ui.ctx(), &app.fonts);
+                        theme::apply(ui.ctx(), dark);
+                        return;
+                    }
+                    let ctx = ui.ctx().clone();
+                    app.dialogs(&ctx);
+                },
+                app,
+            );
+        h.state_mut().show_settings = true;
+        h.run_steps(3);
+        h
+    }
+
+    /// Settings lists the interface and editor fonts, with the defaults first, and picking
+    /// the default again stores no font.
+    #[test]
+    fn settings_pick_interface_and_editor_fonts() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let mut app = tabs_app();
+        app.fonts.editor = Some("Menlo".into());
+        let mut h = settings_harness(app, false);
+        assert!(h.query_by_label("Interface:").is_some());
+        assert!(h.query_by_label("Editor:").is_some());
+        use egui_kittest::kittest::NodeT;
+        let shown: Vec<String> = h
+            .get_all_by_role(Role::ComboBox)
+            .map(|c| c.accesskit_node().value().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                format!("{} (default)", theme::default_ui_font()),
+                "Menlo".into()
+            ]
+        );
+        // The editor's default is JetBrains Mono.
+        h.get_all_by_role(Role::ComboBox)
+            .nth(1)
+            .expect("editor font combo")
+            .click();
+        h.run_steps(3);
+        h.get_by_label("JetBrains Mono (default)").click();
+        h.run_steps(3);
+        assert_eq!(h.state().fonts.editor, None);
+    }
+
+    /// Writes Settings with the font pickers to target/branding-snapshots.
+    #[test]
+    #[ignore = "Requires a GPU; renders Settings with the font pickers"]
+    fn render_font_settings() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/branding-snapshots");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut h = settings_harness(tabs_app(), true);
+        h.render()
+            .unwrap()
+            .save(dir.join("font-settings.png"))
+            .unwrap();
+        // A system font for each, at a larger interface size.
+        let mac = cfg!(target_os = "macos");
+        let mut app = tabs_app();
+        app.fonts = theme::FontChoice {
+            ui: Some(if mac { "Helvetica Neue" } else { "DejaVu Sans" }.into()),
+            editor: Some(if mac { "Menlo" } else { "DejaVu Sans Mono" }.into()),
+        };
+        app.ui_font_size = 15.0;
+        theme::set_ui_font_size(15.0);
+        let mut h = settings_harness(app, true);
+        h.render()
+            .unwrap()
+            .save(dir.join("font-settings-system.png"))
+            .unwrap();
+        theme::set_ui_font_size(theme::DEFAULT_UI_FONT_SIZE);
     }
 }

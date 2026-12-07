@@ -190,7 +190,12 @@
     "Another SSH server to go through first, like ssh -J": "先经过的另一台 SSH 服务器，类似 ssh -J",
     "Earlier": "提前",
     "Remove Jump Host": "移除跳板机",
-    "Local": "本地"
+    "Local": "本地",
+    "Fonts": "字体",
+    "Interface:": "界面：",
+    "Editor:": "编辑器：",
+    "{font} (default)": "{font}（默认）",
+    "Reading the installed fonts…": "正在读取已安装的字体…"
   },
   "console": {
     "Loading…": "正在加载…",

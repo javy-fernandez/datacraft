@@ -228,7 +228,7 @@ pub const FONT_MONO_BOLD: &str = "mono-bold";
 pub const FONT_MONO_ITALIC: &str = "mono-italic";
 
 pub fn bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FONT_BOLD.into()))
+    FontId::new(ui_px(size), FontFamily::Name(FONT_BOLD.into()))
 }
 
 pub fn mono_bold(size: f32) -> FontId {
@@ -279,56 +279,158 @@ fn system_fonts() -> &'static [(String, Arc<FontData>)] {
     })
 }
 
-/// Inter (UI) and JetBrains Mono (editor and grid). egui's default fonts remain as
-/// fallback for symbols and emoji, and system fonts for CJK, Hangul, Thai…
-pub fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
-    // On Windows, grid-fit stems horizontally too (egui's default keeps them where the
-    // outline puts them), so text stays crisp at 100 % scale (#83). Inter is the hinted
-    // TrueType build there; JetBrains Mono goes through skrifa's auto-hinter. macOS and
-    // Linux keep egui's default rendering and the unhinted Inter, which look better there.
-    let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
-        let data = FontData::from_static(bytes);
-        #[cfg(windows)]
-        let data = data.tweak(egui::epaint::text::FontTweak {
-            hinting_target: egui::epaint::text::HintingTarget::Smooth(
-                egui::epaint::text::SmoothHinting {
-                    light: false,
-                    symmetric_rendering: false,
-                    preserve_linear_metrics: false,
-                },
-            ),
-            ..Default::default()
-        });
-        fonts.font_data.insert(name.to_owned(), Arc::new(data));
-    };
+/// The bundled fonts, by the names Settings stores.
+pub const INTER: &str = "Inter";
+pub const JETBRAINS_MONO: &str = "JetBrains Mono";
+/// Windows' own interface font, the default there: its hinting suits low-dpi screens (#83).
+pub const SEGOE_UI: &str = "Segoe UI";
+
+/// The interface's base text size, in points; [`ui_px`] scales the others with it.
+pub const DEFAULT_UI_FONT_SIZE: f32 = 13.0;
+
+/// The interface and editor fonts picked in Settings (`None` = the default).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FontChoice {
+    pub ui: Option<String>,
+    pub editor: Option<String>,
+}
+
+/// The interface font when none is picked: Segoe UI on Windows, Inter elsewhere.
+pub fn default_ui_font() -> &'static str {
+    if cfg!(windows) { SEGOE_UI } else { INTER }
+}
+
+/// Interface text scale, as f32 bits (1.0 = the 13 pt default).
+static UI_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3F80_0000);
+
+/// Sets the interface text size; [`apply`] must run again for the text styles to follow.
+pub fn set_ui_font_size(size: f32) {
+    let scale = size.clamp(8.0, 24.0) / DEFAULT_UI_FONT_SIZE;
+    UI_SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// An interface text size designed for 13 pt, at the size picked in Settings.
+pub fn ui_px(size: f32) -> f32 {
+    size * f32::from_bits(UI_SCALE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// On Windows, grid-fit stems horizontally too (egui's default keeps them where the outline
+/// puts them), so text stays crisp at 100 % scale (#83). macOS and Linux keep egui's
+/// default rendering, which looks better there.
+fn tweaked(data: FontData) -> FontData {
+    if !cfg!(windows) {
+        return data;
+    }
+    data.tweak(egui::epaint::text::FontTweak {
+        hinting_target: egui::epaint::text::HintingTarget::Smooth(
+            egui::epaint::text::SmoothHinting {
+                light: false,
+                symmetric_rendering: false,
+                preserve_linear_metrics: false,
+            },
+        ),
+        ..Default::default()
+    })
+}
+
+/// Inter (hinted TrueType on Windows, where it's grid-fitted; the plain OpenType elsewhere).
+fn inter() -> (&'static [u8], &'static [u8]) {
     #[cfg(windows)]
-    let (inter, inter_semibold): (&'static [u8], &'static [u8]) = (
+    return (
         include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
         include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
     );
     #[cfg(not(windows))]
-    let (inter, inter_semibold): (&'static [u8], &'static [u8]) = (
+    return (
         include_bytes!("../../assets/fonts/Inter-Regular.otf"),
         include_bytes!("../../assets/fonts/Inter-SemiBold.otf"),
     );
-    add(&mut fonts, "Inter", inter);
-    add(&mut fonts, "Inter-SemiBold", inter_semibold);
-    add(
-        &mut fonts,
-        "JBMono",
-        include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf"),
-    );
-    add(
-        &mut fonts,
-        "JBMono-Bold",
-        include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf"),
-    );
-    add(
-        &mut fonts,
-        "JBMono-Italic",
-        include_bytes!("../../assets/fonts/JetBrainsMono-Italic.ttf"),
-    );
+}
+
+/// Segoe UI and Segoe UI Semibold from the Windows fonts folder, read once.
+fn segoe_ui() -> Option<(&'static [u8], &'static [u8])> {
+    static FILES: std::sync::OnceLock<Option<(&'static [u8], &'static [u8])>> =
+        std::sync::OnceLock::new();
+    *FILES.get_or_init(|| {
+        if !cfg!(windows) {
+            return None;
+        }
+        let windir = std::env::var("WINDIR")
+            .or_else(|_| std::env::var("SystemRoot"))
+            .unwrap_or_else(|_| r"C:\Windows".into());
+        let read = |file: &str| -> Option<&'static [u8]> {
+            let bytes = std::fs::read(std::path::Path::new(&windir).join("Fonts").join(file));
+            Some(Box::leak(bytes.ok()?.into_boxed_slice()))
+        };
+        Some((read("segoeui.ttf")?, read("seguisb.ttf")?))
+    })
+}
+
+/// The bundled fonts with the default choice, for tests. See [`install_fonts_with`].
+#[cfg(test)]
+pub fn install_fonts(ctx: &egui::Context) {
+    install_fonts_with(ctx, &FontChoice::default());
+}
+
+/// The interface font (proportional and bold) and the editor font (monospace, its bold and
+/// italic), from `choice`. A picked font that isn't installed falls back to the default.
+/// egui's default fonts remain as fallback for symbols and emoji, and system fonts for CJK,
+/// Hangul, Thai…
+pub fn install_fonts_with(ctx: &egui::Context, choice: &FontChoice) {
+    let mut fonts = FontDefinitions::default();
+    let mut add = |name: &str, data: FontData| {
+        fonts
+            .font_data
+            .insert(name.to_owned(), Arc::new(tweaked(data)));
+    };
+
+    let ui_name = choice.ui.as_deref().unwrap_or(default_ui_font());
+    let ui = match ui_name {
+        INTER => None,
+        SEGOE_UI if segoe_ui().is_some() => {
+            segoe_ui().map(|(r, b)| (FontData::from_static(r), FontData::from_static(b)))
+        }
+        name => crate::ui::fonts::load(name, fontdb::Weight::SEMIBOLD)
+            .map(|f| ((*f.regular).clone(), (*f.bold).clone())),
+    };
+    let (regular, semibold) = ui.unwrap_or_else(|| {
+        let (r, b) = inter();
+        (FontData::from_static(r), FontData::from_static(b))
+    });
+    add("ui", regular);
+    add("ui-bold", semibold);
+
+    let editor = choice
+        .editor
+        .as_deref()
+        .filter(|name| *name != JETBRAINS_MONO)
+        .and_then(|name| crate::ui::fonts::load(name, fontdb::Weight::BOLD));
+    match editor {
+        Some(faces) => {
+            add("mono", (*faces.regular).clone());
+            add("mono-bold", (*faces.bold).clone());
+            add("mono-italic", (*faces.italic).clone());
+        }
+        None => {
+            add(
+                "mono",
+                FontData::from_static(include_bytes!(
+                    "../../assets/fonts/JetBrainsMono-Regular.ttf"
+                )),
+            );
+            add(
+                "mono-bold",
+                FontData::from_static(include_bytes!("../../assets/fonts/JetBrainsMono-Bold.ttf")),
+            );
+            add(
+                "mono-italic",
+                FontData::from_static(include_bytes!(
+                    "../../assets/fonts/JetBrainsMono-Italic.ttf"
+                )),
+            );
+        }
+    }
 
     let mut fallback_prop = fonts
         .families
@@ -352,26 +454,38 @@ pub fn install_fonts(ctx: &egui::Context) {
     };
     fonts
         .families
-        .insert(FontFamily::Proportional, with("Inter", &fallback_prop));
+        .insert(FontFamily::Proportional, with("ui", &fallback_prop));
     fonts
         .families
-        .insert(FontFamily::Monospace, with("JBMono", &fallback_mono));
+        .insert(FontFamily::Monospace, with("mono", &fallback_mono));
     fonts.families.insert(
         FontFamily::Name(FONT_BOLD.into()),
-        with("Inter-SemiBold", &fallback_prop),
+        with("ui-bold", &fallback_prop),
     );
     fonts.families.insert(
         FontFamily::Name(FONT_MONO_BOLD.into()),
-        with("JBMono-Bold", &fallback_mono),
+        with("mono-bold", &fallback_mono),
     );
     fonts.families.insert(
         FontFamily::Name(FONT_MONO_ITALIC.into()),
-        with("JBMono-Italic", &fallback_mono),
+        with("mono-italic", &fallback_mono),
     );
     ctx.set_fonts(fonts);
 }
 
 // ------------------------------------------------------------------ visuals
+
+/// How glyph coverage turns into opacity. Windows has no ClearType in egui, so dark text on a
+/// light background gets its edges strengthened, closer to native apps (#83); dark mode keeps
+/// egui's default, which already does that.
+fn text_contrast(dark: bool, windows: bool) -> egui::epaint::FontColorTransferFunction {
+    use egui::epaint::FontColorTransferFunction as F;
+    match (dark, windows) {
+        (true, _) => F::DARK_MODE_DEFAULT,
+        (false, true) => F::Gamma(0.7),
+        (false, false) => F::LIGHT_MODE_DEFAULT,
+    }
+}
 
 pub fn apply(ctx: &egui::Context, dark: bool) {
     let p = palette(dark);
@@ -412,6 +526,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.collapsing_header_frame = false;
     v.indent_has_left_vline = false;
     v.handle_shape = egui::style::HandleShape::Circle;
+    v.text_options.color_transfer_function = text_contrast(dark, cfg!(windows));
 
     let r = CornerRadius::same(6);
     let w = &mut v.widgets;
@@ -457,9 +572,9 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     ctx.set_visuals_of(theme, v);
     ctx.all_styles_mut(|s| {
         s.text_styles = [
-            (TextStyle::Small, FontId::proportional(11.0)),
-            (TextStyle::Body, FontId::proportional(13.0)),
-            (TextStyle::Button, FontId::proportional(13.0)),
+            (TextStyle::Small, FontId::proportional(ui_px(11.0))),
+            (TextStyle::Body, FontId::proportional(ui_px(13.0))),
+            (TextStyle::Button, FontId::proportional(ui_px(13.0))),
             (TextStyle::Heading, bold(15.0)),
             (TextStyle::Monospace, FontId::monospace(13.0)),
         ]
@@ -652,9 +767,11 @@ fn text_tool_button(
     } else {
         p.text
     };
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::proportional(12.5), text_color);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(crate::ui::theme::ui_px(12.5)),
+        text_color,
+    );
     let (rect, response) =
         ui.allocate_exact_size(vec2(galley.size().x + 32.0, 24.0), Sense::click());
     response.widget_info(|| {
@@ -775,9 +892,11 @@ pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
 /// Rounded gray badge (List.Tag).
 pub fn paint_badge(ui: &Ui, left_center: egui::Pos2, text: &str) -> Rect {
     let p = pal(ui);
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::proportional(11.0), p.badge_fg);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        FontId::proportional(crate::ui::theme::ui_px(11.0)),
+        p.badge_fg,
+    );
     let rect = Rect::from_min_size(
         egui::pos2(left_center.x, left_center.y - 9.0),
         vec2(galley.size().x + 12.0, 18.0),
@@ -916,7 +1035,7 @@ pub fn tab(
     closable: bool,
 ) -> (Response, bool) {
     let p = pal(ui);
-    let font = FontId::proportional(13.0);
+    let font = FontId::proportional(crate::ui::theme::ui_px(13.0));
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, p.text);
     let icon_w = if ico.is_some() { 22.0 } else { 0.0 };
     let close_w = if closable { 22.0 } else { 0.0 };
@@ -987,6 +1106,42 @@ mod tests {
     use super::*;
 
     /// Issue #4: CJK, Hangul and Thai in the grid and the UI used to show as boxes.
+    /// A picked font that isn't installed falls back to the bundled ones; an installed one
+    /// replaces them, bold and italic included.
+    #[test]
+    fn picked_fonts_load_or_fall_back() {
+        let missing = FontChoice {
+            ui: Some("No Such Font 123".into()),
+            editor: Some("No Such Mono 123".into()),
+        };
+        let ctx = egui::Context::default();
+        install_fonts_with(&ctx, &missing);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            ui.label("Fallback");
+        });
+        out.textures_delta.clear();
+        assert!(crate::ui::fonts::load("No Such Font 123", fontdb::Weight::BOLD).is_none());
+        #[cfg(target_os = "macos")]
+        {
+            let menlo = crate::ui::fonts::load("Menlo", fontdb::Weight::BOLD).expect("Menlo");
+            assert_ne!(
+                menlo.regular.index, menlo.bold.index,
+                "Menlo has a bold face"
+            );
+            install_fonts_with(
+                &ctx,
+                &FontChoice {
+                    ui: Some("Helvetica".into()),
+                    editor: Some("Menlo".into()),
+                },
+            );
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                ui.label(egui::RichText::new("Menlo").monospace());
+            });
+            out.textures_delta.clear();
+        }
+    }
+
     #[test]
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn system_fonts_cover_cjk_hangul_and_thai() {

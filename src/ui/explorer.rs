@@ -204,7 +204,7 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
     let text_color = spec.label_color.unwrap_or(p.text);
     let label_galley = ui.painter().layout_no_wrap(
         spec.label.to_owned(),
-        FontId::proportional(13.0),
+        FontId::proportional(crate::ui::theme::ui_px(13.0)),
         text_color,
     );
     let x_label = 12.0 + spec.depth as f32 * INDENT + 20.0 + 16.0 + 6.0;
@@ -212,7 +212,11 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
     if let Some(b) = spec.badge {
         needed += ui
             .painter()
-            .layout_no_wrap(b.to_owned(), FontId::proportional(11.0), p.badge_fg)
+            .layout_no_wrap(
+                b.to_owned(),
+                FontId::proportional(crate::ui::theme::ui_px(11.0)),
+                p.badge_fg,
+            )
             .size()
             .x
             + 12.0
@@ -221,7 +225,11 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
     if let Some((d, _)) = spec.detail {
         needed += ui
             .painter()
-            .layout_no_wrap(d.to_owned(), FontId::proportional(12.0), p.muted)
+            .layout_no_wrap(
+                d.to_owned(),
+                FontId::proportional(crate::ui::theme::ui_px(12.0)),
+                p.muted,
+            )
             .size()
             .x;
     }
@@ -309,7 +317,7 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
             pos2(x, cy),
             egui::Align2::LEFT_CENTER,
             d,
-            FontId::proportional(12.0),
+            FontId::proportional(crate::ui::theme::ui_px(12.0)),
             color,
         );
     }

@@ -516,7 +516,10 @@ impl SessionMonitor {
                                 color,
                             );
                         }
-                        let text = RichText::new(&label).monospace().size(12.0).color(p.text);
+                        let text = RichText::new(&label)
+                            .monospace()
+                            .size(crate::ui::theme::ui_px(12.0))
+                            .color(p.text);
                         let response = ui.add(
                             egui::Label::new(if session.own { text.italics() } else { text })
                                 .truncate()
@@ -601,7 +604,7 @@ impl SessionMonitor {
                             egui::Label::new(
                                 RichText::new(session.blocked_by.join(", "))
                                     .monospace()
-                                    .size(12.0)
+                                    .size(crate::ui::theme::ui_px(12.0))
                                     .color(p.warn),
                             )
                             .truncate()
@@ -617,7 +620,10 @@ impl SessionMonitor {
                             .join(" ");
                         let response = ui.add(
                             egui::Label::new(
-                                RichText::new(line).monospace().size(12.0).color(p.text),
+                                RichText::new(line)
+                                    .monospace()
+                                    .size(crate::ui::theme::ui_px(12.0))
+                                    .color(p.text),
                             )
                             .truncate()
                             .selectable(false),
@@ -629,7 +635,7 @@ impl SessionMonitor {
                                     egui::Label::new(
                                         RichText::new(preview(&session.query, TOOLTIP_CHARS))
                                             .monospace()
-                                            .size(12.0),
+                                            .size(crate::ui::theme::ui_px(12.0)),
                                     )
                                     .wrap(),
                                 );
@@ -669,7 +675,7 @@ impl SessionMonitor {
                 area.center(),
                 egui::Align2::CENTER_CENTER,
                 tr("No matching sessions"),
-                FontId::proportional(13.0),
+                FontId::proportional(crate::ui::theme::ui_px(13.0)),
                 p.muted,
             );
         }

@@ -316,7 +316,7 @@ impl ModifyTableDialog {
             ui,
             Some(Ico::Plus),
             tr("Add Index"),
-            FontId::proportional(13.0),
+            FontId::proportional(crate::ui::theme::ui_px(13.0)),
             false,
             true,
         )

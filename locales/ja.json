@@ -190,7 +190,12 @@
     "Another SSH server to go through first, like ssh -J": "先に経由する別の SSH サーバー（ssh -J と同様）",
     "Earlier": "前へ",
     "Remove Jump Host": "踏み台を削除",
-    "Local": "ローカル"
+    "Local": "ローカル",
+    "Fonts": "フォント",
+    "Interface:": "インターフェイス:",
+    "Editor:": "エディター:",
+    "{font} (default)": "{font}（デフォルト）",
+    "Reading the installed fonts…": "インストール済みのフォントを読み込んでいます…"
   },
   "console": {
     "Loading…": "読み込み中…",

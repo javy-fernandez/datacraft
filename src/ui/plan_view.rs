@@ -111,7 +111,7 @@ pub fn show(ui: &mut Ui, plan: &PlanNode, salt: u64) -> bool {
                             );
                             ui.label(
                                 RichText::new(format!("{:.0}%", share * 100.0))
-                                    .size(12.0)
+                                    .size(crate::ui::theme::ui_px(12.0))
                                     .color(p.muted),
                             );
                         });
@@ -120,7 +120,9 @@ pub fn show(ui: &mut Ui, plan: &PlanNode, salt: u64) -> bool {
                         } else {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&node.detail).size(12.0).color(p.muted),
+                                    RichText::new(&node.detail)
+                                        .size(crate::ui::theme::ui_px(12.0))
+                                        .color(p.muted),
                                 )
                                 .extend(),
                             );

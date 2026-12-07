@@ -11,6 +11,7 @@ pub mod editing;
 pub mod explorer;
 pub mod filter_sort;
 pub mod fk_nav;
+pub mod fonts;
 pub mod icons;
 pub mod import_dialog;
 pub mod inspector;

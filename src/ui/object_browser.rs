@@ -804,7 +804,8 @@ impl ObjectBrowser {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.set_min_width(1160.0);
-                            ui.style_mut().override_font_id = Some(FontId::proportional(12.0));
+                            ui.style_mut().override_font_id =
+                                Some(FontId::proportional(crate::ui::theme::ui_px(12.0)));
                             let mut table = TableBuilder::new(ui)
                                 .id_salt("object_list")
                                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
@@ -997,7 +998,7 @@ impl ObjectBrowser {
                                     pos2(rect.left() + 27.0, rect.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     item.key.name(),
-                                    FontId::proportional(12.0),
+                                    FontId::proportional(crate::ui::theme::ui_px(12.0)),
                                     if selected {
                                         p.text
                                     } else {
@@ -1444,7 +1445,7 @@ impl ObjectBrowser {
                                     rect.left_center() + vec2(28.0, 0.0),
                                     egui::Align2::LEFT_CENTER,
                                     &routine.name,
-                                    FontId::proportional(12.5),
+                                    FontId::proportional(crate::ui::theme::ui_px(12.5)),
                                     p.text,
                                 );
                                 responses.push((*routine, reference, response));
@@ -1493,7 +1494,7 @@ impl ObjectBrowser {
                             ui,
                             Some(icon),
                             label,
-                            FontId::proportional(12.5),
+                            FontId::proportional(crate::ui::theme::ui_px(12.5)),
                             false,
                             connection.status == ConnStatus::Connected,
                         )
@@ -1628,7 +1629,7 @@ impl ObjectBrowser {
                             } else {
                                 tr("Edit Function…")
                             },
-                            FontId::proportional(12.5),
+                            FontId::proportional(crate::ui::theme::ui_px(12.5)),
                             false,
                             connected,
                         )
@@ -1642,7 +1643,7 @@ impl ObjectBrowser {
                             ui,
                             Some(Ico::Play),
                             tr("Execute…"),
-                            FontId::proportional(12.5),
+                            FontId::proportional(crate::ui::theme::ui_px(12.5)),
                             false,
                             connected,
                         )

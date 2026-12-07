@@ -190,7 +190,12 @@
     "Another SSH server to go through first, like ssh -J": "Un autre serveur SSH par lequel passer d’abord, comme ssh -J",
     "Earlier": "Plus tôt",
     "Remove Jump Host": "Retirer l’hôte de rebond",
-    "Local": "Local"
+    "Local": "Local",
+    "Fonts": "Polices",
+    "Interface:": "Interface :",
+    "Editor:": "Éditeur :",
+    "{font} (default)": "{font} (par défaut)",
+    "Reading the installed fonts…": "Lecture des polices installées…"
   },
   "console": {
     "Loading…": "Chargement…",

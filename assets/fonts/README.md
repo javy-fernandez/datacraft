@@ -11,3 +11,6 @@ cirílicos con fontTools (sin funciones OpenType):
 - `Inter-*.otf` (macOS y Linux): la versión normal, con el renderizado por defecto de egui.
 - `Inter-*.ttf` (solo Windows): la versión TrueType con hinting ("Inter Hinted for Windows" de
   Inter 3.19), que con el ajuste a la rejilla de píxeles se ve nítida a escala 100 % (#83).
+
+En Windows la interfaz usa por defecto Segoe UI, la fuente del sistema, leída de `%WINDIR%\Fonts`
+(no se incluye); Inter se puede elegir en Settings → Fonts, igual que cualquier fuente instalada.
