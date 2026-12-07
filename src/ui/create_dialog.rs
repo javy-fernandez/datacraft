@@ -868,6 +868,8 @@ fn searchable_combo(ui: &mut Ui, id: &str, value: &mut String, options: &[String
         .selected_text(shown)
         .width(260.0)
         .height(320.0)
+        // Clicking the filter box must not close the menu (#87); picking an option does.
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
             let mut filter: String = ui.data_mut(|d| d.get_temp(filter_id)).unwrap_or_default();
             ui.add(
@@ -878,6 +880,7 @@ fn searchable_combo(ui: &mut Ui, id: &str, value: &mut String, options: &[String
             ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
             if ui.selectable_label(value.is_empty(), empty).clicked() {
                 value.clear();
+                ui.close();
             }
             let f = filter.to_lowercase();
             for o in options
@@ -887,6 +890,7 @@ fn searchable_combo(ui: &mut Ui, id: &str, value: &mut String, options: &[String
             {
                 if ui.selectable_label(value == o, o).clicked() {
                     value.clone_from(o);
+                    ui.close();
                 }
             }
         });
@@ -1000,6 +1004,34 @@ mod tests {
         d.columns[1].name = "x".into();
         d.columns[1].data_type = " ".into();
         assert!(d.validate().is_err(), "missing type");
+    }
+
+    /// #87: clicking the filter box keeps the menu open, typing filters, picking closes it.
+    #[test]
+    fn searchable_combo_filters_without_closing() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let options: Vec<String> = ["latin1", "utf8", "utf8mb4"].map(String::from).into();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 400.0))
+            .build_ui_state(
+                move |ui, value: &mut String| {
+                    searchable_combo(ui, "enc", value, &options, "Default");
+                },
+                String::new(),
+            );
+        h.run();
+        h.get_by_role(Role::ComboBox).click();
+        h.run();
+        h.get_by_role(Role::TextInput).click();
+        h.run();
+        h.get_by_role(Role::TextInput).type_text("mb4");
+        h.run();
+        assert!(h.query_by_label("latin1").is_none(), "filtered out");
+        h.get_by_label("utf8mb4").click();
+        h.run();
+        assert_eq!(h.state(), "utf8mb4");
+        assert!(h.query_by_role(Role::TextInput).is_none(), "menu closed");
     }
 
     /// Writes previews of "New Database" to target/dialog-snapshots.
