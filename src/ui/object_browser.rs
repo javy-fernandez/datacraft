@@ -807,6 +807,7 @@ impl ObjectBrowser {
                             ui.style_mut().override_font_id = Some(FontId::proportional(12.0));
                             let mut table = TableBuilder::new(ui)
                                 .id_salt("object_list")
+                                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                                 .resizable(true)
                                 .sense(Sense::click_and_drag());
                             if let Some(row) = scroll_to {
@@ -839,37 +840,36 @@ impl ObjectBrowser {
                                         let selected = self.selection.contains(&item.key);
                                         row.set_selected(selected);
                                         row.col(|ui| {
-                                            ui.horizontal(|ui| {
-                                                let (rect, _) = ui.allocate_exact_size(
-                                                    vec2(16.0, 16.0),
-                                                    Sense::hover(),
-                                                );
-                                                let color = item_color(item, organization)
-                                                    .unwrap_or(p.icon);
-                                                icons::paint(
-                                                    ui.painter(),
-                                                    rect,
-                                                    item.table.map_or(Ico::Folder, |t| {
-                                                        object_icon(t.kind)
-                                                    }),
-                                                    color,
-                                                    &p,
-                                                    true,
-                                                );
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(item.key.name()).color(
-                                                            if selected {
-                                                                p.text
-                                                            } else {
-                                                                item_color(item, organization)
-                                                                    .unwrap_or(p.text)
-                                                            },
-                                                        ),
-                                                    )
-                                                    .truncate(),
-                                                );
-                                            });
+                                            // Cells lay out left to right, centred vertically, so the
+                                            // name lines up with the other columns (#90).
+                                            let (rect, _) = ui.allocate_exact_size(
+                                                vec2(16.0, 16.0),
+                                                Sense::hover(),
+                                            );
+                                            let color =
+                                                item_color(item, organization).unwrap_or(p.icon);
+                                            icons::paint(
+                                                ui.painter(),
+                                                rect,
+                                                item.table
+                                                    .map_or(Ico::Folder, |t| object_icon(t.kind)),
+                                                color,
+                                                &p,
+                                                true,
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(item.key.name()).color(
+                                                        if selected {
+                                                            p.text
+                                                        } else {
+                                                            item_color(item, organization)
+                                                                .unwrap_or(p.text)
+                                                        },
+                                                    ),
+                                                )
+                                                .truncate(),
+                                            );
                                         });
                                         let info = match &item.key {
                                             ItemKey::Table(t) => self
@@ -1331,6 +1331,7 @@ impl ObjectBrowser {
                 if self.layout == ObjectLayout::List {
                     TableBuilder::new(ui)
                         .id_salt("routine_list")
+                        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                         .resizable(true)
                         .sense(Sense::click())
                         .column(Column::initial(260.0).at_least(160.0))
@@ -1357,19 +1358,18 @@ impl ObjectBrowser {
                                     self.selected_routine.as_ref() == Some(&reference),
                                 );
                                 row.col(|ui| {
-                                    ui.horizontal(|ui| {
-                                        let (rect, _) = ui
-                                            .allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                                        icons::paint(
-                                            ui.painter(),
-                                            rect,
-                                            icon,
-                                            p.routine_icon,
-                                            &p,
-                                            true,
-                                        );
-                                        ui.add(egui::Label::new(&routine.name).truncate());
-                                    });
+                                    // Cells lay out left to right, centred vertically (#90).
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                                    icons::paint(
+                                        ui.painter(),
+                                        rect,
+                                        icon,
+                                        p.routine_icon,
+                                        &p,
+                                        true,
+                                    );
+                                    ui.add(egui::Label::new(&routine.name).truncate());
                                 });
                                 row.col(|ui| {
                                     ui.add(egui::Label::new(&routine.arguments).truncate());
@@ -2282,6 +2282,23 @@ mod tests {
         h.get_by_label("Name").click();
         h.run_steps(2);
         assert_eq!(listed(&h), ["orders", "events", "customers"]);
+    }
+
+    /// The name cell, with its icon, is centred in the row like the other cells (#90).
+    #[test]
+    fn list_names_line_up_with_the_other_cells() {
+        let mut h = harness(ObjectLayout::List, false);
+        h.state_mut().browser.catalog.insert(
+            ("public".into(), "customers".into()),
+            ObjectInfo {
+                engine: Some("InnoDB".into()),
+                ..Default::default()
+            },
+        );
+        h.run_steps(2);
+        let name = h.get_by_label("customers").rect().center().y;
+        let rows = h.get_by_label("InnoDB").rect().center().y;
+        assert!((name - rows).abs() < 0.5, "name at {name}, rows at {rows}");
     }
 
     #[test]
