@@ -1,4 +1,6 @@
-//! SSH tunnels: a data source can reach its database through a bastion host.
+//! SSH tunnels: a data source can reach its database through a bastion host, and through jump
+//! hosts before it (OpenSSH's `ProxyJump`, #86): each SSH connection after the first travels in
+//! a `direct-tcpip` channel of the one before, with its own sign-in, key check and keepalives.
 //!
 //! `Session::connect` asks for the data source's tunnel (`shared`): a listener on `127.0.0.1`
 //! whose connections go, through the bastion (`direct-tcpip`), to the database's host and port as
@@ -59,9 +61,28 @@ pub struct SshSettings {
     pub password: String,
     #[serde(skip)]
     pub passphrase: String,
+    /// Jump hosts to go through first, in order; the last one reaches `host` (#86).
+    pub jumps: Vec<SshHop>,
 }
 
-impl SshSettings {
+/// One SSH server of the way: a jump host, or the server that reaches the database.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SshHop {
+    pub host: String,
+    /// 0 = 22.
+    pub port: u16,
+    pub user: String,
+    pub auth: SshAuth,
+    pub key_file: String,
+    /// In the keychain, like the database password.
+    #[serde(skip)]
+    pub password: String,
+    #[serde(skip)]
+    pub passphrase: String,
+}
+
+impl SshHop {
     pub fn port(&self) -> u16 {
         if self.port == 0 { 22 } else { self.port }
     }
@@ -83,9 +104,45 @@ impl SshSettings {
         }
     }
 
-    /// The secrets, for the keychain.
     pub fn has_secrets(&self) -> bool {
         !self.password.is_empty() || !self.passphrase.is_empty()
+    }
+}
+
+impl SshSettings {
+    /// The server that reaches the database, as a hop.
+    pub fn server(&self) -> SshHop {
+        SshHop {
+            host: self.host.clone(),
+            port: self.port,
+            user: self.user.clone(),
+            auth: self.auth,
+            key_file: self.key_file.clone(),
+            password: self.password.clone(),
+            passphrase: self.passphrase.clone(),
+        }
+    }
+
+    /// Every SSH server of the way, the first jump host first.
+    pub fn hops(&self) -> Vec<SshHop> {
+        let mut hops = self.jumps.clone();
+        hops.push(self.server());
+        hops
+    }
+
+    /// "user@bastion" (with the port when it isn't 22), for messages; with jump hosts, the
+    /// whole way ("jump → user@bastion").
+    pub fn describe(&self) -> String {
+        self.hops()
+            .iter()
+            .map(SshHop::describe)
+            .collect::<Vec<_>>()
+            .join(" → ")
+    }
+
+    /// The secrets, for the keychain.
+    pub fn has_secrets(&self) -> bool {
+        self.server().has_secrets() || self.jumps.iter().any(SshHop::has_secrets)
     }
 }
 
@@ -108,6 +165,21 @@ impl Drop for Tunnel {
 }
 
 type Handle = client::Handle<Client>;
+
+/// The SSH connections of a tunnel, the first jump host first: each one after the first goes
+/// through the one before, and the last reaches the database.
+struct Chain(Vec<Handle>);
+
+impl Chain {
+    /// A connection on the way dropped: the next ones went through it.
+    fn is_closed(&self) -> bool {
+        self.0.iter().any(Handle::is_closed)
+    }
+
+    fn last(&self) -> &Handle {
+        self.0.last().expect("a chain has its server")
+    }
+}
 
 /// Open tunnels, by settings and destination, while a session holds them.
 static TUNNELS: LazyLock<Mutex<HashMap<u64, Weak<Tunnel>>>> = LazyLock::new(Default::default);
@@ -237,7 +309,7 @@ async fn open(settings: &SshSettings, to: (String, u16)) -> anyhow::Result<Tunne
 async fn forward(
     mut stream: TcpStream,
     local_port: u16,
-    ssh: &tokio::sync::Mutex<Option<Arc<Handle>>>,
+    ssh: &tokio::sync::Mutex<Option<Arc<Chain>>>,
     settings: &SshSettings,
     to: &(String, u16),
 ) -> anyhow::Result<()> {
@@ -256,6 +328,7 @@ async fn forward(
             }
         };
         match handle
+            .last()
             .channel_open_direct_tcpip(
                 to.0.as_str(),
                 u32::from(to.1),
@@ -284,7 +357,19 @@ async fn forward(
     Ok(())
 }
 
-async fn connect(s: &SshSettings) -> anyhow::Result<Handle> {
+/// Signs in to every server of the way, in order.
+async fn connect(s: &SshSettings) -> anyhow::Result<Chain> {
+    let hops = s.hops();
+    let mut chain: Vec<Handle> = Vec::with_capacity(hops.len());
+    for hop in &hops {
+        let handle = connect_hop(hop, chain.last()).await?;
+        chain.push(handle);
+    }
+    Ok(Chain(chain))
+}
+
+/// Signs in to one server: straight over TCP, or through the server before it.
+async fn connect_hop(s: &SshHop, through: Option<&Handle>) -> anyhow::Result<Handle> {
     let (host, port) = (s.host(), s.port());
     if host.is_empty() {
         bail!(tr("The SSH host is required"));
@@ -304,12 +389,18 @@ async fn connect(s: &SshSettings) -> anyhow::Result<Handle> {
         port,
         refused: refused.clone(),
     };
-    let mut handle = match tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        client::connect(config, (host, port), handler),
-    )
-    .await
-    {
+    let handshake = async {
+        match through {
+            None => client::connect(config, (host, port), handler).await,
+            Some(jump) => {
+                let channel = jump
+                    .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0)
+                    .await?;
+                client::connect_stream(config, channel.into_stream(), handler).await
+            }
+        }
+    };
+    let mut handle = match tokio::time::timeout(CONNECT_TIMEOUT, handshake).await {
         Err(_) => bail!(trf(
             "Timed out connecting to the SSH server {host}:{port}",
             &[("host", &host), ("port", &port)]
@@ -343,7 +434,7 @@ async fn connect(s: &SshSettings) -> anyhow::Result<Handle> {
 }
 
 /// true once the bastion accepted the user.
-async fn authenticate(handle: &mut Handle, s: &SshSettings) -> anyhow::Result<bool> {
+async fn authenticate(handle: &mut Handle, s: &SshHop) -> anyhow::Result<bool> {
     let user = s.user.trim();
     match s.auth {
         SshAuth::Password => Ok(handle
@@ -539,25 +630,33 @@ fn check_host_key(host: &str, port: u16, key: &PublicKey, files: &[PathBuf]) -> 
     ))
 }
 
-/// The fingerprint of the key the bastion showed and that isn't trusted yet.
-pub fn unknown_key(s: &SshSettings) -> Option<String> {
-    UNKNOWN
-        .lock()
-        .unwrap()
-        .get(&(s.host().to_string(), s.port()))
-        .map(fingerprint)
+/// The first server of the way that showed a key not trusted yet: its host and the key's
+/// fingerprint.
+pub fn unknown_key(s: &SshSettings) -> Option<(String, String)> {
+    let unknown = UNKNOWN.lock().unwrap();
+    s.hops().iter().find_map(|hop| {
+        unknown
+            .get(&(hop.host().to_string(), hop.port()))
+            .map(|key| (hop.host().to_string(), fingerprint(key)))
+    })
 }
 
-/// Trusts the key the bastion showed: it goes to DataCraft's `ssh_known_hosts`.
+/// Trusts the key that server showed: it goes to DataCraft's `ssh_known_hosts`.
 pub fn trust(s: &SshSettings) -> anyhow::Result<()> {
-    let key = UNKNOWN
-        .lock()
-        .unwrap()
-        .remove(&(s.host().to_string(), s.port()))
-        .ok_or_else(|| anyhow!(tr("Test the connection first")))?;
+    let (hop, key) = {
+        let mut unknown = UNKNOWN.lock().unwrap();
+        s.hops()
+            .into_iter()
+            .find_map(|hop| {
+                unknown
+                    .remove(&(hop.host().to_string(), hop.port()))
+                    .map(|key| (hop, key))
+            })
+            .ok_or_else(|| anyhow!(tr("Test the connection first")))?
+    };
     russh::keys::known_hosts::learn_known_hosts_path(
-        s.host(),
-        s.port(),
+        hop.host(),
+        hop.port(),
         &key,
         datacraft_known_hosts(),
     )?;
@@ -573,8 +672,10 @@ mod tests {
     use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session as ServerSession};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// The known hosts file of the end-to-end test, instead of the user's.
+    /// The known hosts file of the end-to-end tests, instead of the user's.
     pub(super) static KNOWN_HOSTS: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// The end-to-end tests share `KNOWN_HOSTS`: one at a time.
+    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn key(line: &str) -> PublicKey {
         russh::keys::parse_public_key_base64(line.split(' ').nth(1).unwrap()).unwrap()
@@ -639,7 +740,10 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains(&fingerprint(&key(ED_B))), "{err}");
-        assert_eq!(unknown_key(&s), Some(fingerprint(&key(ED_B))));
+        assert_eq!(
+            unknown_key(&s),
+            Some(("new.example".to_string(), fingerprint(&key(ED_B))))
+        );
         let pending = UNKNOWN
             .lock()
             .unwrap()
@@ -675,6 +779,12 @@ mod tests {
         assert_eq!(s.describe(), "deploy@bastion");
         s.port = 2222;
         assert_eq!(s.describe(), "deploy@bastion:2222");
+        s.jumps.push(SshHop {
+            host: "edge.example".into(),
+            user: "me".into(),
+            ..Default::default()
+        });
+        assert_eq!(s.describe(), "me@edge.example → deploy@bastion:2222");
     }
 
     #[test]
@@ -899,6 +1009,7 @@ mod tests {
     /// Everything in this process on 127.0.0.1: no SSH server of the system is used.
     #[tokio::test]
     async fn tunnel_through_a_bastion() {
+        let _guard = SERIAL.lock().await;
         let dir = std::env::temp_dir().join(format!("datacraft-ssh-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         *KNOWN_HOSTS.lock().unwrap() = Some(dir.join("known_hosts"));
@@ -922,7 +1033,10 @@ mod tests {
         // First the bastion's key is unknown: refused, and offered with its fingerprint.
         let err = private(&cfg).await.err().expect("unknown key").to_string();
         assert!(err.contains(&host_fingerprint), "{err}");
-        assert_eq!(unknown_key(&cfg.ssh), Some(host_fingerprint.clone()));
+        assert_eq!(
+            unknown_key(&cfg.ssh),
+            Some(("127.0.0.1".to_string(), host_fingerprint.clone()))
+        );
         trust(&cfg.ssh).unwrap();
         assert_eq!(unknown_key(&cfg.ssh), None);
 
@@ -985,6 +1099,71 @@ mod tests {
             tcp.read(&mut buf).await.unwrap_or(0),
             0,
             "closed when the bastion can't reach it"
+        );
+
+        *KNOWN_HOSTS.lock().unwrap() = None;
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #86: two jump hosts before the SSH server, each reached through the one before. Every key
+    /// is asked for in order, and a wrong password names the jump host it belongs to.
+    #[tokio::test]
+    async fn tunnel_through_jump_hosts() {
+        let _guard = SERIAL.lock().await;
+        let dir = std::env::temp_dir().join(format!("datacraft-ssh-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        *KNOWN_HOSTS.lock().unwrap() = Some(dir.join("known_hosts"));
+        let client_key = ed25519(9);
+        let keys = [ed25519(21), ed25519(22), ed25519(23)];
+        let mut ports = Vec::new();
+        for k in &keys {
+            ports.push(bastion(k.clone(), client_key.public_key().clone()).await);
+        }
+        let db_port = echo().await;
+        // Only the first jump host is reached from here; "localhost" tells the others apart in
+        // the known hosts (the same name and port would be one server).
+        let hop = |host: &str, port| SshHop {
+            host: host.into(),
+            port,
+            user: "deploy".into(),
+            password: "secret".into(),
+            ..Default::default()
+        };
+        let mut cfg = ConnectionConfig::new(1, Driver::Postgres);
+        cfg.host = "127.0.0.1".into();
+        cfg.port = db_port;
+        cfg.ssh = SshSettings {
+            enabled: true,
+            host: "127.0.0.1".into(),
+            port: ports[2],
+            user: "deploy".into(),
+            password: "secret".into(),
+            jumps: vec![hop("127.0.0.1", ports[0]), hop("localhost", ports[1])],
+            ..Default::default()
+        };
+        assert_eq!(cfg.ssh.hops().len(), 3);
+
+        for (i, host) in ["127.0.0.1", "localhost", "127.0.0.1"]
+            .into_iter()
+            .enumerate()
+        {
+            let err = private(&cfg).await.err().expect("unknown key").to_string();
+            let fp = fingerprint(keys[i].public_key());
+            assert!(err.contains(&fp), "hop {i}: {err}");
+            assert_eq!(unknown_key(&cfg.ssh), Some((host.to_string(), fp)));
+            trust(&cfg.ssh).unwrap();
+        }
+        let tunnel = private(&cfg).await.unwrap();
+        assert_eq!(round_trip(tunnel.port, b"three hops").await, b"three hops");
+        assert_eq!(round_trip(tunnel.port, b"again").await, b"again");
+        drop(tunnel);
+
+        let mut wrong = cfg.clone();
+        wrong.ssh.jumps[1].password = "nope".into();
+        let err = private(&wrong).await.err().unwrap().to_string();
+        assert!(
+            err.contains("refused") && err.contains("localhost"),
+            "{err}"
         );
 
         *KNOWN_HOSTS.lock().unwrap() = None;

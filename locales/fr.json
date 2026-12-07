@@ -183,7 +183,14 @@
     "error": "erreur",
     "{n} tables": "{n} tables",
     "Manual": "Manuel",
-    "OK": "OK"
+    "OK": "OK",
+    "SSH server": "Serveur SSH",
+    "Jump host {n}": "Hôte de rebond {n}",
+    "Add Jump Host": "Ajouter un hôte de rebond",
+    "Another SSH server to go through first, like ssh -J": "Un autre serveur SSH par lequel passer d’abord, comme ssh -J",
+    "Earlier": "Plus tôt",
+    "Remove Jump Host": "Retirer l’hôte de rebond",
+    "Local": "Local"
   },
   "console": {
     "Loading…": "Chargement…",

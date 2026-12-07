@@ -70,6 +70,8 @@ pub struct ConnectionDialog {
     confirm_discard: bool,
     /// The bastion's key was just trusted: Test Connection runs again.
     retest: bool,
+    /// The SSH server shown in the SSH tab: a jump host by its index, or the last one.
+    ssh_hop: usize,
     /// "Import from DataGrip", open.
     import: Option<Import>,
 }
@@ -121,6 +123,7 @@ impl ConnectionDialog {
             url: String::new(),
             confirm_discard: false,
             retest: false,
+            ssh_hop: usize::MAX,
             import: None,
         }
     }
@@ -204,14 +207,22 @@ impl ConnectionDialog {
             {
                 Err(tr("The client certificate and the client key go together").into())
             }
-            _ if ssh::tunnels(cfg) => match &cfg.ssh {
-                s if s.host.trim().is_empty() => Err(tr("The SSH host is required").into()),
-                s if s.user.trim().is_empty() => Err(tr("The SSH user is required").into()),
-                s if s.auth == SshAuth::KeyPair && s.key_file.trim().is_empty() => {
-                    Err(tr("Choose the SSH private key file").into())
-                }
-                _ => Ok(()),
-            },
+            _ if ssh::tunnels(cfg) => cfg
+                .ssh
+                .hops()
+                .iter()
+                .find_map(|s| {
+                    if s.host.trim().is_empty() {
+                        Some(tr("The SSH host is required"))
+                    } else if s.user.trim().is_empty() {
+                        Some(tr("The SSH user is required"))
+                    } else if s.auth == SshAuth::KeyPair && s.key_file.trim().is_empty() {
+                        Some(tr("Choose the SSH private key file"))
+                    } else {
+                        None
+                    }
+                })
+                .map_or(Ok(()), |e| Err(e.into())),
             _ => Ok(()),
         }
     }
@@ -862,94 +873,90 @@ impl ConnectionDialog {
         );
     }
 
-    /// SSH tab: the tunnel through a bastion. The General tab's host and port stay the database's
-    /// address as the bastion sees it. A key the bastion showed and isn't trusted yet is offered
-    /// here with its fingerprint.
+    /// SSH tab: the tunnel through a bastion, and jump hosts before it (#86). The General tab's
+    /// host and port stay the database's address as the last server sees it. One server is
+    /// edited at a time, chosen above its fields. A key a server showed and isn't trusted yet is
+    /// offered here with its fingerprint.
     fn ssh(&mut self, ui: &mut Ui, p: &Palette) {
-        let s = &mut self.items[self.selected].cfg.ssh;
+        let cfg = &mut self.items[self.selected].cfg;
+        let database = format!(
+            "{}:{}",
+            ssh::bare_host(&cfg.host),
+            if cfg.port == 0 {
+                cfg.driver.default_port()
+            } else {
+                cfg.port
+            }
+        );
+        let s = &mut cfg.ssh;
         ui.checkbox(&mut s.enabled, tr("Use SSH tunnel"));
         ui.add_space(10.0);
+        let mut trust = false;
         ui.add_enabled_ui(s.enabled, |ui| {
-            egui::Grid::new("ds_ssh").num_columns(2).spacing([14.0, 10.0]).min_col_width(LABEL_WIDTH - 14.0).show(ui, |ui| {
-                ui.label(tr("Host:"));
-                ui.horizontal(|ui| {
-                    let host_w = (ui.available_width() - 190.0).max(160.0);
-                    ui.add(egui::TextEdit::singleline(&mut s.host).hint_text("bastion.example.com").margin(egui::vec2(8.0, 5.0)).desired_width(host_w));
-                    ui.add_space(14.0);
-                    ui.label(tr("Port:"));
-                    let mut port = s.port();
-                    if ui.add_sized([ui.available_width(), 28.0], egui::DragValue::new(&mut port).range(1..=65535).speed(0)).changed() {
-                        s.port = port;
+            let jumps = s.jumps.len();
+            let selected = self.ssh_hop.min(jumps);
+            ui.horizontal_wrapped(|ui| {
+                for i in 0..=jumps {
+                    let name = if i == jumps { tr("SSH server").to_string() } else { trf("Jump host {n}", &[("n", &(i + 1))]) };
+                    if ui.selectable_label(i == selected, name).clicked() {
+                        self.ssh_hop = i;
                     }
-                });
-                ui.end_row();
-
-                ui.label(tr("User:"));
-                text_field(ui, &mut s.user, "");
-                ui.end_row();
-
-                let label = |a: SshAuth| match a {
-                    SshAuth::Password => tr("Password"),
-                    SshAuth::KeyPair => tr("Key pair"),
-                    SshAuth::Agent => tr("SSH agent"),
-                };
-                ui.label(tr("Authentication:"));
-                egui::ComboBox::from_id_salt("ds_ssh_auth").icon(chevron).selected_text(label(s.auth)).width(ui.available_width()).show_ui(ui, |ui| {
-                    for a in [SshAuth::Password, SshAuth::KeyPair, SshAuth::Agent] {
-                        ui.selectable_value(&mut s.auth, a, label(a));
+                }
+                if ui.button(tr("Add Jump Host")).on_hover_text(tr("Another SSH server to go through first, like ssh -J")).clicked() {
+                    s.jumps.insert(selected.min(jumps), ssh::SshHop { user: s.user.clone(), ..Default::default() });
+                    self.ssh_hop = selected.min(jumps);
+                }
+                if selected < jumps {
+                    ui.add_space(8.0);
+                    if ui.add_enabled(selected > 0, egui::Button::new("←")).on_hover_text(tr("Earlier")).clicked() {
+                        s.jumps.swap(selected, selected - 1);
+                        self.ssh_hop = selected - 1;
                     }
-                });
-                ui.end_row();
-
-                match s.auth {
-                    SshAuth::Password => {
-                        ui.label(tr("Password:"));
-                        password_field(ui, &mut s.password);
-                        ui.end_row();
+                    if ui.add_enabled(selected + 1 < jumps, egui::Button::new("→")).on_hover_text(tr("Later")).clicked() {
+                        s.jumps.swap(selected, selected + 1);
+                        self.ssh_hop = selected + 1;
                     }
-                    SshAuth::KeyPair => {
-                        ui.label(tr("Private key file:"));
-                        ui.horizontal(|ui| {
-                            let w = (ui.available_width() - 90.0).max(160.0);
-                            ui.add(egui::TextEdit::singleline(&mut s.key_file).hint_text("~/.ssh/id_ed25519").margin(egui::vec2(8.0, 5.0)).desired_width(w));
-                            if ui.button(tr("Browse…")).clicked() {
-                                let mut picker = rfd::FileDialog::new().set_title(tr("SSH Private Key"));
-                                if let Some(dir) = dirs::home_dir().map(|h| h.join(".ssh")).filter(|d| d.is_dir()) {
-                                    picker = picker.set_directory(dir);
-                                }
-                                if let Some(file) = picker.pick_file() {
-                                    s.key_file = file.to_string_lossy().into_owned();
-                                }
-                            }
-                        });
-                        ui.end_row();
-                        ui.label(tr("Passphrase:"));
-                        password_field(ui, &mut s.passphrase);
-                        ui.end_row();
+                    if ui.button(tr("Remove Jump Host")).clicked() {
+                        s.jumps.remove(selected);
+                        self.ssh_hop = selected.saturating_sub(1).min(s.jumps.len());
                     }
-                    SshAuth::Agent => {}
                 }
             });
+            if !s.jumps.is_empty() {
+                ui.add_space(6.0);
+                let mut route = vec![tr("Local").to_string()];
+                route.extend(s.hops().iter().map(|h| if h.host.trim().is_empty() { "?".to_string() } else { h.describe() }));
+                route.push(database.clone());
+                ui.label(RichText::new(route.join("  →  ")).size(12.0).color(p.muted));
+            }
+            ui.add_space(10.0);
+            let selected = self.ssh_hop.min(s.jumps.len());
+            let fields = match s.jumps.get_mut(selected) {
+                Some(j) => HopFields { host: &mut j.host, port: &mut j.port, user: &mut j.user, auth: &mut j.auth, key_file: &mut j.key_file, password: &mut j.password, passphrase: &mut j.passphrase },
+                None => HopFields { host: &mut s.host, port: &mut s.port, user: &mut s.user, auth: &mut s.auth, key_file: &mut s.key_file, password: &mut s.password, passphrase: &mut s.passphrase },
+            };
+            hop_fields(ui, fields);
             ui.add_space(12.0);
             ui.label(
                 RichText::new(tr("Host and port in General are the database's address as the SSH server reaches it (often localhost). Passwords and passphrases are kept in the system keychain."))
                     .size(12.0)
                     .color(p.muted),
             );
-            if let Some(fingerprint) = ssh::unknown_key(s) {
+            if let Some((host, fingerprint)) = ssh::unknown_key(s) {
                 ui.add_space(14.0);
-                ui.label(RichText::new(trf("The SSH server {host} isn't trusted yet. Its key:", &[("host", &s.host.trim())])).strong());
+                ui.label(RichText::new(trf("The SSH server {host} isn't trusted yet. Its key:", &[("host", &host)])).strong());
                 ui.add(egui::Label::new(RichText::new(&fingerprint).monospace()).selectable(true));
                 ui.label(RichText::new(tr("Compare it with the server's (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the server) before trusting it.")).size(12.0).color(p.muted));
                 ui.add_space(4.0);
-                if ui.button(tr("Trust")).clicked() {
-                    match ssh::trust(s) {
-                        Ok(()) => self.retest = true,
-                        Err(e) => self.error = Some(format!("{e:#}")),
-                    }
-                }
+                trust = ui.button(tr("Trust")).clicked();
             }
         });
+        if trust {
+            match ssh::trust(&self.items[self.selected].cfg.ssh) {
+                Ok(()) => self.retest = true,
+                Err(e) => self.error = Some(format!("{e:#}")),
+            }
+        }
     }
 
     /// Advanced tab: DataGrip's Name / Value table of user-defined driver properties. The last
@@ -1708,6 +1715,81 @@ fn duckdb_driver_row(ui: &mut Ui, p: &Palette) {
     });
 }
 
+/// The fields of one SSH server, a jump host's or the last one's.
+struct HopFields<'a> {
+    host: &'a mut String,
+    port: &'a mut u16,
+    user: &'a mut String,
+    auth: &'a mut SshAuth,
+    key_file: &'a mut String,
+    password: &'a mut String,
+    passphrase: &'a mut String,
+}
+
+#[rustfmt::skip]
+fn hop_fields(ui: &mut Ui, s: HopFields<'_>) {
+    egui::Grid::new("ds_ssh").num_columns(2).spacing([14.0, 10.0]).min_col_width(LABEL_WIDTH - 14.0).show(ui, |ui| {
+        ui.label(tr("Host:"));
+        ui.horizontal(|ui| {
+            let host_w = (ui.available_width() - 190.0).max(160.0);
+            ui.add(egui::TextEdit::singleline(s.host).hint_text("bastion.example.com").margin(egui::vec2(8.0, 5.0)).desired_width(host_w));
+            ui.add_space(14.0);
+            ui.label(tr("Port:"));
+            let mut port = if *s.port == 0 { 22 } else { *s.port };
+            if ui.add_sized([ui.available_width(), 28.0], egui::DragValue::new(&mut port).range(1..=65535).speed(0)).changed() {
+                *s.port = port;
+            }
+        });
+        ui.end_row();
+
+        ui.label(tr("User:"));
+        text_field(ui, s.user, "");
+        ui.end_row();
+
+        let label = |a: SshAuth| match a {
+            SshAuth::Password => tr("Password"),
+            SshAuth::KeyPair => tr("Key pair"),
+            SshAuth::Agent => tr("SSH agent"),
+        };
+        ui.label(tr("Authentication:"));
+        egui::ComboBox::from_id_salt("ds_ssh_auth").icon(chevron).selected_text(label(*s.auth)).width(ui.available_width()).show_ui(ui, |ui| {
+            for a in [SshAuth::Password, SshAuth::KeyPair, SshAuth::Agent] {
+                ui.selectable_value(s.auth, a, label(a));
+            }
+        });
+        ui.end_row();
+
+        match *s.auth {
+            SshAuth::Password => {
+                ui.label(tr("Password:"));
+                password_field(ui, s.password);
+                ui.end_row();
+            }
+            SshAuth::KeyPair => {
+                ui.label(tr("Private key file:"));
+                ui.horizontal(|ui| {
+                    let w = (ui.available_width() - 90.0).max(160.0);
+                    ui.add(egui::TextEdit::singleline(s.key_file).hint_text("~/.ssh/id_ed25519").margin(egui::vec2(8.0, 5.0)).desired_width(w));
+                    if ui.button(tr("Browse…")).clicked() {
+                        let mut picker = rfd::FileDialog::new().set_title(tr("SSH Private Key"));
+                        if let Some(dir) = dirs::home_dir().map(|h| h.join(".ssh")).filter(|d| d.is_dir()) {
+                            picker = picker.set_directory(dir);
+                        }
+                        if let Some(file) = picker.pick_file() {
+                            *s.key_file = file.to_string_lossy().into_owned();
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.label(tr("Passphrase:"));
+                password_field(ui, s.passphrase);
+                ui.end_row();
+            }
+            SshAuth::Agent => {}
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     //! Renders the window to PNGs in `target/dialog-snapshots/` (needs a GPU, hence ignored):
@@ -1753,6 +1835,49 @@ mod tests {
         );
         cfg.ssh.key_file = "~/.ssh/id_ed25519".into();
         assert!(ConnectionDialog::validate(&cfg).is_ok());
+
+        // #86: jump hosts are added before the SSH server, edited one at a time and checked too.
+        let mut dialog = ConnectionDialog::edit(1, std::slice::from_ref(&cfg));
+        dialog.tab = Tab::Ssh;
+        let mut h = harness(dialog);
+        h.get_by_label("Add Jump Host").click();
+        h.run_steps(2);
+        assert_eq!(h.state().items[0].cfg.ssh.jumps.len(), 1);
+        assert_eq!(h.state().items[0].cfg.ssh.jumps[0].user, "deploy");
+        assert_eq!(
+            ConnectionDialog::validate(&h.state().items[0].cfg).unwrap_err(),
+            tr("The SSH host is required")
+        );
+        h.get_by_label("Jump host 1").click();
+        h.run_steps(2);
+        // The fields shown are the jump host's: typing goes to it, not to the SSH server.
+        h.state_mut().items[0].cfg.ssh.jumps[0].host = "edge".into();
+        h.run_steps(2);
+        use egui_kittest::kittest::NodeT;
+        let input = egui::accesskit::Role::TextInput;
+        h.get_all_by_value("edge")
+            .find(|n| n.accesskit_node().role() == input)
+            .expect("the jump host's host field")
+            .click();
+        h.run_steps(1);
+        h.get_all_by_value("edge")
+            .find(|n| n.accesskit_node().role() == input)
+            .unwrap()
+            .type_text(".example");
+        h.run_steps(2);
+        let ssh = &h.state().items[0].cfg.ssh;
+        assert_eq!(
+            (ssh.jumps[0].host.as_str(), ssh.host.as_str()),
+            ("edge.example", "bastion")
+        );
+        assert!(ConnectionDialog::validate(&h.state().items[0].cfg).is_ok());
+        assert!(
+            h.query_by_label_contains("deploy@edge.example").is_some(),
+            "the route"
+        );
+        h.get_by_label("Remove Jump Host").click();
+        h.run_steps(2);
+        assert!(h.state().items[0].cfg.ssh.jumps.is_empty());
 
         // Switching to an engine without the tab leaves it.
         let mut dialog = ConnectionDialog::edit(1, &[cfg]);
@@ -1964,6 +2089,22 @@ mod tests {
             key_file: "~/.ssh/id_ed25519".into(),
             ..Default::default()
         };
+        let mut jumps = tunneled.clone();
+        jumps[0].ssh.jumps = vec![ssh::SshHop {
+            host: "edge.example.com".into(),
+            user: "deploy".into(),
+            auth: SshAuth::Agent,
+            ..Default::default()
+        }];
+        render(
+            "postgres_ssh_jumps",
+            true,
+            ConnectionDialog::edit(1, &jumps),
+            |d| {
+                d.tab = Tab::Ssh;
+                d.ssh_hop = 0;
+            },
+        );
         render(
             "postgres_ssh",
             true,

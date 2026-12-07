@@ -61,6 +61,19 @@ struct SshSecrets {
     password: String,
     passphrase: String,
     tls_key_passphrase: String,
+    /// The jump hosts' password and passphrase, in order (#86).
+    #[serde(default)]
+    jumps: Vec<(String, String)>,
+}
+
+impl SshSecrets {
+    fn fill(self, cfg: &mut ConnectionConfig) {
+        (cfg.ssh.password, cfg.ssh.passphrase, cfg.tls.key_passphrase) =
+            (self.password, self.passphrase, self.tls_key_passphrase);
+        for (jump, (password, passphrase)) in cfg.ssh.jumps.iter_mut().zip(self.jumps) {
+            (jump.password, jump.passphrase) = (password, passphrase);
+        }
+    }
 }
 
 pub fn load_connections() -> Vec<ConnectionConfig> {
@@ -108,8 +121,7 @@ pub fn load_connections() -> Vec<ConnectionConfig> {
                 .and_then(|e| e.get_password().ok())
                 .and_then(|json| serde_json::from_str::<SshSecrets>(&json).ok())
         {
-            (c.ssh.password, c.ssh.passphrase, c.tls.key_passphrase) =
-                (ssh.password, ssh.passphrase, ssh.tls_key_passphrase);
+            ssh.fill(c);
         }
     }
     if leaked && let Err(e) = save_connections(&list) {
@@ -186,11 +198,7 @@ pub fn load_background_connection(id: u64) -> anyhow::Result<ConnectionConfig> {
     {
         let secrets: SshSecrets =
             serde_json::from_str(&json).context("parse saved SSH credentials")?;
-        (cfg.ssh.password, cfg.ssh.passphrase, cfg.tls.key_passphrase) = (
-            secrets.password,
-            secrets.passphrase,
-            secrets.tls_key_passphrase,
-        );
+        secrets.fill(&mut cfg);
     }
     Ok(cfg)
 }
@@ -225,6 +233,12 @@ pub fn store_secrets(cfg: &ConnectionConfig) {
         password: cfg.ssh.password.clone(),
         passphrase: cfg.ssh.passphrase.clone(),
         tls_key_passphrase: cfg.tls.key_passphrase.clone(),
+        jumps: cfg
+            .ssh
+            .jumps
+            .iter()
+            .map(|j| (j.password.clone(), j.passphrase.clone()))
+            .collect(),
     };
     let any = cfg.ssh.has_secrets() || !cfg.tls.key_passphrase.is_empty();
     let json = if any {

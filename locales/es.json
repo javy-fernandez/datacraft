@@ -183,7 +183,14 @@
     "error": "error",
     "{n} tables": "{n} tablas",
     "Manual": "Manual",
-    "OK": "Aceptar"
+    "OK": "Aceptar",
+    "SSH server": "Servidor SSH",
+    "Jump host {n}": "Salto {n}",
+    "Add Jump Host": "Añadir salto",
+    "Another SSH server to go through first, like ssh -J": "Otro servidor SSH por el que pasar antes, como ssh -J",
+    "Earlier": "Antes",
+    "Remove Jump Host": "Quitar salto",
+    "Local": "Local"
   },
   "console": {
     "Loading…": "Cargando…",

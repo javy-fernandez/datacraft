@@ -99,6 +99,12 @@ pub(super) fn execute(
         cfg.ssh.passphrase.clone(),
         cfg.tls.key_passphrase.clone(),
     ];
+    secrets.extend(
+        cfg.ssh
+            .jumps
+            .iter()
+            .flat_map(|j| [j.password.clone(), j.passphrase.clone()]),
+    );
     secrets.extend(cfg.secret_properties().into_iter().map(|(_, value)| value));
     secrets.retain(|secret| !secret.is_empty());
     secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));

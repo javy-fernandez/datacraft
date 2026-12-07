@@ -183,7 +183,14 @@
     "error": "błąd",
     "{n} tables": "Tabele: {n}",
     "Manual": "Ręcznie",
-    "OK": "OK"
+    "OK": "OK",
+    "SSH server": "Serwer SSH",
+    "Jump host {n}": "Host pośredni {n}",
+    "Add Jump Host": "Dodaj host pośredni",
+    "Another SSH server to go through first, like ssh -J": "Inny serwer SSH, przez który najpierw przejść, jak ssh -J",
+    "Earlier": "Wcześniej",
+    "Remove Jump Host": "Usuń host pośredni",
+    "Local": "Lokalnie"
   },
   "console": {
     "Loading…": "Wczytywanie…",

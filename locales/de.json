@@ -183,7 +183,14 @@
     "error": "Fehler",
     "{n} tables": "{n} Tabellen",
     "Manual": "Manuell",
-    "OK": "OK"
+    "OK": "OK",
+    "SSH server": "SSH-Server",
+    "Jump host {n}": "Jump-Host {n}",
+    "Add Jump Host": "Jump-Host hinzufügen",
+    "Another SSH server to go through first, like ssh -J": "Ein weiterer SSH-Server, über den zuerst verbunden wird, wie ssh -J",
+    "Earlier": "Früher",
+    "Remove Jump Host": "Jump-Host entfernen",
+    "Local": "Lokal"
   },
   "console": {
     "Loading…": "Wird geladen…",
