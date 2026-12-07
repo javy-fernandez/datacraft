@@ -4,3 +4,7 @@ Fuentes incluidas, ambas con licencia SIL Open Font License 1.1 (redistribuibles
 - Inter — © 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
 Texto completo de la licencia: https://openfontlicense.org
+
+Inter es la versión TrueType con hinting ("Inter Hinted for Windows" de Inter 3.19) y sus dos pesos
+están reducidos a los caracteres latinos, griegos y cirílicos con fontTools (sin funciones
+OpenType); el hinting hace que el texto se vea nítido en pantallas de baja densidad (#83).
