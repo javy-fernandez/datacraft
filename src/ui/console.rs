@@ -172,6 +172,9 @@ struct HistoryState {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum EditCmd {
     Navigate(navigation::Command),
+    Cut,
+    Copy,
+    Paste,
     Format,
     ToggleComment,
     Duplicate,
@@ -504,6 +507,13 @@ impl Console {
         let s = char_to_byte(&self.text, a);
         let e = char_to_byte(&self.text, b);
         self.text.get(s..e).filter(|t| !t.trim().is_empty())
+    }
+
+    /// The selected text as it is (whitespace included), for the clipboard.
+    fn selected_text(&self) -> Option<&str> {
+        let (a, b) = self.cursor.filter(|(a, b)| a != b)?;
+        self.text
+            .get(char_to_byte(&self.text, a)..char_to_byte(&self.text, b))
     }
 
     pub fn cursor_byte(&self) -> usize {
@@ -960,6 +970,22 @@ impl Console {
         match cmd {
             EditCmd::Navigate(cmd) => self.navigation_command(ctx, cx.driver, cmd, actions),
             EditCmd::Format => self.reformat(ctx, cx),
+            // The editor's context menu (#85).
+            EditCmd::Copy | EditCmd::Cut => {
+                if let Some(text) = self.selected_text() {
+                    ctx.copy_text(text.to_owned());
+                    if cmd == EditCmd::Cut {
+                        self.insert_text(ctx, "");
+                    }
+                }
+            }
+            EditCmd::Paste => {
+                // egui-winit reads the clipboard and sends `Event::Paste` to the focused editor
+                // on the next frame.
+                ctx.memory_mut(|m| m.request_focus(self.editor_id()));
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                ctx.request_repaint();
+            }
             // KQL's comments are `//`.
             EditCmd::ToggleComment => self.edit_lines(
                 ctx,
@@ -2788,7 +2814,14 @@ impl Console {
                         let (gutter_rect, _) = ui.allocate_exact_size(vec2(gutter_w, content_h), Sense::hover());
                         ui.add_space(14.0);
                         let width = (avail.x - gutter_w - 18.0).max(100.0);
-                        let output = egui::TextEdit::multiline(&mut self.text)
+                        // A right click inside the selection keeps it, for the context menu (#85).
+                        let kept_selection = ui
+                            .input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary))
+                            .then(|| egui::text_edit::TextEditState::load(ui.ctx(), editor_id))
+                            .flatten()
+                            .and_then(|s| s.cursor.char_range())
+                            .filter(|r| !r.is_empty());
+                        let mut output = egui::TextEdit::multiline(&mut self.text)
                             .id(editor_id)
                             .font(font.clone())
                             .code_editor()
@@ -2802,6 +2835,18 @@ impl Console {
                             .layouter(&mut layouter)
                             .show(ui);
 
+                        if let Some(range) = kept_selection
+                            && output.response.hovered()
+                            && let Some(pointer) = ui.input(|i| i.pointer.interact_pos())
+                        {
+                            let at = output.galley.cursor_from_pos(pointer - output.galley_pos).index;
+                            let [lo, hi] = range.sorted_cursors();
+                            if lo.index <= at && at <= hi.index {
+                                output.state.cursor.set_char_range(Some(range));
+                                output.state.clone().store(ui.ctx(), editor_id);
+                                output.cursor_range = Some(range);
+                            }
+                        }
                         // TextEdit applies typing/deletion during show(): offsets must refer
                         // to that updated text, including a trailing empty line.
                         if let Some(range)=output.cursor_range {
@@ -2899,9 +2944,10 @@ impl Console {
                             let r = output.galley.pos_from_cursor(CCursor::new(c)).translate(output.galley_pos.to_vec2());
                             ui.scroll_to_rect(r.expand2(vec2(40.0, row_h)), Some(egui::Align::Center));
                         }
+                        let has_selection = output.cursor_range.is_some_and(|r| !r.is_empty());
                         output.response.context_menu(|ui| {
                             ui.menu_button(tr("Navigate"), |ui| navigation::menu(ui, cmds));
-                            editor_menu(ui, busy, crate::db::plan::explain_statement("x", driver, true).is_some(), cmds);
+                            editor_menu(ui, busy, crate::db::plan::explain_statement("x", driver, true).is_some(), has_selection, cmds);
                         });
                         if output.response.clicked() && ui.input(|i| i.modifiers.command) {
                             if let Some(pointer) = output.response.interact_pointer_pos() {
@@ -3171,14 +3217,24 @@ pub(crate) fn take_key(i: &mut egui::InputState, mods: Modifiers, key: Key) -> b
 }
 
 /// Editor context menu (DataGrip's editor popup, with its shortcuts).
-fn editor_menu(ui: &mut Ui, busy: bool, analyze: bool, cmds: &mut Vec<EditCmd>) {
+fn editor_menu(
+    ui: &mut Ui,
+    busy: bool,
+    analyze: bool,
+    has_selection: bool,
+    cmds: &mut Vec<EditCmd>,
+) {
     ui.set_min_width(250.0);
     let delete_line = if cfg!(target_os = "macos") {
         "⌘⌫"
     } else {
         "Ctrl+Y"
     };
-    let items: [(Option<EditCmd>, &str, &str, bool); 11] = [
+    let items: [(Option<EditCmd>, &str, &str, bool); 15] = [
+        (Some(EditCmd::Cut), tr("Cut"), "⌘X", has_selection),
+        (Some(EditCmd::Copy), tr("Copy"), "⌘C", has_selection),
+        (Some(EditCmd::Paste), tr("Paste"), "⌘V", true),
+        (None, "", "", true),
         (Some(EditCmd::Explain), tr("Explain Plan"), "⇧⌘E", !busy),
         (
             Some(EditCmd::ExplainAnalyze),
@@ -4044,6 +4100,63 @@ mod tests {
             );
         h.run_steps(3);
         h
+    }
+
+    /// #85: a right click inside the selection keeps it, and the menu cuts it.
+    #[test]
+    fn right_click_keeps_the_selection_and_cut_removes_it() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let connections: Vec<ConnSummary> = Vec::new();
+        let (mut first, mut setup) = (true, true);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(900.0, 420.0))
+            .build_ui_state(
+                move |ui, console: &mut Console| {
+                    if std::mem::take(&mut first) {
+                        theme::install_fonts(ui.ctx());
+                        theme::apply(ui.ctx(), true);
+                        return;
+                    }
+                    console.show_console(
+                        ui,
+                        &ConsoleCtx {
+                            connections: &connections,
+                            schemas: None,
+                            driver: Driver::Postgres,
+                            dark: true,
+                            font_size: 14.0,
+                            columns: None,
+                            auto_complete: false,
+                        },
+                    );
+                    if std::mem::take(&mut setup) {
+                        ui.memory_mut(|m| m.request_focus(console.editor_id()));
+                        console.set_cursor(ui.ctx(), 0, 6);
+                    }
+                },
+                Console::new(1, "Query 1".into(), "select 1".into(), None),
+            );
+        h.run_steps(3);
+        assert_eq!(h.state().selected_text(), Some("select"));
+        // Over the second letter of the first line.
+        let at = h.get_by_role(Role::MultilineTextInput).rect().min;
+        let pos = egui::pos2(at.x as f32 + 12.0, at.y as f32 + 14.0);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        h.input_mut().events.push(Event::PointerMoved(pos));
+        h.input_mut().events.push(button(true));
+        h.run_steps(1);
+        h.input_mut().events.push(button(false));
+        h.run_steps(2);
+        assert_eq!(h.state().selected_text(), Some("select"));
+        h.get_by_label_contains("Cut").click();
+        h.run_steps(2);
+        assert_eq!(h.state().text, " 1");
     }
 
     #[test]
