@@ -794,216 +794,222 @@ impl ObjectBrowser {
         let mut responses = Vec::new();
         let mut sort_clicked = None;
         let mut header = Rect::NOTHING;
-        match self.layout {
-            ObjectLayout::List => {
-                egui::ScrollArea::horizontal()
-                    .id_salt("object_details_horizontal")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_min_width(1160.0);
-                        ui.style_mut().override_font_id = Some(FontId::proportional(12.0));
-                        let mut table = TableBuilder::new(ui)
-                            .id_salt("object_list")
-                            .resizable(true)
-                            .sense(Sense::click_and_drag());
-                        if let Some(row) = scroll_to {
-                            table = table.scroll_to_row(row, None);
-                        }
-                        table
-                            .column(Column::initial(220.0).at_least(100.0).clip(true))
-                            .column(Column::initial(75.0).clip(true))
-                            .column(Column::initial(95.0).clip(true))
-                            .column(Column::initial(90.0).clip(true))
-                            .column(Column::initial(155.0).clip(true))
-                            .column(Column::initial(155.0).clip(true))
-                            .column(Column::initial(170.0).clip(true))
-                            .column(Column::remainder().at_least(140.0).clip(true))
-                            .header(23.0, |mut row| {
-                                for column in ObjectColumn::ALL {
-                                    let label = tr(column.label());
-                                    let sorted = (self.sort.0 == column).then_some(self.sort.1);
-                                    row.col(|ui| {
-                                        header |= ui.max_rect();
-                                        if sort_header(ui, label, sorted) {
-                                            sort_clicked = Some(column);
-                                        }
-                                    });
-                                }
-                            })
-                            .body(|body| {
-                                body.rows(21.0, items.len(), |mut row| {
-                                    let item = &items[row.index()];
-                                    let selected = self.selection.contains(&item.key);
-                                    row.set_selected(selected);
-                                    row.col(|ui| {
-                                        ui.horizontal(|ui| {
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                vec2(16.0, 16.0),
-                                                Sense::hover(),
-                                            );
-                                            let color =
-                                                item_color(item, organization).unwrap_or(p.icon);
-                                            icons::paint(
-                                                ui.painter(),
-                                                rect,
-                                                item.table
-                                                    .map_or(Ico::Folder, |t| object_icon(t.kind)),
-                                                color,
-                                                &p,
-                                                true,
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(item.key.name()).color(
-                                                        if selected {
-                                                            p.text
-                                                        } else {
-                                                            item_color(item, organization)
-                                                                .unwrap_or(p.text)
-                                                        },
-                                                    ),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                    });
-                                    let info = match &item.key {
-                                        ItemKey::Table(t) => {
-                                            self.catalog.get(&(t.schema.clone(), t.table.clone()))
-                                        }
-                                        _ => None,
-                                    };
-                                    let rows = info.and_then(|i| i.rows).map(|n| {
-                                        if info.is_some_and(|i| i.rows_exact) {
-                                            n.to_string()
-                                        } else {
-                                            format!("≈ {n}")
-                                        }
-                                    });
-                                    let size = info.and_then(|i| i.data_bytes).map(format_bytes);
-                                    for value in [
-                                        rows.as_deref(),
-                                        size.as_deref(),
-                                        info.and_then(|i| i.engine.as_deref()),
-                                        info.and_then(|i| i.created.as_deref()),
-                                        info.and_then(|i| i.modified.as_deref()),
-                                        info.and_then(|i| i.collation.as_deref()),
-                                        info.and_then(|i| i.comment.as_deref()),
-                                    ] {
+        // A gutter so names and the selection don't touch the island's border (#89).
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(8, 0))
+            .show(ui, |ui| match self.layout {
+                ObjectLayout::List => {
+                    egui::ScrollArea::horizontal()
+                        .id_salt("object_details_horizontal")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_min_width(1160.0);
+                            ui.style_mut().override_font_id = Some(FontId::proportional(12.0));
+                            let mut table = TableBuilder::new(ui)
+                                .id_salt("object_list")
+                                .resizable(true)
+                                .sense(Sense::click_and_drag());
+                            if let Some(row) = scroll_to {
+                                table = table.scroll_to_row(row, None);
+                            }
+                            table
+                                .column(Column::initial(220.0).at_least(100.0).clip(true))
+                                .column(Column::initial(75.0).clip(true))
+                                .column(Column::initial(95.0).clip(true))
+                                .column(Column::initial(90.0).clip(true))
+                                .column(Column::initial(155.0).clip(true))
+                                .column(Column::initial(155.0).clip(true))
+                                .column(Column::initial(170.0).clip(true))
+                                .column(Column::remainder().at_least(140.0).clip(true))
+                                .header(23.0, |mut row| {
+                                    for column in ObjectColumn::ALL {
+                                        let label = tr(column.label());
+                                        let sorted = (self.sort.0 == column).then_some(self.sort.1);
                                         row.col(|ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(value.unwrap_or("—"))
-                                                        .color(p.text),
-                                                )
-                                                .truncate(),
-                                            );
+                                            header |= ui.max_rect();
+                                            if sort_header(ui, label, sorted) {
+                                                sort_clicked = Some(column);
+                                            }
                                         });
                                     }
-                                    let response = row.response();
-                                    if matches!(item.key, ItemKey::Group(_))
-                                        && response.dnd_hover_payload::<ObjectDrag>().is_some()
-                                    {
-                                        response
-                                            .ctx
-                                            .layer_painter(response.layer_id)
-                                            .with_clip_rect(background)
-                                            .rect_stroke(
-                                                response.rect,
-                                                2.0,
-                                                egui::Stroke::new(2.0, p.accent),
-                                                egui::StrokeKind::Inside,
-                                            );
-                                    }
-                                    responses.push((item, response));
+                                })
+                                .body(|body| {
+                                    body.rows(21.0, items.len(), |mut row| {
+                                        let item = &items[row.index()];
+                                        let selected = self.selection.contains(&item.key);
+                                        row.set_selected(selected);
+                                        row.col(|ui| {
+                                            ui.horizontal(|ui| {
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    vec2(16.0, 16.0),
+                                                    Sense::hover(),
+                                                );
+                                                let color = item_color(item, organization)
+                                                    .unwrap_or(p.icon);
+                                                icons::paint(
+                                                    ui.painter(),
+                                                    rect,
+                                                    item.table.map_or(Ico::Folder, |t| {
+                                                        object_icon(t.kind)
+                                                    }),
+                                                    color,
+                                                    &p,
+                                                    true,
+                                                );
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(item.key.name()).color(
+                                                            if selected {
+                                                                p.text
+                                                            } else {
+                                                                item_color(item, organization)
+                                                                    .unwrap_or(p.text)
+                                                            },
+                                                        ),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            });
+                                        });
+                                        let info = match &item.key {
+                                            ItemKey::Table(t) => self
+                                                .catalog
+                                                .get(&(t.schema.clone(), t.table.clone())),
+                                            _ => None,
+                                        };
+                                        let rows = info.and_then(|i| i.rows).map(|n| {
+                                            if info.is_some_and(|i| i.rows_exact) {
+                                                n.to_string()
+                                            } else {
+                                                format!("≈ {n}")
+                                            }
+                                        });
+                                        let size =
+                                            info.and_then(|i| i.data_bytes).map(format_bytes);
+                                        for value in [
+                                            rows.as_deref(),
+                                            size.as_deref(),
+                                            info.and_then(|i| i.engine.as_deref()),
+                                            info.and_then(|i| i.created.as_deref()),
+                                            info.and_then(|i| i.modified.as_deref()),
+                                            info.and_then(|i| i.collation.as_deref()),
+                                            info.and_then(|i| i.comment.as_deref()),
+                                        ] {
+                                            row.col(|ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(value.unwrap_or("—"))
+                                                            .color(p.text),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            });
+                                        }
+                                        let response = row.response();
+                                        if matches!(item.key, ItemKey::Group(_))
+                                            && response.dnd_hover_payload::<ObjectDrag>().is_some()
+                                        {
+                                            response
+                                                .ctx
+                                                .layer_painter(response.layer_id)
+                                                .with_clip_rect(background)
+                                                .rect_stroke(
+                                                    response.rect,
+                                                    2.0,
+                                                    egui::Stroke::new(2.0, p.accent),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                        }
+                                        responses.push((item, response));
+                                    });
                                 });
-                            });
-                    });
-            }
-            ObjectLayout::Grid => {
-                let pitch = 22.0 + ui.spacing().item_spacing.y;
-                let width = 240.0;
-                let columns = items.len().div_ceil(grid_rows);
-                let height = (ui.available_height() - 14.0).max(22.0);
-                let mut scroll = egui::ScrollArea::horizontal()
-                    .id_salt("object_grid")
-                    .auto_shrink([false, false]);
-                if let Some(index) = scroll_to {
-                    scroll = scroll.horizontal_scroll_offset((index / grid_rows) as f32 * width);
+                        });
                 }
-                scroll.show_viewport(ui, |ui, viewport| {
-                    ui.set_min_size(vec2(columns as f32 * width, height));
-                    let origin = ui.min_rect().min;
-                    let first = (viewport.min.x / width).floor().max(0.0) as usize;
-                    let last = ((viewport.max.x / width).ceil() as usize + 1).min(columns);
-                    for column in first..last {
-                        for row in 0..grid_rows {
-                            let index = column * grid_rows + row;
-                            let Some(item) = items.get(index) else { break };
-                            let rect = Rect::from_min_size(
-                                origin + vec2(column as f32 * width, row as f32 * pitch),
-                                vec2(width - 6.0, 22.0),
-                            );
-                            let response = ui.interact(
-                                rect,
-                                ui.id().with(("object_cell", &item.key)),
-                                Sense::click_and_drag(),
-                            );
-                            let selected = self.selection.contains(&item.key);
-                            response.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::WidgetType::SelectableLabel,
-                                    ui.is_enabled(),
-                                    selected,
-                                    item.key.name(),
-                                )
-                            });
-                            if selected || response.hovered() {
-                                ui.painter().rect_filled(
-                                    rect.shrink(1.0),
-                                    3.0,
-                                    if selected { p.selection } else { p.row_hover },
-                                );
-                            }
-                            if matches!(item.key, ItemKey::Group(_))
-                                && response.dnd_hover_payload::<ObjectDrag>().is_some()
-                            {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    2.0,
-                                    egui::Stroke::new(2.0, p.accent),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                            let icon = Rect::from_min_size(
-                                pos2(rect.left() + 5.0, rect.center().y - 8.0),
-                                vec2(16.0, 16.0),
-                            );
-                            icons::paint(
-                                ui.painter(),
-                                icon,
-                                item.table.map_or(Ico::Folder, |t| object_icon(t.kind)),
-                                item_color(item, organization).unwrap_or(p.icon),
-                                &p,
-                                true,
-                            );
-                            ui.painter_at(rect.shrink(3.0)).text(
-                                pos2(rect.left() + 27.0, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                item.key.name(),
-                                FontId::proportional(12.0),
-                                if selected {
-                                    p.text
-                                } else {
-                                    item_color(item, organization).unwrap_or(p.text)
-                                },
-                            );
-                            responses.push((item, response));
-                        }
+                ObjectLayout::Grid => {
+                    let pitch = 22.0 + ui.spacing().item_spacing.y;
+                    let width = 240.0;
+                    let columns = items.len().div_ceil(grid_rows);
+                    let height = (ui.available_height() - 14.0).max(22.0);
+                    let mut scroll = egui::ScrollArea::horizontal()
+                        .id_salt("object_grid")
+                        .auto_shrink([false, false]);
+                    if let Some(index) = scroll_to {
+                        scroll =
+                            scroll.horizontal_scroll_offset((index / grid_rows) as f32 * width);
                     }
-                });
-            }
-        }
+                    scroll.show_viewport(ui, |ui, viewport| {
+                        ui.set_min_size(vec2(columns as f32 * width, height));
+                        let origin = ui.min_rect().min;
+                        let first = (viewport.min.x / width).floor().max(0.0) as usize;
+                        let last = ((viewport.max.x / width).ceil() as usize + 1).min(columns);
+                        for column in first..last {
+                            for row in 0..grid_rows {
+                                let index = column * grid_rows + row;
+                                let Some(item) = items.get(index) else { break };
+                                let rect = Rect::from_min_size(
+                                    origin + vec2(column as f32 * width, row as f32 * pitch),
+                                    vec2(width - 6.0, 22.0),
+                                );
+                                let response = ui.interact(
+                                    rect,
+                                    ui.id().with(("object_cell", &item.key)),
+                                    Sense::click_and_drag(),
+                                );
+                                let selected = self.selection.contains(&item.key);
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::WidgetType::SelectableLabel,
+                                        ui.is_enabled(),
+                                        selected,
+                                        item.key.name(),
+                                    )
+                                });
+                                if selected || response.hovered() {
+                                    ui.painter().rect_filled(
+                                        rect.shrink(1.0),
+                                        3.0,
+                                        if selected { p.selection } else { p.row_hover },
+                                    );
+                                }
+                                if matches!(item.key, ItemKey::Group(_))
+                                    && response.dnd_hover_payload::<ObjectDrag>().is_some()
+                                {
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        2.0,
+                                        egui::Stroke::new(2.0, p.accent),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let icon = Rect::from_min_size(
+                                    pos2(rect.left() + 5.0, rect.center().y - 8.0),
+                                    vec2(16.0, 16.0),
+                                );
+                                icons::paint(
+                                    ui.painter(),
+                                    icon,
+                                    item.table.map_or(Ico::Folder, |t| object_icon(t.kind)),
+                                    item_color(item, organization).unwrap_or(p.icon),
+                                    &p,
+                                    true,
+                                );
+                                ui.painter_at(rect.shrink(3.0)).text(
+                                    pos2(rect.left() + 27.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    item.key.name(),
+                                    FontId::proportional(12.0),
+                                    if selected {
+                                        p.text
+                                    } else {
+                                        item_color(item, organization).unwrap_or(p.text)
+                                    },
+                                );
+                                responses.push((item, response));
+                            }
+                        }
+                    });
+                }
+            });
         if let Some(column) = sort_clicked {
             toggle_sort(&mut self.sort, column);
         }
@@ -1315,116 +1321,133 @@ impl ObjectBrowser {
         }
         let mut sort_clicked = None;
         let mut responses = Vec::new();
-        if self.layout == ObjectLayout::List {
-            TableBuilder::new(ui)
-                .id_salt("routine_list")
-                .resizable(true)
-                .sense(Sense::click())
-                .column(Column::initial(260.0).at_least(160.0))
-                .column(Column::initial(240.0))
-                .column(Column::remainder().at_least(120.0))
-                .header(26.0, |mut header| {
-                    for (index, label) in ["Name", "Parameters", "Returns"].into_iter().enumerate()
-                    {
-                        let label = tr(label);
-                        let sorted = (self.routine_sort.0 == index).then_some(descending);
-                        header.col(|ui| {
-                            if sort_header(ui, label, sorted) {
-                                sort_clicked = Some(index);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(8, 0))
+            .show(ui, |ui| {
+                if self.layout == ObjectLayout::List {
+                    TableBuilder::new(ui)
+                        .id_salt("routine_list")
+                        .resizable(true)
+                        .sense(Sense::click())
+                        .column(Column::initial(260.0).at_least(160.0))
+                        .column(Column::initial(240.0))
+                        .column(Column::remainder().at_least(120.0))
+                        .header(26.0, |mut header| {
+                            for (index, label) in
+                                ["Name", "Parameters", "Returns"].into_iter().enumerate()
+                            {
+                                let label = tr(label);
+                                let sorted = (self.routine_sort.0 == index).then_some(descending);
+                                header.col(|ui| {
+                                    if sort_header(ui, label, sorted) {
+                                        sort_clicked = Some(index);
+                                    }
+                                });
                             }
-                        });
-                    }
-                })
-                .body(|body| {
-                    body.rows(26.0, items.len(), |mut row| {
-                        let routine = items[row.index()];
-                        let reference = RoutineRef::new(scope.conn, &scope.db, routine);
-                        row.set_selected(self.selected_routine.as_ref() == Some(&reference));
-                        row.col(|ui| {
-                            ui.horizontal(|ui| {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                                icons::paint(ui.painter(), rect, icon, p.routine_icon, &p, true);
-                                ui.add(egui::Label::new(&routine.name).truncate());
+                        })
+                        .body(|body| {
+                            body.rows(26.0, items.len(), |mut row| {
+                                let routine = items[row.index()];
+                                let reference = RoutineRef::new(scope.conn, &scope.db, routine);
+                                row.set_selected(
+                                    self.selected_routine.as_ref() == Some(&reference),
+                                );
+                                row.col(|ui| {
+                                    ui.horizontal(|ui| {
+                                        let (rect, _) = ui
+                                            .allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                                        icons::paint(
+                                            ui.painter(),
+                                            rect,
+                                            icon,
+                                            p.routine_icon,
+                                            &p,
+                                            true,
+                                        );
+                                        ui.add(egui::Label::new(&routine.name).truncate());
+                                    });
+                                });
+                                row.col(|ui| {
+                                    ui.add(egui::Label::new(&routine.arguments).truncate());
+                                });
+                                row.col(|ui| {
+                                    ui.add(egui::Label::new(&routine.returns).truncate());
+                                });
+                                let response = row.response();
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::WidgetType::SelectableLabel,
+                                        true,
+                                        self.selected_routine.as_ref() == Some(&reference),
+                                        routine.display(),
+                                    )
+                                });
+                                responses.push((routine, reference, response));
                             });
                         });
-                        row.col(|ui| {
-                            ui.add(egui::Label::new(&routine.arguments).truncate());
+                } else {
+                    let rows = ((ui.available_height() - 14.0) / 28.0).floor().max(1.0) as usize;
+                    let columns = items.len().div_ceil(rows);
+                    let height = (ui.available_height() - 14.0).max(28.0);
+                    egui::ScrollArea::horizontal()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_min_size(vec2(columns as f32 * 280.0, height));
+                            let origin = ui.min_rect().min;
+                            for (index, routine) in items.iter().enumerate() {
+                                let reference = RoutineRef::new(scope.conn, &scope.db, routine);
+                                let rect = Rect::from_min_size(
+                                    origin
+                                        + vec2(
+                                            (index / rows) as f32 * 280.0,
+                                            (index % rows) as f32 * 28.0,
+                                        ),
+                                    vec2(274.0, 26.0),
+                                );
+                                let response = ui.interact(
+                                    rect,
+                                    ui.id().with(("routine", &reference)),
+                                    Sense::click(),
+                                );
+                                let selected = self.selected_routine.as_ref() == Some(&reference);
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::WidgetType::SelectableLabel,
+                                        true,
+                                        selected,
+                                        routine.display(),
+                                    )
+                                });
+                                if selected || response.hovered() {
+                                    ui.painter().rect_filled(
+                                        rect.shrink(1.0),
+                                        3.0,
+                                        if selected { p.selection } else { p.row_hover },
+                                    );
+                                }
+                                icons::paint(
+                                    ui.painter(),
+                                    Rect::from_min_size(
+                                        rect.left_center() + vec2(5.0, -8.0),
+                                        vec2(16.0, 16.0),
+                                    ),
+                                    icon,
+                                    p.routine_icon,
+                                    &p,
+                                    true,
+                                );
+                                ui.painter_at(rect).text(
+                                    rect.left_center() + vec2(28.0, 0.0),
+                                    egui::Align2::LEFT_CENTER,
+                                    &routine.name,
+                                    FontId::proportional(12.5),
+                                    p.text,
+                                );
+                                responses.push((*routine, reference, response));
+                            }
                         });
-                        row.col(|ui| {
-                            ui.add(egui::Label::new(&routine.returns).truncate());
-                        });
-                        let response = row.response();
-                        response.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::WidgetType::SelectableLabel,
-                                true,
-                                self.selected_routine.as_ref() == Some(&reference),
-                                routine.display(),
-                            )
-                        });
-                        responses.push((routine, reference, response));
-                    });
-                });
-        } else {
-            let rows = ((ui.available_height() - 14.0) / 28.0).floor().max(1.0) as usize;
-            let columns = items.len().div_ceil(rows);
-            let height = (ui.available_height() - 14.0).max(28.0);
-            egui::ScrollArea::horizontal()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.set_min_size(vec2(columns as f32 * 280.0, height));
-                    let origin = ui.min_rect().min;
-                    for (index, routine) in items.iter().enumerate() {
-                        let reference = RoutineRef::new(scope.conn, &scope.db, routine);
-                        let rect = Rect::from_min_size(
-                            origin
-                                + vec2((index / rows) as f32 * 280.0, (index % rows) as f32 * 28.0),
-                            vec2(274.0, 26.0),
-                        );
-                        let response = ui.interact(
-                            rect,
-                            ui.id().with(("routine", &reference)),
-                            Sense::click(),
-                        );
-                        let selected = self.selected_routine.as_ref() == Some(&reference);
-                        response.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::WidgetType::SelectableLabel,
-                                true,
-                                selected,
-                                routine.display(),
-                            )
-                        });
-                        if selected || response.hovered() {
-                            ui.painter().rect_filled(
-                                rect.shrink(1.0),
-                                3.0,
-                                if selected { p.selection } else { p.row_hover },
-                            );
-                        }
-                        icons::paint(
-                            ui.painter(),
-                            Rect::from_min_size(
-                                rect.left_center() + vec2(5.0, -8.0),
-                                vec2(16.0, 16.0),
-                            ),
-                            icon,
-                            p.routine_icon,
-                            &p,
-                            true,
-                        );
-                        ui.painter_at(rect).text(
-                            rect.left_center() + vec2(28.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            &routine.name,
-                            FontId::proportional(12.5),
-                            p.text,
-                        );
-                        responses.push((*routine, reference, response));
-                    }
-                });
-        }
+                }
+            });
         if let Some(column) = sort_clicked {
             toggle_sort(&mut self.routine_sort, column);
         }
