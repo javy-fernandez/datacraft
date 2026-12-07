@@ -1101,11 +1101,8 @@ pub fn menu(ui: &mut egui::Ui) {
 
 #[cfg(test)]
 mod tests {
-    // Its only test is macOS/Windows: unused on Linux.
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
     use super::*;
 
-    /// Issue #4: CJK, Hangul and Thai in the grid and the UI used to show as boxes.
     /// A picked font that isn't installed falls back to the bundled ones; an installed one
     /// replaces them, bold and italic included.
     #[test]
@@ -1142,6 +1139,7 @@ mod tests {
         }
     }
 
+    /// Issue #4: CJK, Hangul and Thai in the grid and the UI used to show as boxes.
     #[test]
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn system_fonts_cover_cjk_hangul_and_thai() {
