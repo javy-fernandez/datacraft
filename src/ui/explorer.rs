@@ -352,6 +352,25 @@ fn selected_db(state: &ExplorerState, conns: &[ConnState]) -> Option<String> {
         .map(|d| d.name.clone())
 }
 
+/// F5 (#88): the schema of the selected row's database, or else the selected data source (or
+/// every connected one when nothing is selected) like the toolbar's Refresh.
+fn refresh_selection(
+    state: &ExplorerState,
+    conns: &[ConnState],
+    actions: &mut Vec<ExplorerAction>,
+) {
+    let sel_conn = selected_conn(state);
+    if let (Some(id), Some(db)) = (sel_conn, selected_db(state, conns)) {
+        actions.push(ExplorerAction::LoadDatabase(id, db));
+        return;
+    }
+    for c in conns {
+        if matches!(c.status, ConnStatus::Connected) && sel_conn.is_none_or(|id| id == c.cfg.id) {
+            actions.push(ExplorerAction::Refresh(c.cfg.id));
+        }
+    }
+}
+
 /// Connection of the selected row (if any).
 fn selected_conn(state: &ExplorerState) -> Option<ConnId> {
     state.selected.as_deref().and_then(conn_of_key)
@@ -592,6 +611,12 @@ pub fn show(ui: &mut Ui, state: &mut ExplorerState, conns: &[ConnState]) -> Vec<
     }
 
     header(ui, state, conns, &mut actions);
+    if state.focused
+        && !ui.ctx().text_edit_focused()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
+    {
+        refresh_selection(state, conns, &mut actions);
+    }
 
     let filter = state.filter.trim().to_lowercase();
 
@@ -980,7 +1005,10 @@ fn connection_rows(
             ui.close();
         }
         if ui
-            .add_enabled(connected, egui::Button::new(tr("Refresh")))
+            .add_enabled(
+                connected,
+                egui::Button::new(tr("Refresh")).shortcut_text("F5"),
+            )
             .clicked()
         {
             actions.push(ExplorerAction::Refresh(id));
@@ -1398,7 +1426,7 @@ fn database_rows(
         if ui
             .add_enabled(
                 connected && !loading,
-                egui::Button::new(tr("Reload Schema")),
+                egui::Button::new(tr("Refresh")).shortcut_text("F5"),
             )
             .clicked()
         {
@@ -2415,6 +2443,50 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label("Tables").is_some());
         assert!(h.query_by_label("dbo").is_none());
+    }
+
+    /// #88: F5 reloads the selected database's schema, or the selected data source.
+    #[test]
+    fn f5_refreshes_the_selected_database_or_connection() {
+        let mut connection = ConnState::new(ConnectionConfig::new(1, Driver::MariaDb));
+        connection.status = ConnStatus::Connected;
+        connection.databases.push(DatabaseInfo {
+            name: "shop".into(),
+            current: true,
+            schemas: Some(Vec::new()),
+        });
+        let mut explorer = ExplorerState::default();
+        explorer.expanded.insert("c:1".into());
+        let mut first = true;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 600.0))
+            .build_ui_state(
+                move |ui, state: &mut (ExplorerState, Vec<String>)| {
+                    if std::mem::take(&mut first) {
+                        theme::install_fonts(ui.ctx());
+                        theme::apply(ui.ctx(), true);
+                        return;
+                    }
+                    for action in show(ui, &mut state.0, std::slice::from_ref(&connection)) {
+                        match action {
+                            ExplorerAction::LoadDatabase(1, db) => state.1.push(db),
+                            ExplorerAction::Refresh(1) => state.1.push("*".into()),
+                            _ => {}
+                        }
+                    }
+                },
+                (explorer, Vec::new()),
+            );
+        h.run_steps(3);
+        h.get_by_label("shop").click();
+        h.run_steps(2);
+        h.key_press(egui::Key::F5);
+        h.run_steps(2);
+        assert_eq!(h.state().1, ["shop"]);
+        h.state_mut().0.selected = Some("c:1".into());
+        h.key_press(egui::Key::F5);
+        h.run_steps(2);
+        assert_eq!(h.state().1, ["shop", "*"]);
     }
 
     #[test]
