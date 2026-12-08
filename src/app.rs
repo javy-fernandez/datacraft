@@ -4226,6 +4226,11 @@ impl DataCraftApp {
                 self.save_console_as();
             }
             ui.separator();
+            if ui.button(tr("Settings…")).clicked() {
+                self.show_settings = true;
+                ui.close();
+            }
+            ui.separator();
             if ui
                 .add(egui::Button::new(tr("Quit")).shortcut_text(crate::shortcuts::format("⌘Q")))
                 .clicked()
@@ -7963,6 +7968,29 @@ mod tests {
         h.state_mut().show_settings = true;
         h.run_steps(3);
         h
+    }
+
+    /// File → Settings… opens Settings on every system, not only from the macOS menu bar.
+    #[test]
+    fn file_menu_opens_settings() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 400.0))
+            .build_ui_state(
+                |ui, app: &mut DataCraftApp| {
+                    let resp = ui.button("menu");
+                    egui::Popup::menu(&resp).show(|ui| app.app_menu(ui));
+                },
+                tabs_app(),
+            );
+        h.run();
+        h.get_by_label("menu").click();
+        h.run();
+        h.get_by_label("File ⏵").click();
+        h.run();
+        h.get_by_label("Settings…").click();
+        h.run();
+        assert!(h.state().show_settings);
     }
 
     /// Settings lists the interface and editor fonts, with the defaults first, and picking
