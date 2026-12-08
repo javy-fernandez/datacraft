@@ -264,7 +264,7 @@ Support varies by engine, server version and account privileges. [Oracle Instant
 
 - **macOS, Windows and Linux:** native macOS menus and window controls, a unified application header on Windows, and a native Wayland/X11 window on Linux.
 - **Light and dark themes:** adjustable interface zoom and editor font size.
-- **Fonts:** **Settings → Fonts** picks the interface and editor fonts from the ones installed (only monospaced ones for the editor) and the size of each. The defaults are Inter and JetBrains Mono; a font that is later uninstalled falls back to them.
+- **Fonts:** **Settings → Fonts** picks the interface and editor fonts from the ones installed (only monospaced ones for the editor) and the size of each. The defaults are Inter (13 pt, or 12 pt on Windows) and JetBrains Mono; a font that is later uninstalled falls back to them.
 - **Eight interface languages:** English, Spanish, French, Brazilian Portuguese, German, Polish, Simplified Chinese and Japanese. Follow the system language or choose one in Settings.
 - **OS credential storage:** saved passwords use macOS Keychain, Windows Credential Manager or the Linux Secret Service (GNOME Keyring, KWallet), rather than the connections file.
 - **Dialogs that fit small windows:** backup, schema search, routine and scheduler dialogs scroll their content, while their action buttons stay visible at the bottom.

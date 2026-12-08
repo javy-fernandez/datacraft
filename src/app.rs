@@ -309,8 +309,11 @@ struct Persisted {
     font_size: f32,
     /// Interface and editor fonts picked in Settings.
     fonts: theme::FontChoice,
-    /// Interface text size, in points.
-    ui_font_size: f32,
+    /// Interface text size, in points (`None` = the system's default).
+    interface_font_size: Option<f32>,
+    /// The size 0.22.0–0.22.2 stored, 13 when untouched; only read, to keep a picked size.
+    #[serde(rename = "ui_font_size", skip_serializing)]
+    legacy_ui_font_size: Option<f32>,
     max_rows: usize,
     /// Completion list opens while typing in the console.
     auto_complete: bool,
@@ -331,6 +334,19 @@ struct Persisted {
     skipped_version: Option<String>,
 }
 
+impl Persisted {
+    /// The interface text size to use: the one picked, else the system's default. A 13 stored
+    /// by 0.22.0–0.22.2 was that default, so it follows the new one.
+    fn ui_font_size(&self) -> f32 {
+        self.interface_font_size
+            .or(self
+                .legacy_ui_font_size
+                .filter(|&size| size != theme::DEFAULT_UI_FONT_SIZE))
+            .unwrap_or_else(theme::default_ui_font_size)
+            .clamp(UI_FONT_MIN, UI_FONT_MAX)
+    }
+}
+
 impl Default for Persisted {
     fn default() -> Self {
         Self {
@@ -344,7 +360,8 @@ impl Default for Persisted {
             islands_dark: false,
             font_size: DEFAULT_FONT_SIZE,
             fonts: Default::default(),
-            ui_font_size: theme::DEFAULT_UI_FONT_SIZE,
+            interface_font_size: None,
+            legacy_ui_font_size: None,
             max_rows: 1000,
             auto_complete: true,
             consoles: Vec::new(),
@@ -510,7 +527,8 @@ impl DataCraftApp {
         };
         let last_conn_id = conns.iter().map(|c| c.cfg.id).max().unwrap_or(0);
 
-        theme::set_ui_font_size(persisted.ui_font_size.clamp(UI_FONT_MIN, UI_FONT_MAX));
+        let ui_font_size = persisted.ui_font_size();
+        theme::set_ui_font_size(ui_font_size);
         theme::install_fonts_with(&cc.egui_ctx, &persisted.fonts);
         let mut app = Self {
             navigation: navigation::State::new(persisted.navigation_settings()),
@@ -575,7 +593,7 @@ impl DataCraftApp {
             applied_dark: None,
             font_size: persisted.font_size.clamp(8.0, 32.0),
             fonts: persisted.fonts.clone(),
-            ui_font_size: persisted.ui_font_size.clamp(UI_FONT_MIN, UI_FONT_MAX),
+            ui_font_size,
             applied_fonts: None,
             max_rows: persisted.max_rows.max(1),
             auto_complete: persisted.auto_complete,
@@ -6944,7 +6962,9 @@ impl eframe::App for DataCraftApp {
             islands_dark: self.dark,
             font_size: self.font_size,
             fonts: self.fonts.clone(),
-            ui_font_size: self.ui_font_size,
+            interface_font_size: (self.ui_font_size != theme::default_ui_font_size())
+                .then_some(self.ui_font_size),
+            legacy_ui_font_size: None,
             max_rows: self.max_rows,
             auto_complete: self.auto_complete,
             consoles: self
@@ -7107,7 +7127,7 @@ mod tests {
             applied_dark: None,
             font_size: DEFAULT_FONT_SIZE,
             fonts: Default::default(),
-            ui_font_size: theme::DEFAULT_UI_FONT_SIZE,
+            ui_font_size: theme::default_ui_font_size(),
             applied_fonts: None,
             max_rows: 1000,
             auto_complete: true,
@@ -7382,6 +7402,27 @@ mod tests {
             app.consoles[index].table.as_ref().unwrap().where_clause,
             "id > 10"
         );
+    }
+
+    /// The interface size follows the system's default unless one was picked, and a 13 stored
+    /// by 0.22.0–0.22.2 (their untouched default) follows it too.
+    #[test]
+    fn interface_font_size_defaults_and_old_settings() {
+        let size = |json: &str| {
+            serde_json::from_str::<Persisted>(json)
+                .unwrap()
+                .ui_font_size()
+        };
+        let default = theme::default_ui_font_size();
+        assert_eq!(size("{}"), default);
+        assert_eq!(size(r#"{"ui_font_size":13.0}"#), default);
+        assert_eq!(size(r#"{"ui_font_size":15.0}"#), 15.0);
+        assert_eq!(
+            size(r#"{"interface_font_size":13.0,"ui_font_size":15.0}"#),
+            13.0
+        );
+        let saved = serde_json::to_string(&Persisted::default()).unwrap();
+        assert!(!saved.contains("\"ui_font_size\""), "{saved}");
     }
 
     #[test]

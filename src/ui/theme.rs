@@ -288,6 +288,16 @@ pub const SEGOE_UI: &str = "Segoe UI";
 /// The interface's base text size, in points; [`ui_px`] scales the others with it.
 pub const DEFAULT_UI_FONT_SIZE: f32 = 13.0;
 
+/// The interface text size when none is picked: 12 pt on Windows, where grayscale text looks
+/// crisper smaller, as in Windows' own apps (#83); 13 pt elsewhere.
+pub fn default_ui_font_size() -> f32 {
+    if cfg!(windows) {
+        12.0
+    } else {
+        DEFAULT_UI_FONT_SIZE
+    }
+}
+
 /// The interface and editor fonts picked in Settings (`None` = the default).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
