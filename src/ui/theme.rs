@@ -282,7 +282,7 @@ fn system_fonts() -> &'static [(String, Arc<FontData>)] {
 /// The bundled fonts, by the names Settings stores.
 pub const INTER: &str = "Inter";
 pub const JETBRAINS_MONO: &str = "JetBrains Mono";
-/// Windows' own interface font, the default there: its hinting suits low-dpi screens (#83).
+/// Windows' own interface font. Not the default: without ClearType it looks worse than Inter (#83).
 pub const SEGOE_UI: &str = "Segoe UI";
 
 /// The interface's base text size, in points; [`ui_px`] scales the others with it.
@@ -296,9 +296,9 @@ pub struct FontChoice {
     pub editor: Option<String>,
 }
 
-/// The interface font when none is picked: Segoe UI on Windows, Inter elsewhere.
+/// The interface font when none is picked: Inter on every system.
 pub fn default_ui_font() -> &'static str {
-    if cfg!(windows) { SEGOE_UI } else { INTER }
+    INTER
 }
 
 /// Interface text scale, as f32 bits (1.0 = the 13 pt default).

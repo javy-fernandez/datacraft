@@ -12,5 +12,6 @@ cirílicos con fontTools (sin funciones OpenType):
 - `Inter-*.ttf` (solo Windows): la versión TrueType con hinting ("Inter Hinted for Windows" de
   Inter 3.19), que con el ajuste a la rejilla de píxeles se ve nítida a escala 100 % (#83).
 
-En Windows la interfaz usa por defecto Segoe UI, la fuente del sistema, leída de `%WINDIR%\Fonts`
-(no se incluye); Inter se puede elegir en Settings → Fonts, igual que cualquier fuente instalada.
+La interfaz usa Inter por defecto en todos los sistemas. Segoe UI, la fuente de Windows, se puede
+elegir en Settings → Fonts (se lee de `%WINDIR%\Fonts`, no se incluye), pero sin ClearType se ve peor
+que Inter (#83).
