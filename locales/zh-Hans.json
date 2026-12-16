@@ -1917,5 +1917,18 @@
     "The DuckDB driver is not installed. Download it from the connection dialog.": "未安装 DuckDB 驱动。请在连接对话框中下载。",
     "The downloaded DuckDB driver failed its checksum; nothing was installed": "下载的 DuckDB 驱动未通过校验和检查；未安装任何内容",
     "The statement contains a NUL character": "语句包含 NUL 字符"
+  },
+  "saved_consoles": {
+    "Consoles": "控制台",
+    "Open": "打开",
+    "Delete console": "删除控制台",
+    "Rename console": "重命名控制台",
+    "Delete the console \"{name}\"? Its SQL can't be recovered.": "删除控制台“{name}”？其 SQL 将无法恢复。",
+    "Could not delete: {error}": "无法删除：{error}",
+    "No DataGrip consoles found": "未找到 DataGrip 控制台",
+    "Imported {n} DataGrip consoles": "已导入 {n} 个 DataGrip 控制台",
+    "; {n} belong to data sources that aren't in DataCraft": "；{n} 个属于 DataCraft 中没有的数据源",
+    "Could not import: {error}": "无法导入：{error}",
+    "Import DataGrip consoles…": "导入 DataGrip 控制台…"
   }
 }

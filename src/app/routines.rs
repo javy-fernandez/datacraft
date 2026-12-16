@@ -943,6 +943,7 @@ mod tests {
             table: None,
             table_view: Default::default(),
             db: Some("shop".into()),
+            file: None,
         };
         app.consoles.clear();
         app.restore_tabs(vec![persisted], 0);

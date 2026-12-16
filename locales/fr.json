@@ -1917,5 +1917,18 @@
     "The DuckDB driver is not installed. Download it from the connection dialog.": "Le pilote DuckDB n’est pas installé. Téléchargez-le depuis la boîte de dialogue de connexion.",
     "The downloaded DuckDB driver failed its checksum; nothing was installed": "Le pilote DuckDB téléchargé n’a pas passé la vérification de somme ; rien n’a été installé",
     "The statement contains a NUL character": "L’instruction contient un caractère NUL"
+  },
+  "saved_consoles": {
+    "Consoles": "Consoles",
+    "Open": "Ouvrir",
+    "Delete console": "Supprimer la console",
+    "Rename console": "Renommer la console",
+    "Delete the console \"{name}\"? Its SQL can't be recovered.": "Supprimer la console « {name} » ? Son SQL ne pourra pas être récupéré.",
+    "Could not delete: {error}": "Suppression impossible : {error}",
+    "No DataGrip consoles found": "Aucune console DataGrip trouvée",
+    "Imported {n} DataGrip consoles": "{n} consoles DataGrip importées",
+    "; {n} belong to data sources that aren't in DataCraft": " ; {n} appartiennent à des sources de données absentes de DataCraft",
+    "Could not import: {error}": "Importation impossible : {error}",
+    "Import DataGrip consoles…": "Importer les consoles DataGrip…"
   }
 }

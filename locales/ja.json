@@ -1917,5 +1917,18 @@
     "The DuckDB driver is not installed. Download it from the connection dialog.": "DuckDB ドライバーがインストールされていません。接続ダイアログからダウンロードしてください。",
     "The downloaded DuckDB driver failed its checksum; nothing was installed": "ダウンロードした DuckDB ドライバーはチェックサム検証に失敗しました。何もインストールされていません",
     "The statement contains a NUL character": "ステートメントに NUL 文字が含まれています"
+  },
+  "saved_consoles": {
+    "Consoles": "コンソール",
+    "Open": "開く",
+    "Delete console": "コンソールを削除",
+    "Rename console": "コンソールの名前を変更",
+    "Delete the console \"{name}\"? Its SQL can't be recovered.": "コンソール「{name}」を削除しますか？SQL は復元できません。",
+    "Could not delete: {error}": "削除できませんでした: {error}",
+    "No DataGrip consoles found": "DataGrip のコンソールが見つかりません",
+    "Imported {n} DataGrip consoles": "DataGrip のコンソールを {n} 件インポートしました",
+    "; {n} belong to data sources that aren't in DataCraft": "。{n} 件は DataCraft にないデータソースのものです",
+    "Could not import: {error}": "インポートできませんでした: {error}",
+    "Import DataGrip consoles…": "DataGrip のコンソールをインポート…"
   }
 }

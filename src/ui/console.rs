@@ -142,6 +142,8 @@ pub struct Console {
     /// Manual transaction mode: statements run on the console's own session, in a transaction
     /// that stays open until Commit or Roll Back.
     pub manual_tx: bool,
+    /// The `.sql` the console is saved to (#92); `None` until it has text.
+    pub file: Option<crate::saved_consoles::ConsoleFile>,
     /// The open Manual transaction, as the worker last reported it.
     pub tx: Option<crate::worker::TxInfo>,
     /// Commit or Roll Back in progress.
@@ -349,6 +351,7 @@ impl Console {
             scroll_to: None,
             demo_done: false,
             manual_tx: false,
+            file: None,
             tx: None,
             ending_tx: false,
             tx_released: false,

@@ -75,6 +75,8 @@ Groups and colors are local preferences; they do not change the database. See [o
 
 SQL consoles provide syntax highlighting, completion, formatting, find and replace, query history, execution plans and cancellation. Run the current statement, a selection or the entire script. SQL Server scripts support <code>GO</code> batches.
 
+Consoles are kept on disk and saved while you type. Closing a tab keeps its console: the Database Explorer lists them in a **Consoles** folder under each data source, where they reopen, get renamed or are deleted. A console opened from a `.sql` file, or saved with **Save console as…**, is saved back to that file, and ⌘S (Ctrl+S) saves it at once. **File → Import DataGrip consoles…** copies DataGrip's consoles to the data sources with the same name.
+
 Schedule SQL or full database backups at a fixed interval, including after closing the window, with the per-user [task scheduler](docs/sql-scheduler.md). Tasks run the same dialect-aware batches as the console, with time limits on each batch. Tasks for the same SQLite file take turns. The background process removes itself once no enabled task remains, and **Turn off** pauses every task in one step.
 
 On PostgreSQL, MySQL and MariaDB, **Explain Plan** (⇧⌘E) shows the plan as a tree with each step's object, estimated rows and cost; **Explain Analyze** in the editor's menu also runs the statement and adds actual rows and time, asking first when the statement writes. The steps that take most of the cost or time are highlighted, and **Show as Text** gives the server's own output. Other engines show their text plans.

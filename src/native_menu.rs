@@ -40,6 +40,7 @@ pub enum MenuCommand {
     NewConsole,
     OpenSql,
     SaveSqlAs,
+    ImportDataGripConsoles,
     CloseTab,
     // Edit (handled by `poll`; only `Find` reaches the app)
     Undo,
@@ -71,7 +72,7 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 32] = [
+    const ALL: [MenuCommand; 33] = [
         Self::About,
         Self::CheckUpdates,
         Self::Settings,
@@ -80,6 +81,7 @@ impl MenuCommand {
         Self::NewConsole,
         Self::OpenSql,
         Self::SaveSqlAs,
+        Self::ImportDataGripConsoles,
         Self::CloseTab,
         Self::Undo,
         Self::Redo,
@@ -378,6 +380,11 @@ fn build() -> muda::Result<Built> {
                 MenuCommand::SaveSqlAs,
                 || tr("Save console as…"),
                 acc(cmd | Modifiers::SHIFT, Code::KeyS),
+            ),
+            &item(
+                MenuCommand::ImportDataGripConsoles,
+                || tr("Import DataGrip consoles…"),
+                None,
             ),
             &sep(),
             &item(

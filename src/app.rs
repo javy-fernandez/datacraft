@@ -246,6 +246,14 @@ enum Discard {
     CloseResults(u64, CloseResults),
 }
 
+/// "Rename…" or "Delete…" of a saved console.
+struct ConsoleFileDialog {
+    path: std::path::PathBuf,
+    name: String,
+    delete: bool,
+    focus: bool,
+}
+
 struct PendingRun {
     console: u64,
     statements: Vec<String>,
@@ -291,6 +299,9 @@ struct PersistedConsole {
     /// The tab's database (`None` = the connection's default).
     #[serde(default)]
     db: Option<String>,
+    /// The `.sql` the console is saved to, and whether it is in DataCraft's consoles folder.
+    #[serde(default)]
+    file: Option<(std::path::PathBuf, bool)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -441,6 +452,10 @@ pub struct DataCraftApp {
     /// "New User…" / "Edit User…" / "Drop User…" (and the PostgreSQL role ones).
     user_dialog: Option<crate::ui::user_dialog::UserDialog>,
     renaming: Option<(u64, String)>,
+    /// Last time the consoles were saved to their files (#92).
+    last_autosave: Option<Instant>,
+    /// Rename / delete of a saved console from the Database Explorer.
+    console_file_dialog: Option<ConsoleFileDialog>,
     show_about: bool,
     show_shortcuts: bool,
     show_settings: bool,
@@ -580,6 +595,8 @@ impl DataCraftApp {
             modify: None,
             user_dialog: None,
             renaming: None,
+            last_autosave: None,
+            console_file_dialog: None,
             show_about: false,
             show_shortcuts: false,
             show_settings: false,
@@ -624,6 +641,7 @@ impl DataCraftApp {
             ),
         };
         app.restore_tabs(persisted.consoles, persisted.active);
+        app.refresh_saved_consoles();
         if app.check_updates && demo.is_none() {
             app.update_check = Some((
                 crate::update::check(cc.egui_ctx.clone(), std::time::Duration::from_secs(5)),
@@ -666,7 +684,27 @@ impl DataCraftApp {
                 }
                 (Some(_), None) => {}
                 (None, _) => {
-                    let mut c = Console::new(id, pc.title, pc.text, conn);
+                    let mut file = None;
+                    let mut text = pc.text;
+                    if pc.routine.is_none()
+                        && let Some((path, managed)) = pc.file
+                    {
+                        // The file wins: it may have been edited outside DataCraft.
+                        let saved = match std::fs::read_to_string(&path) {
+                            Ok(on_disk) => {
+                                text = on_disk;
+                                crate::saved_consoles::text_hash(&text)
+                            }
+                            Err(_) => 0,
+                        };
+                        file = Some(crate::saved_consoles::ConsoleFile {
+                            path,
+                            managed,
+                            saved,
+                        });
+                    }
+                    let mut c = Console::new(id, pc.title, text, conn);
+                    c.file = file;
                     c.navigation.saved = pc.editor_navigation;
                     c.navigation.saved.apply_settings(&self.navigation.settings);
                     c.db = pc.db.filter(|_| conn.is_some());
@@ -2698,6 +2736,29 @@ impl DataCraftApp {
                 ExplorerAction::TableShortcut(t) => self.create_table_shortcut(t),
                 ExplorerAction::ModifyTable(t) => self.open_modify_table(t),
                 ExplorerAction::TablePrivileges(t) => self.open_table_grants(t),
+                ExplorerAction::OpenSavedConsole(conn, path) => self.open_saved_console(conn, path),
+                ExplorerAction::RenameSavedConsole(path) => {
+                    self.console_file_dialog = Some(ConsoleFileDialog {
+                        name: path
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        path,
+                        delete: false,
+                        focus: true,
+                    })
+                }
+                ExplorerAction::DeleteSavedConsole(path) => {
+                    self.console_file_dialog = Some(ConsoleFileDialog {
+                        name: path
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        path,
+                        delete: true,
+                        focus: false,
+                    })
+                }
                 ExplorerAction::NewConsole(id, db) => {
                     let i = self.new_console(Some(id), None, String::new());
                     self.consoles[i].db = db;
@@ -3861,8 +3922,19 @@ impl DataCraftApp {
                     .get(self.active)
                     .map(|c| (c.conn, c.db.clone()))
                     .unwrap_or_default();
+                if let Some(i) = self.console_of_file(&path) {
+                    self.active = i;
+                    self.object_browser.active = false;
+                    return;
+                }
+                let saved = crate::saved_consoles::text_hash(&text);
                 let i = self.new_console(conn, title, text);
                 self.consoles[i].db = db;
+                self.consoles[i].file = Some(crate::saved_consoles::ConsoleFile {
+                    path,
+                    managed: false,
+                    saved,
+                });
             }
             Err(e) => self.error(trf(
                 "Could not open {path}: {error}",
@@ -3884,9 +3956,224 @@ impl DataCraftApp {
             return;
         };
         match std::fs::write(&path, &console.text) {
-            Ok(()) => self.info(trf("Saved to {path}", &[("path", &path.display())])),
+            Ok(()) => {
+                // The console now lives in that file: its copy in the consoles folder goes.
+                let saved = crate::saved_consoles::text_hash(&console.text);
+                self.info(trf("Saved to {path}", &[("path", &path.display())]));
+                let c = &mut self.consoles[self.active];
+                if let Some(old) = c.file.take().filter(|f| f.managed && f.path != path) {
+                    let _ = std::fs::remove_file(old.path);
+                }
+                c.file = Some(crate::saved_consoles::ConsoleFile {
+                    path,
+                    managed: false,
+                    saved,
+                });
+                self.refresh_saved_consoles();
+            }
             Err(e) => self.error(trf("Could not save: {error}", &[("error", &e)])),
         }
+    }
+
+    // ------------------------------------------------------- saved consoles (#92)
+
+    /// File → "Import DataGrip consoles…": copies them to the data sources with the same name.
+    fn import_datagrip_consoles(&mut self) {
+        let found = crate::db::datagrip::consoles();
+        if found.is_empty() {
+            self.info(tr("No DataGrip consoles found"));
+            return;
+        }
+        let conn_of = |name: &str| {
+            self.conns
+                .iter()
+                .find(|c| c.cfg.name == name)
+                .or_else(|| {
+                    self.conns
+                        .iter()
+                        .find(|c| c.cfg.name.eq_ignore_ascii_case(name))
+                })
+                .map(|c| c.cfg.id)
+        };
+        let matched: Vec<_> = found
+            .iter()
+            .filter_map(|(name, path)| Some((conn_of(name)?, path.clone())))
+            .collect();
+        let unmatched = found.len() - matched.len();
+        match crate::saved_consoles::import(&matched) {
+            Ok(n) => {
+                let mut msg = trf("Imported {n} DataGrip consoles", &[("n", &n)]);
+                if unmatched > 0 {
+                    msg.push_str(&trf(
+                        "; {n} belong to data sources that aren't in DataCraft",
+                        &[("n", &unmatched)],
+                    ));
+                }
+                self.info(msg);
+            }
+            Err(e) => self.error(trf("Could not import: {error}", &[("error", &e)])),
+        }
+        self.refresh_saved_consoles();
+    }
+
+    /// The tab of the console saved to `path`.
+    fn console_of_file(&self, path: &std::path::Path) -> Option<usize> {
+        self.consoles
+            .iter()
+            .position(|c| c.file.as_ref().is_some_and(|f| f.path == path))
+    }
+
+    fn refresh_saved_consoles(&mut self) {
+        self.explorer.saved_consoles = crate::saved_consoles::list();
+    }
+
+    /// Saves the consoles whose text changed, at most once a second unless `now`.
+    fn autosave_consoles(&mut self, ctx: Option<&egui::Context>, now: bool) {
+        let interval = std::time::Duration::from_secs(1);
+        if !now && self.last_autosave.is_some_and(|t| t.elapsed() < interval) {
+            return;
+        }
+        self.last_autosave = Some(Instant::now());
+        let mut listed = false;
+        let mut wrote = false;
+        let mut error = None;
+        for c in &mut self.consoles {
+            if c.table.is_some() || c.routine.is_some() {
+                continue;
+            }
+            let before = c.file.as_ref().map(|f| f.saved);
+            match save_console_file(c) {
+                Ok(changed) => listed |= changed,
+                Err(e) => error = Some(e),
+            }
+            wrote |= c.file.as_ref().map(|f| f.saved) != before;
+        }
+        if listed {
+            self.refresh_saved_consoles();
+        }
+        if let Some(e) = error {
+            self.error(trf("Could not save: {error}", &[("error", &e)]));
+        }
+        // Still typing: come back for the last keystrokes.
+        if wrote && let Some(ctx) = ctx {
+            ctx.request_repaint_after(interval);
+        }
+    }
+
+    /// Opens a saved console, or brings its tab to the front.
+    fn open_saved_console(&mut self, conn: ConnId, path: std::path::PathBuf) {
+        if let Some(i) = self.console_of_file(&path) {
+            self.active = i;
+            self.object_browser.active = false;
+            return;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+                let saved = crate::saved_consoles::text_hash(&text);
+                let i = self.new_console(Some(conn), title, text);
+                self.consoles[i].file = Some(crate::saved_consoles::ConsoleFile {
+                    managed: path.starts_with(crate::saved_consoles::root()),
+                    path,
+                    saved,
+                });
+            }
+            Err(e) => self.error(trf(
+                "Could not open {path}: {error}",
+                &[("path", &path.display()), ("error", &e)],
+            )),
+        }
+    }
+
+    fn console_file_dialog_ui(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.console_file_dialog else {
+            return;
+        };
+        let p = palette(self.dark);
+        let mut close = false;
+        let mut apply = false;
+        egui::Modal::new(egui::Id::new("console_file_dialog")).show(ctx, |ui| {
+            ui.set_width(340.0);
+            if dialog.delete {
+                ui.heading(tr("Delete console"));
+                ui.label(trf(
+                    "Delete the console \"{name}\"? Its SQL can't be recovered.",
+                    &[("name", &dialog.name)],
+                ));
+            } else {
+                ui.heading(tr("Rename console"));
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut dialog.name)
+                        .char_limit(120)
+                        .desired_width(f32::INFINITY),
+                );
+                if std::mem::take(&mut dialog.focus) {
+                    response.request_focus();
+                }
+                if (response.has_focus() || response.lost_focus())
+                    && ui.input(|i| i.key_pressed(Key::Enter))
+                {
+                    apply = true;
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let label = if dialog.delete {
+                    RichText::new(tr("Delete")).color(p.error)
+                } else {
+                    RichText::new(tr("Rename"))
+                };
+                if ui.button(label).clicked() {
+                    apply = true;
+                }
+                if ui.button(tr("Cancel")).clicked() {
+                    close = true;
+                }
+            });
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                close = true;
+            }
+        });
+        if apply {
+            let dialog = self.console_file_dialog.take().unwrap();
+            if dialog.delete {
+                self.delete_saved_console(&dialog.path);
+            } else {
+                self.rename_saved_console(&dialog.path, dialog.name.trim());
+            }
+        } else if close {
+            self.console_file_dialog = None;
+        }
+    }
+
+    fn rename_saved_console(&mut self, path: &std::path::Path, name: &str) {
+        if name.is_empty() {
+            return;
+        }
+        if let Some(i) = self.console_of_file(path) {
+            // The next save moves the file to the new title.
+            self.consoles[i].title = name.to_string();
+            self.autosave_consoles(None, true);
+            return;
+        }
+        let Some(dir) = path.parent() else { return };
+        let to = crate::saved_consoles::free_path(dir, name, Some(path));
+        if let Err(e) = crate::saved_consoles::rename(path, &to) {
+            self.error(trf("Could not save: {error}", &[("error", &e)]));
+        }
+        self.refresh_saved_consoles();
+    }
+
+    fn delete_saved_console(&mut self, path: &std::path::Path) {
+        if let Some(i) = self.console_of_file(path) {
+            self.remove_console(i, false);
+        }
+        if let Err(e) = std::fs::remove_file(path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            self.error(trf("Could not delete: {error}", &[("error", &e)]));
+        }
+        self.refresh_saved_consoles();
     }
 
     fn close_console(&mut self, idx: usize) {
@@ -3932,8 +4219,25 @@ impl DataCraftApp {
     }
 
     fn close_console_now(&mut self, idx: usize) {
+        self.remove_console(idx, true);
+    }
+
+    /// Removes a tab; `keep` saves a console to its file first (an empty one's file goes).
+    fn remove_console(&mut self, idx: usize, keep: bool) {
         if idx < self.consoles.len() {
-            let c = self.consoles.remove(idx);
+            let mut c = self.consoles.remove(idx);
+            if keep && c.table.is_none() && c.routine.is_none() {
+                let result = save_console_file(&mut c);
+                if let Some(file) = c.file.as_ref().filter(|f| f.managed)
+                    && c.text.trim().is_empty()
+                {
+                    let _ = std::fs::remove_file(&file.path);
+                }
+                if let Err(e) = result {
+                    self.error(trf("Could not save: {error}", &[("error", &e)]));
+                }
+                self.refresh_saved_consoles();
+            }
             if c.manual_tx {
                 self.worker.send(Request::ReleaseConsole { console: c.id });
             }
@@ -4054,6 +4358,7 @@ impl DataCraftApp {
             || self.explorer.has_dialog()
             || self.dialog.is_some()
             || self.confirm_delete.is_some()
+            || self.console_file_dialog.is_some()
             || self.confirm_analyze.is_some()
             || self.create.is_some()
             || self.views.dialog.is_some()
@@ -4110,6 +4415,22 @@ impl DataCraftApp {
             && !c.is_busy()
         {
             self.submit_now(self.active, vi);
+            return;
+        }
+        // A console: save it to its file now (it is also saved while typing).
+        if let Some(c) = self.consoles.get_mut(self.active)
+            && c.table.is_none()
+        {
+            match save_console_file(c) {
+                Ok(_) => {
+                    if let Some(file) = &c.file {
+                        let path = file.path.display().to_string();
+                        self.info(trf("Saved to {path}", &[("path", &path)]));
+                    }
+                }
+                Err(e) => self.error(trf("Could not save: {error}", &[("error", &e)])),
+            }
+            self.refresh_saved_consoles();
         }
     }
 
@@ -4132,6 +4453,7 @@ impl DataCraftApp {
                 M::NewConsole if !modal => self.new_console_here(),
                 M::OpenSql if !modal => self.open_sql_file(),
                 M::SaveSqlAs if !modal && !self.object_browser.active => self.save_console_as(),
+                M::ImportDataGripConsoles if !modal => self.import_datagrip_consoles(),
                 M::CloseTab if !modal && self.object_browser.active => {
                     self.object_browser.active = false;
                     self.object_browser.scope = None;
@@ -4221,6 +4543,10 @@ impl DataCraftApp {
             if ui.button(tr("Open .sql…")).clicked() {
                 ui.close();
                 self.open_sql_file();
+            }
+            if ui.button(tr("Import DataGrip consoles…")).clicked() {
+                ui.close();
+                self.import_datagrip_consoles();
             }
             let demo = std::env::var("DATACRAFT_DEMO").is_ok_and(|v| !v.is_empty());
             if ui
@@ -5578,6 +5904,7 @@ impl DataCraftApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        self.console_file_dialog_ui(ctx);
         self.show_table_model(ctx);
         self.show_compare(ctx);
         self.table_duplicate_dialog(ctx);
@@ -6824,12 +7151,61 @@ fn apply_execution(
     }
 }
 
+/// Writes a console to its file if its text changed, creating one in the consoles folder once
+/// it has text, and moving a managed file when the console's title or data source changes.
+/// Returns whether the list of saved consoles changed.
+fn save_console_file(c: &mut Console) -> std::io::Result<bool> {
+    use crate::saved_consoles as saved;
+    let hash = saved::text_hash(&c.text);
+    let Some(file) = &mut c.file else {
+        if c.text.trim().is_empty() {
+            return Ok(false);
+        }
+        let path = saved::free_path(&saved::dir(c.conn), &c.title, None);
+        saved::write(&path, &c.text)?;
+        c.file = Some(saved::ConsoleFile {
+            path,
+            managed: true,
+            saved: hash,
+        });
+        return Ok(true);
+    };
+    let mut listed = false;
+    if file.managed {
+        let dir = saved::dir(c.conn);
+        let stem = saved::file_stem(&c.title);
+        let named = file.path.file_stem().is_some_and(|s| {
+            let s = s.to_string_lossy();
+            s == stem.as_str()
+                || s.strip_prefix(stem.as_str())
+                    .is_some_and(|r| r.starts_with(" ("))
+        });
+        if file.path.parent() != Some(dir.as_path()) || !named {
+            let to = saved::free_path(&dir, &c.title, Some(&file.path));
+            if file.path.exists() {
+                saved::rename(&file.path, &to)?;
+            } else {
+                file.saved = 0;
+            }
+            file.path = to;
+            listed = true;
+        }
+    }
+    if file.saved != hash {
+        saved::write(&file.path, &c.text)?;
+        file.saved = hash;
+        listed |= file.managed;
+    }
+    Ok(listed)
+}
+
 impl eframe::App for DataCraftApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.perf.begin_frame();
         // First of all: the menu's edit commands are injected as events of this frame.
         self.menu_commands(ctx);
         self.handle_responses();
+        self.autosave_consoles(Some(ctx), false);
         self.guard_quit(ctx);
         if self.applied_zoom != Some(self.zoom) {
             ctx.set_zoom_factor(self.zoom);
@@ -6944,6 +7320,7 @@ impl eframe::App for DataCraftApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.autosave_consoles(None, true);
         let state = Persisted {
             editor_settings: Some(self.navigation.settings.clone()),
             backups: self.explorer.backups.clone(),
@@ -6991,6 +7368,7 @@ impl eframe::App for DataCraftApp {
                         .map(|t| (t.schema.clone(), t.table.clone())),
                     table_view: c.table.as_ref().map(|t| t.view).unwrap_or_default(),
                     db: c.db.clone(),
+                    file: c.file.as_ref().map(|f| (f.path.clone(), f.managed)),
                 })
                 .collect(),
             active: self.active,
@@ -7115,6 +7493,8 @@ mod tests {
             mask_export: None,
             user_dialog: None,
             renaming: None,
+            last_autosave: None,
+            console_file_dialog: None,
             show_about: false,
             show_shortcuts: false,
             show_settings: false,
@@ -7328,6 +7708,7 @@ mod tests {
                 table: None,
                 table_view: Default::default(),
                 db: None,
+                file: None,
             }],
             7,
         );
@@ -7407,6 +7788,101 @@ mod tests {
             app.consoles[index].table.as_ref().unwrap().where_clause,
             "id > 10"
         );
+    }
+
+    /// Consoles are saved to `consoles/<data source>/<title>.sql` (#92): the file follows a
+    /// rename, stays when the tab closes, reopens from the list and goes on Delete.
+    #[test]
+    fn consoles_are_kept_on_disk() {
+        use crate::saved_consoles as saved;
+        let conn = 9_201;
+        let dir = saved::dir(Some(conn));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = tabs_app();
+        let i = app.new_console(Some(conn), Some("daily checks".into()), String::new());
+        app.autosave_consoles(None, true);
+        assert!(
+            app.consoles[i].file.is_none(),
+            "an empty console has no file yet"
+        );
+        app.consoles[i].text = "select 1;".into();
+        app.autosave_consoles(None, true);
+        let first = dir.join("daily checks.sql");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "select 1;");
+        assert_eq!(app.explorer.saved_consoles[&conn][0].name, "daily checks");
+
+        app.consoles[i].title = "report".into();
+        app.consoles[i].text = "select 2;".into();
+        app.autosave_consoles(None, true);
+        let renamed = dir.join("report.sql");
+        assert!(!first.exists());
+        assert_eq!(std::fs::read_to_string(&renamed).unwrap(), "select 2;");
+
+        app.close_console_now(i);
+        assert!(renamed.exists(), "closing the tab keeps the console");
+        let tabs = app.consoles.len();
+        app.open_saved_console(conn, renamed.clone());
+        assert_eq!(app.consoles.len(), tabs + 1);
+        assert_eq!(app.consoles[app.active].text, "select 2;");
+        assert_eq!(app.consoles[app.active].title, "report");
+        app.open_saved_console(conn, renamed.clone());
+        assert_eq!(
+            app.consoles.len(),
+            tabs + 1,
+            "an open console is brought to the front"
+        );
+
+        app.rename_saved_console(&renamed, "monthly");
+        app.autosave_consoles(None, true);
+        let monthly = dir.join("monthly.sql");
+        assert!(monthly.exists() && !renamed.exists());
+        app.delete_saved_console(&monthly);
+        assert!(!monthly.exists());
+        assert_eq!(app.consoles.len(), tabs, "deleting closes its tab");
+        assert!(!app.explorer.saved_consoles.contains_key(&conn));
+
+        // Cleared and closed: the file goes.
+        let j = app.new_console(Some(conn), Some("scratch".into()), "x".into());
+        app.autosave_consoles(None, true);
+        app.consoles[j].text.clear();
+        app.close_console_now(j);
+        assert!(!dir.join("scratch.sql").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `.sql` saved with "Save console as…" stays linked: ⌘S and the autosave write there,
+    /// and the copy in the consoles folder goes.
+    #[test]
+    fn linked_files_are_saved_in_place() {
+        use crate::saved_consoles as saved;
+        let conn = 9_202;
+        let dir = saved::dir(Some(conn));
+        let _ = std::fs::remove_dir_all(&dir);
+        let elsewhere =
+            std::env::temp_dir().join(format!("datacraft-linked-{}.sql", std::process::id()));
+        let mut app = tabs_app();
+        let i = app.new_console(Some(conn), Some("audit".into()), "select 1;".into());
+        app.autosave_consoles(None, true);
+        assert!(dir.join("audit.sql").exists());
+        let c = &mut app.consoles[i];
+        let managed = c.file.take().unwrap();
+        std::fs::remove_file(&managed.path).unwrap();
+        c.file = Some(saved::ConsoleFile {
+            path: elsewhere.clone(),
+            managed: false,
+            saved: 0,
+        });
+        c.text = "select 3;".into();
+        app.save_active_changes();
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "select 3;");
+        app.consoles[i].title = "renamed".into();
+        app.autosave_consoles(None, true);
+        assert!(
+            elsewhere.exists(),
+            "the user's file is never renamed or moved"
+        );
+        assert!(!dir.join("renamed.sql").exists());
+        std::fs::remove_file(&elsewhere).unwrap();
     }
 
     /// The interface size follows the system's default unless one was picked, and a 13 stored

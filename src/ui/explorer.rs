@@ -46,6 +46,9 @@ pub struct ExplorerState {
     /// Extra indentation of the rows being drawn (connections inside a group).
     depth_offset: usize,
     group_dialog: Option<GroupDialog>,
+    /// Consoles saved on disk, by data source (#92).
+    pub saved_consoles:
+        std::collections::BTreeMap<ConnId, Vec<crate::saved_consoles::SavedConsole>>,
 }
 
 /// "New group" / "Rename group": the name, and the connection to move into a new group.
@@ -70,6 +73,10 @@ pub struct TableRef {
 }
 
 pub enum ExplorerAction {
+    /// Open a saved console (or bring its tab to the front).
+    OpenSavedConsole(ConnId, std::path::PathBuf),
+    RenameSavedConsole(std::path::PathBuf),
+    DeleteSavedConsole(std::path::PathBuf),
     Backup(ConnId, String),
     /// "Restore database…": into `db` (None: a new database), optionally from a known backup file.
     Restore {
@@ -1128,6 +1135,96 @@ fn connection_rows(
         && crate::db::users::UserModel::of(c.cfg.driver).is_some()
     {
         users_rows(ui, state, actions, c);
+    }
+    if !filtering {
+        console_rows(ui, state, actions, c);
+    }
+}
+
+/// "Consoles" folder at server level: the data source's consoles saved on disk (#92).
+fn console_rows(
+    ui: &mut Ui,
+    state: &mut ExplorerState,
+    actions: &mut Vec<ExplorerAction>,
+    c: &ConnState,
+) {
+    let id = c.cfg.id;
+    let Some(consoles) = state.saved_consoles.get(&id).cloned() else {
+        return;
+    };
+    let key = format!("consoles:{id}");
+    let open = state.expanded.contains(&key);
+    let count = consoles.len().to_string();
+    let row = tree_row(
+        ui,
+        state,
+        RowSpec {
+            key: &key,
+            depth: 1,
+            expandable: true,
+            expanded: open,
+            icon: Ico::Folder,
+            label: tr("Consoles"),
+            badge: Some(&count),
+            detail: None,
+            status: None,
+            label_color: None,
+        },
+    );
+    if row.toggled {
+        toggle(state, &key, open);
+    }
+    row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
+        if ui.button(tr("New console")).clicked() {
+            actions.push(ExplorerAction::NewConsole(id, None));
+            ui.close();
+        }
+    });
+    if !open {
+        return;
+    }
+    let p = pal(ui);
+    for console in &consoles {
+        let ckey = format!("console:{id}:{}", console.path.display());
+        let row = tree_row(
+            ui,
+            state,
+            RowSpec {
+                key: &ckey,
+                depth: 2,
+                expandable: false,
+                expanded: false,
+                icon: Ico::Console,
+                label: &console.name,
+                badge: None,
+                detail: None,
+                status: None,
+                label_color: None,
+            },
+        );
+        if row.resp.double_clicked() {
+            actions.push(ExplorerAction::OpenSavedConsole(id, console.path.clone()));
+        }
+        row.resp.context_menu(|ui| {
+            crate::ui::theme::menu(ui);
+            if ui.button(tr("Open")).clicked() {
+                actions.push(ExplorerAction::OpenSavedConsole(id, console.path.clone()));
+                ui.close();
+            }
+            if ui.button(tr("Rename…")).clicked() {
+                actions.push(ExplorerAction::RenameSavedConsole(console.path.clone()));
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button(RichText::new(tr("Delete…")).color(p.error))
+                .clicked()
+            {
+                actions.push(ExplorerAction::DeleteSavedConsole(console.path.clone()));
+                ui.close();
+            }
+        });
     }
 }
 
@@ -2615,6 +2712,77 @@ mod tests {
             };
             assert_eq!(h.state().1, expected);
         }
+    }
+
+    /// A data source's saved consoles are listed under "Consoles" (#92): double-click opens one,
+    /// and its menu renames or deletes it.
+    #[test]
+    fn saved_consoles_are_listed_under_their_data_source() {
+        let connection = ConnState::new(ConnectionConfig::new(1, Driver::Postgres));
+        let path = std::path::PathBuf::from("/consoles/1/report.sql");
+        let mut explorer = ExplorerState::default();
+        explorer.saved_consoles.insert(
+            1,
+            vec![crate::saved_consoles::SavedConsole {
+                conn: 1,
+                name: "report".into(),
+                path: path.clone(),
+                modified: None,
+            }],
+        );
+        explorer.expanded.insert("c:1".into());
+        explorer.expanded.insert("consoles:1".into());
+        let mut first = true;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 400.0))
+            .build_ui_state(
+                move |ui, state: &mut (ExplorerState, Vec<String>)| {
+                    if std::mem::take(&mut first) {
+                        theme::install_fonts(ui.ctx());
+                        theme::apply(ui.ctx(), true);
+                        return;
+                    }
+                    for action in show(ui, &mut state.0, std::slice::from_ref(&connection)) {
+                        state.1.push(match action {
+                            ExplorerAction::OpenSavedConsole(c, p) => format!("open {c} {p:?}"),
+                            ExplorerAction::RenameSavedConsole(p) => format!("rename {p:?}"),
+                            ExplorerAction::DeleteSavedConsole(p) => format!("delete {p:?}"),
+                            _ => continue,
+                        });
+                    }
+                },
+                (explorer, Vec::new()),
+            );
+        h.run_steps(3);
+        assert!(h.query_by_label("Consoles").is_some());
+        let pos = h.get_by_label("report").rect().center();
+        let events = &mut h.input_mut().events;
+        events.push(egui::Event::PointerMoved(pos));
+        for pressed in [true, false, true, false] {
+            events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.run_steps(2);
+        h.get_by_label("report").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Rename…").click();
+        h.run_steps(2);
+        h.get_by_label("report").click_secondary();
+        h.run_steps(2);
+        h.get_by_label("Delete…").click();
+        h.run_steps(2);
+        assert_eq!(
+            h.state().1,
+            [
+                format!("open 1 {path:?}"),
+                format!("rename {path:?}"),
+                format!("delete {path:?}")
+            ]
+        );
     }
 
     #[test]

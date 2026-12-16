@@ -95,6 +95,56 @@ pub fn parse(xml: &str, local: &str, project: Option<&Path>) -> Vec<Found> {
         .collect()
 }
 
+/// DataGrip's consoles (`consoles/db/<data source uuid>/*.sql` in each DataGrip settings
+/// folder) with the name of their data source, read from the `dataSources.xml` files (#92).
+pub fn consoles() -> Vec<(String, PathBuf)> {
+    let settings: Vec<PathBuf> = dirs::config_dir()
+        .map(|config| config.join("JetBrains"))
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("DataGrip"))
+        })
+        .collect();
+    let xmls: Vec<String> = default_files()
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .collect();
+    consoles_in(&settings, &xmls)
+}
+
+fn consoles_in(settings: &[PathBuf], xmls: &[String]) -> Vec<(String, PathBuf)> {
+    let names: HashMap<String, String> = xmls
+        .iter()
+        .flat_map(|xml| elements(xml, "data-source"))
+        .filter_map(|(attrs, _)| Some((attr(attrs, "uuid")?, attr(attrs, "name")?)))
+        .collect();
+    let mut found = Vec::new();
+    for dir in settings {
+        let sources = std::fs::read_dir(dir.join("consoles").join("db"));
+        for source in sources.into_iter().flatten().flatten() {
+            let uuid = source.file_name().to_string_lossy().into_owned();
+            let Some(name) = names.get(&uuid) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = std::fs::read_dir(source.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "sql") && p.is_file())
+                .collect();
+            files.sort();
+            found.extend(files.into_iter().map(|f| (name.clone(), f)));
+        }
+    }
+    found
+}
+
 /// The connection DataGrip's driver and JDBC URL describe.
 fn config(
     name: &str,
@@ -477,6 +527,25 @@ mod tests {
         );
 
         assert!(found[8].config.as_ref().unwrap_err().contains("redshift"));
+    }
+
+    #[test]
+    fn finds_consoles_by_data_source() {
+        let dir = std::env::temp_dir().join(format!("datacraft-dg-{}", std::process::id()));
+        let settings = dir.join("DataGrip2025.3");
+        let u1 = settings.join("consoles/db/u1");
+        std::fs::create_dir_all(&u1).unwrap();
+        std::fs::create_dir_all(settings.join("consoles/db/unknown")).unwrap();
+        std::fs::write(u1.join("console.sql"), "select 1").unwrap();
+        std::fs::write(u1.join("notes.txt"), "x").unwrap();
+        std::fs::write(settings.join("consoles/db/unknown/a.sql"), "x").unwrap();
+        let xml = r#"<data-source name="orders@prod" uuid="u1"></data-source>"#.to_string();
+        let found = consoles_in(&[settings], &[xml]);
+        assert_eq!(
+            found,
+            vec![("orders@prod".to_string(), u1.join("console.sql"))]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

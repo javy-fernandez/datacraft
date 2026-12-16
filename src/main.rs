@@ -6,6 +6,7 @@ mod db;
 mod edit;
 mod i18n;
 mod native_menu;
+mod saved_consoles;
 mod scheduler;
 mod shortcuts;
 mod sql;
