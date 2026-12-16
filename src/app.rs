@@ -301,6 +301,8 @@ struct Persisted {
     backups: Vec<crate::db::backup::BackupRecord>,
     restores: Vec<crate::db::restore::RestoreRecord>,
     object_layout: crate::ui::object_browser::ObjectLayout,
+    /// Objects' Information panel is folded away (#91).
+    object_information_hidden: bool,
     /// Groups of connections in the explorer and its A–Z order.
     connection_layout: crate::ui::explorer::ConnectionLayout,
     save_on_row_change: bool,
@@ -356,6 +358,7 @@ impl Default for Persisted {
             restores: Vec::new(),
             connection_layout: Default::default(),
             object_layout: crate::ui::object_browser::ObjectLayout::default(),
+            object_information_hidden: false,
             save_on_row_change: false,
             islands_dark: false,
             font_size: DEFAULT_FONT_SIZE,
@@ -553,6 +556,7 @@ impl DataCraftApp {
                 let mut browser = crate::ui::object_browser::ObjectBrowser::default();
                 browser.organizations = persisted.object_organizations;
                 browser.layout = persisted.object_layout;
+                browser.hide_information = persisted.object_information_hidden;
                 browser
             },
             table_model: None,
@@ -6952,6 +6956,7 @@ impl eframe::App for DataCraftApp {
                 .cloned()
                 .collect(),
             object_layout: self.object_browser.layout,
+            object_information_hidden: self.object_browser.hide_information,
             connection_layout: {
                 let mut layout = self.explorer.layout.clone();
                 let ids: Vec<u64> = self.conns.iter().map(|c| c.cfg.id).collect();

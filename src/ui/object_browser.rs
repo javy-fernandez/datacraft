@@ -204,6 +204,8 @@ pub struct ObjectBrowser {
     selected_routine: Option<RoutineRef>,
     pub selected: Option<TableRef>,
     pub layout: ObjectLayout,
+    /// The Information panel on the right is folded away (#91).
+    pub hide_information: bool,
     inspector_mode: crate::ui::inspector::InspectorMode,
     pub search: String,
     pub info: Option<Result<ObjectInfo, String>>,
@@ -1515,6 +1517,10 @@ impl ObjectBrowser {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F)) {
             ui.memory_mut(|m| m.request_focus(egui::Id::new("object_search")));
         }
+        if theme::icon_tab(ui, Ico::Info, tr("Information"), !self.hide_information).clicked() {
+            self.hide_information = !self.hide_information;
+        }
+        ui.add_space(6.0);
         if theme::icon_tab(ui, Ico::Grid, tr("Grid"), self.layout == ObjectLayout::Grid).clicked() {
             self.layout = ObjectLayout::Grid;
         }
@@ -1554,6 +1560,9 @@ impl ObjectBrowser {
         let Some(scope) = &self.scope else {
             return actions;
         };
+        if self.hide_information {
+            return actions;
+        }
         let connection = connections
             .iter()
             .find(|connection| connection.cfg.id == scope.conn);
@@ -2134,6 +2143,24 @@ mod tests {
         h
     }
 
+    /// The Information button in the status bar folds the panel away and brings it back (#91).
+    #[test]
+    fn information_panel_folds_away() {
+        use egui_kittest::kittest::Queryable;
+        let hint = "Select an object to see its information";
+        let mut h = harness(ObjectLayout::List, false);
+        assert!(h.query_by_label(hint).is_some());
+        // The status bar's button comes first; the inspector's own tab has the same name.
+        h.query_all_by_label("Information").next().unwrap().click();
+        h.run();
+        assert!(h.state().browser.hide_information);
+        assert!(h.query_by_label(hint).is_none());
+        // The status bar's button comes first; the inspector's own tab has the same name.
+        h.query_all_by_label("Information").next().unwrap().click();
+        h.run();
+        assert!(h.query_by_label(hint).is_some());
+    }
+
     #[test]
     fn routine_headers_sort_too() {
         let mut h = routine_harness(ObjectLayout::List);
@@ -2341,7 +2368,10 @@ mod tests {
         assert!(h.get_by_label("List").rect().top() > 670.0);
         assert!(h.get_by_label("Grid").rect().width() <= 26.0);
         assert!(h.get_by_label("Search objects…").rect().top() > 670.0);
-        assert!(h.get_by_label("Information").rect().top() < 35.0);
+        assert!(
+            h.query_all_by_label("Information")
+                .any(|node| node.rect().top() < 35.0)
+        );
         h.key_press_modifiers(egui::Modifiers::COMMAND, Key::F);
         h.run_steps(2);
         h.input_mut()
@@ -2364,7 +2394,8 @@ mod tests {
             crate::ui::inspector::InspectorMode::Columns
         );
         assert!(h.query_by_label("integer · NOT NULL · PK").is_some());
-        h.get_by_label("Information").click();
+        // The status bar's button comes first; the inspector's own tab has the same name.
+        h.query_all_by_label("Information").next().unwrap().click();
         h.run_steps(2);
         assert!(h.query_by_label("integer · NOT NULL · PK").is_none());
     }
@@ -2845,7 +2876,8 @@ mod tests {
                 .unwrap()
                 .save(directory.join(format!("{name}-columns.png")))
                 .unwrap();
-            h.get_by_label("Information").click();
+            // The status bar's button comes first; the inspector's own tab has the same name.
+            h.query_all_by_label("Information").next().unwrap().click();
             h.run_steps(3);
             if layout == ObjectLayout::Grid {
                 h.set_size(vec2(1180.0, 720.0));
