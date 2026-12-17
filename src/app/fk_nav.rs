@@ -528,6 +528,7 @@ impl DataCraftApp {
     /// Prefers tab `console`, then any tab of the table without pending changes; else a new tab.
     fn open_filtered(&mut self, target: &Filtered, console: Option<u64>) -> Option<usize> {
         self.object_browser.active = false;
+        self.dashboards.active = None;
         let default_db = self
             .conn(target.conn)
             .and_then(|c| c.default_db())

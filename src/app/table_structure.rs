@@ -39,6 +39,7 @@ impl DataCraftApp {
         };
         self.active = index;
         self.object_browser.active = false;
+        self.dashboards.active = None;
         if self.consoles[index]
             .table
             .as_ref()

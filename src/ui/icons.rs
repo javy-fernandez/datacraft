@@ -39,6 +39,8 @@ pub enum Ico {
     Info,
     List,
     Grid,
+    /// Dashboards: panels of different sizes.
+    Dashboard,
     Record,
     Play,
     PlayAll,
@@ -417,6 +419,21 @@ pub fn paint(painter: &Painter, rect: Rect, ico: Ico, color: Color32, p: &Palett
                         StrokeKind::Inside,
                     );
                 }
+            }
+        }
+        Ico::Dashboard => {
+            for (x0, y0, x1, y1) in [
+                (2.0, 2.0, 9.0, 7.0),
+                (10.0, 2.0, 14.0, 7.0),
+                (2.0, 8.0, 6.0, 14.0),
+                (7.0, 8.0, 14.0, 14.0),
+            ] {
+                painter.rect_stroke(
+                    Rect::from_min_max(at(x0, y0), at(x1, y1)),
+                    0.6 * s,
+                    st(color),
+                    StrokeKind::Inside,
+                );
             }
         }
         Ico::Play | Ico::PlayAll => {
