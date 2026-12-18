@@ -2019,6 +2019,9 @@
     "Not a DataCraft dashboard file: {error}": "Keine DataCraft-Dashboard-Datei: {error}",
     "This dashboard was saved by a newer version of DataCraft": "Dieses Dashboard wurde mit einer neueren Version von DataCraft gespeichert",
     "{n} min": "{n} Min.",
-    "{n} h": "{n} Std."
+    "{n} h": "{n} Std.",
+    "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "Dieses Dashboard wurde importiert: Prüfen Sie die Abfragen der Widgets (Widget bearbeiten…), bevor Sie sie ausführen.",
+    "Run Queries": "Abfragen ausführen",
+    "The widget is not on screen": "Das Widget ist nicht auf dem Bildschirm"
   }
 }

@@ -37,8 +37,9 @@ Hover a chart to read its values. The widget's **⋮** menu has **Edit Widget…
 
 Widgets run only statements that read data, checked the same way as on a read-only
 connection: a query that writes (`INSERT`, `UPDATE`, `DELETE`, DDL, `CALL`…) is refused
-and the widget shows why. Auto-refresh can therefore never change a database. Rows are
-limited by the **max rows** setting of the status bar; a table says when its result was cut.
+and the widget shows why. The check reads the statement's first keywords, so it can't see
+what a function called by a `SELECT` does: point dashboards at a user that may only read when
+that matters. Rows are limited by the **max rows** setting of the status bar; a table says when its result was cut.
 
 ## Layout
 
@@ -75,8 +76,9 @@ shared session, like consoles in Auto mode.
 ## Export and import
 
 - **Export CSV…** saves the widget's last result.
-- **Export PNG…** saves an image of the widget as shown.
+- **Export PNG…** saves an image of the part of the widget shown on screen.
 - The dashboard's **⋮** menu has **Export…** and **Import…**. The exported JSON file holds the
   layout, the queries (a saved console's text is copied in) and the names of the connections
   used. On import, each widget uses the local connection with the same name; widgets without
-  a match ask for one when edited.
+  a match ask for one when edited. An imported dashboard doesn't run anything until you check
+  its queries and press **Run Queries**.

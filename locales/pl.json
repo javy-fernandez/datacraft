@@ -2019,6 +2019,9 @@
     "Not a DataCraft dashboard file: {error}": "To nie jest plik pulpitu DataCraft: {error}",
     "This dashboard was saved by a newer version of DataCraft": "Ten pulpit zapisano w nowszej wersji DataCraft",
     "{n} min": "{n} min",
-    "{n} h": "{n} godz."
+    "{n} h": "{n} godz.",
+    "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "Ten pulpit został zaimportowany: sprawdź zapytania jego widżetów (Edytuj widżet…) przed ich uruchomieniem.",
+    "Run Queries": "Uruchom zapytania",
+    "The widget is not on screen": "Widżet nie jest widoczny na ekranie"
   }
 }

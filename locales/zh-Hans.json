@@ -2019,6 +2019,9 @@
     "Not a DataCraft dashboard file: {error}": "不是 DataCraft 仪表板文件：{error}",
     "This dashboard was saved by a newer version of DataCraft": "此仪表板由更新版本的 DataCraft 保存",
     "{n} min": "{n} 分钟",
-    "{n} h": "{n} 小时"
+    "{n} h": "{n} 小时",
+    "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "此仪表板是导入的：运行前请检查其小组件的查询（编辑小组件…）。",
+    "Run Queries": "运行查询",
+    "The widget is not on screen": "小组件不在屏幕上"
   }
 }

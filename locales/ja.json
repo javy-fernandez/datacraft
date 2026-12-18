@@ -2019,6 +2019,9 @@
     "Not a DataCraft dashboard file: {error}": "DataCraft のダッシュボードファイルではありません：{error}",
     "This dashboard was saved by a newer version of DataCraft": "このダッシュボードは新しいバージョンの DataCraft で保存されています",
     "{n} min": "{n} 分",
-    "{n} h": "{n} 時間"
+    "{n} h": "{n} 時間",
+    "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "このダッシュボードはインポートされたものです。実行する前にウィジェットのクエリを確認してください（ウィジェットを編集…）。",
+    "Run Queries": "クエリを実行",
+    "The widget is not on screen": "ウィジェットが画面に表示されていません"
   }
 }

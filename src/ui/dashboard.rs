@@ -162,6 +162,11 @@ pub struct Dashboards {
     name_dialog: Option<NameDialog>,
     confirm: Option<Confirm>,
     new_variable: Option<(u64, String)>,
+    /// A variable was typed in and its widgets not refreshed yet.
+    variable_typed: bool,
+    /// "Export PNG…" of `(dashboard, widget)`, asked on frame `.2`: the screenshot is taken on
+    /// a later frame, once the menu has closed.
+    png_wanted: Option<(u64, u64, u64)>,
     /// The store changed and must be written.
     dirty: bool,
     /// Written to `dashboards.json` (not in demo mode or tests).
@@ -526,6 +531,12 @@ impl Dashboards {
             .map(|w| w.id)
             .collect();
         self.last_refresh.insert(id, Instant::now());
+        if let Some(d) = self.store.get_mut(id)
+            && d.review
+        {
+            d.review = false;
+            self.dirty = true;
+        }
         for w in widgets {
             self.run(Target::Widget(id, w), cx, out);
         }
@@ -535,21 +546,60 @@ impl Dashboards {
     pub fn show(&mut self, ui: &mut Ui, cx: &Cx) -> Vec<DashAction> {
         let mut out = Vec::new();
         self.resume_waiting(cx, &mut out);
+        if self
+            .png_wanted
+            .is_some_and(|(_, _, asked)| ui.ctx().cumulative_frame_nr() > asked + 5)
+        {
+            // The widget went away (tab switched) before it could be captured.
+            self.png_wanted = None;
+        }
         let Some(id) = self.active.filter(|id| self.store.get(*id).is_some()) else {
             return out;
         };
         let p = theme::pal(ui);
         self.auto_refresh(ui.ctx(), id, cx, &mut out);
         self.toolbar(ui, id, cx, &p, &mut out);
+        self.review_row(ui, id, cx, &p, &mut out);
         self.variables_row(ui, id, cx, &p, &mut out);
         ui.add_space(4.0);
         self.grid(ui, id, cx, &p, &mut out);
         out
     }
 
+    /// An imported dashboard: its queries came from someone else, so they only run once the
+    /// user has looked at them and asks for it.
+    fn review_row(
+        &mut self,
+        ui: &mut Ui,
+        id: u64,
+        cx: &Cx,
+        p: &Palette,
+        out: &mut Vec<DashAction>,
+    ) {
+        if !self.store.get(id).is_some_and(|d| d.review) {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(tr(
+                    "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.",
+                ))
+                .color(p.warn),
+            );
+            if theme::primary_button(ui, tr("Run Queries")).clicked() {
+                self.refresh_all(id, cx, out);
+            }
+        });
+        ui.add_space(4.0);
+    }
+
     /// First run on open, then the dashboard's period; paused while the window is hidden.
     fn auto_refresh(&mut self, ctx: &egui::Context, id: u64, cx: &Cx, out: &mut Vec<DashAction>) {
         let Some(d) = self.store.get(id) else { return };
+        if d.review {
+            return;
+        }
         let busy = self
             .data
             .iter()
@@ -698,10 +748,11 @@ impl Dashboards {
                         .margin(vec2(6.0, 4.0)),
                 );
                 if field.changed() {
-                    self.dirty = true;
+                    self.variable_typed = true;
                 }
-                if field.lost_focus() && field.ctx.input(|i| !i.key_pressed(Key::Escape)) {
-                    changed = true;
+                if field.lost_focus() && std::mem::take(&mut self.variable_typed) {
+                    self.dirty = true;
+                    changed = field.ctx.input(|i| !i.key_pressed(Key::Escape));
                 }
                 ui.add_space(10.0);
             }
@@ -788,7 +839,10 @@ impl Dashboards {
                         rect = if g.resize {
                             Rect::from_min_size(
                                 start.min,
-                                (start.size() + delta).max(vec2(col * MIN_W as f32, ROW_H)),
+                                (start.size() + delta).max(vec2(
+                                    col * MIN_W as f32 + (MIN_W - 1) as f32 * GAP,
+                                    ROW_H * MIN_H as f32 + (MIN_H - 1) as f32 * GAP,
+                                )),
                             )
                         } else {
                             start.translate(delta)
@@ -851,6 +905,29 @@ impl Dashboards {
         let Some(widget) = self.store.get(dash).and_then(|d| d.widget(wid)).cloned() else {
             return;
         };
+        if let Some((d, w, asked)) = self.png_wanted
+            && (d, w) == (dash, wid)
+            && ui.ctx().cumulative_frame_nr() > asked
+        {
+            // Only the part on screen can be captured.
+            self.png_wanted = None;
+            let visible = rect.intersect(ui.clip_rect());
+            if visible.is_positive() {
+                let name = widget.title.trim();
+                let name = if name.is_empty() {
+                    widget.kind.label()
+                } else {
+                    name
+                };
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                        PngShot {
+                            rect: visible,
+                            name: name.to_string(),
+                        },
+                    )));
+            }
+        }
         ui.painter().rect(
             rect,
             8.0,
@@ -977,13 +1054,8 @@ impl Dashboards {
                 }
                 if ui.button(tr("Export PNG…")).clicked() {
                     ui.close();
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                            PngShot {
-                                rect,
-                                name: title.clone(),
-                            },
-                        )));
+                    self.png_wanted = Some((dash, wid, ui.ctx().cumulative_frame_nr()));
+                    ui.ctx().request_repaint();
                 }
                 ui.separator();
                 if ui.button(tr("Remove Widget…")).clicked() {
@@ -1101,7 +1173,19 @@ impl Dashboards {
                         crate::saved_consoles::file_stem(&shot.name)
                     ))
                     .save_file()?;
-                let region = image.region(&shot.rect, Some(ppp));
+                // The window may have shrunk since: keep the region inside the image.
+                let bounds = Rect::from_min_size(
+                    Pos2::ZERO,
+                    vec2(image.width() as f32, image.height() as f32) / ppp,
+                );
+                let rect = shot.rect.intersect(bounds);
+                if !rect.is_positive() {
+                    return Some(DashAction::Message(
+                        tr("The widget is not on screen").to_string(),
+                        true,
+                    ));
+                }
+                let region = image.region(&rect, Some(ppp));
                 Some(match write_png(&path, &region) {
                     Ok(()) => DashAction::Message(
                         trf("Exported to {path}", &[("path", &path.display())]),
@@ -1302,6 +1386,9 @@ impl Dashboards {
         if let Some(data) = self.data.get_mut(&(dash, id)) {
             if let Some(request) = data.request.take() {
                 self.requests.remove(&request);
+                out.push(DashAction::Send(Box::new(Request::Cancel {
+                    console: request,
+                })));
             }
             *data = WidgetData::default();
         }
@@ -1668,8 +1755,34 @@ fn centered(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 fn result_body(ui: &mut Ui, widget: &Widget, rs: &ResultSet, p: &Palette) {
     match widget.kind {
         WidgetKind::Chart => {
-            match dashboard::chart_data(&rs.columns, &rs.rows, widget.x.as_deref(), &widget.y) {
-                Ok(data) => chart::show(ui, &data, widget.chart, p),
+            // Parsing every cell is too slow to redo on each repaint (hover redraws): kept
+            // until the result or the chosen columns change.
+            let key = egui::Id::new((
+                std::ptr::from_ref(rs) as usize,
+                rs.rows.len(),
+                &widget.x,
+                &widget.y,
+            ));
+            let cache = ui.id().with(("dash_chart", widget.id));
+            type Cached = (
+                egui::Id,
+                std::sync::Arc<Result<dashboard::ChartData, String>>,
+            );
+            let data = match ui.data(|d| d.get_temp::<Cached>(cache)) {
+                Some((k, data)) if k == key => data,
+                _ => {
+                    let data = std::sync::Arc::new(dashboard::chart_data(
+                        &rs.columns,
+                        &rs.rows,
+                        widget.x.as_deref(),
+                        &widget.y,
+                    ));
+                    ui.data_mut(|d| d.insert_temp::<Cached>(cache, (key, data.clone())));
+                    data
+                }
+            };
+            match data.as_ref() {
+                Ok(data) => chart::show(ui, data, widget.chart, p),
                 Err(e) => {
                     ui.add(egui::Label::new(RichText::new(e).color(p.error)).wrap());
                 }

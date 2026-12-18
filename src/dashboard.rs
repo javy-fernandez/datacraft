@@ -234,8 +234,8 @@ impl Widget {
         }
     }
 
-    /// The statements to run: variables replaced, and only reads allowed, so an auto-refresh
-    /// can never change the database.
+    /// The statements to run: variables replaced, and only statements that read allowed (the
+    /// same check as read-only connections), so an auto-refresh doesn't run writes.
     pub fn statements(
         &self,
         variables: &[Variable],
@@ -321,6 +321,9 @@ pub struct Dashboard {
     pub variables: Vec<Variable>,
     /// Auto-refresh period in seconds (0 = off).
     pub refresh: u64,
+    /// Imported and not run yet: its queries wait until they are reviewed and run by hand.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review: bool,
 }
 
 impl Dashboard {
@@ -350,7 +353,7 @@ impl Dashboard {
     pub fn add(&mut self, mut widget: Widget) -> u64 {
         widget.id = self.next_widget_id();
         let places: Vec<Place> = self.widgets.iter().map(|w| w.place).collect();
-        widget.place = free_place(&places, widget.place.w, widget.place.h.max(MIN_H));
+        widget.place = free_place(&places, widget.place.w, widget.place.h.clamp(MIN_H, MAX_H));
         let id = widget.id;
         self.widgets.push(widget);
         self.settle(Some(id));
@@ -409,10 +412,28 @@ fn store_file() -> PathBuf {
 }
 
 pub fn load() -> Store {
-    std::fs::read_to_string(store_file())
-        .ok()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
+    let file = store_file();
+    let Ok(json) = std::fs::read_to_string(&file) else {
+        return Store::default();
+    };
+    let mut store: Store = match serde_json::from_str(&json) {
+        Ok(store) => store,
+        Err(e) => {
+            // Don't lose the dashboards: set the unreadable file aside before it gets overwritten.
+            let backup = file.with_extension("json.bak");
+            let _ = std::fs::copy(&file, &backup);
+            eprintln!(
+                "unreadable dashboards.json ({e}); copy at {}",
+                backup.display()
+            );
+            return Store::default();
+        }
+    };
+    // A file edited by hand may have widgets off the grid or on top of each other.
+    for d in &mut store.dashboards {
+        d.settle(None);
+    }
+    store
 }
 
 pub fn save(store: &Store) -> anyhow::Result<()> {
@@ -441,6 +462,7 @@ pub fn export_json(
     conn_name: impl Fn(ConnId) -> Option<String>,
 ) -> anyhow::Result<String> {
     let mut dashboard = dashboard.clone();
+    dashboard.review = false;
     let mut connections: Vec<(ConnId, String)> = Vec::new();
     for w in &mut dashboard.widgets {
         if let Source::SavedConsole(_) = w.source {
@@ -462,7 +484,9 @@ pub fn export_json(
 }
 
 /// Reads an exported dashboard. Its widgets use the local connection with the same name
-/// (`local`: id and name of each connection); without one they have no connection.
+/// (`local`: id and name of each connection); without one they have no connection. The file
+/// comes from someone else: its queries are kept inline (never a path on this machine) and
+/// wait for a review before they run.
 pub fn import_json(json: &str, local: &[(ConnId, String)]) -> Result<Dashboard, String> {
     let file: ExportFile = serde_json::from_str(json)
         .map_err(|e| trf("Not a DataCraft dashboard file: {error}", &[("error", &e)]))?;
@@ -473,7 +497,12 @@ pub fn import_json(json: &str, local: &[(ConnId, String)]) -> Result<Dashboard, 
         return Err(tr("This dashboard was saved by a newer version of DataCraft").to_string());
     }
     let mut dashboard = file.dashboard;
-    for w in &mut dashboard.widgets {
+    dashboard.review = true;
+    for (i, w) in dashboard.widgets.iter_mut().enumerate() {
+        w.id = i as u64 + 1;
+        if let Source::SavedConsole(_) = w.source {
+            w.source = Source::Sql(String::new());
+        }
         w.conn = w.conn.and_then(|id| {
             let name = file.connections.iter().find(|(c, _)| *c == id)?.1.as_str();
             local.iter().find(|(_, n)| n == name).map(|(c, _)| *c)
@@ -853,6 +882,33 @@ mod tests {
         assert_eq!(back.widgets[1].conn, None);
         assert!(import_json("{}", &[]).is_err());
         assert!(import_json("not json", &[]).is_err());
+        // An imported dashboard waits for a review; an exported one doesn't carry the flag.
+        assert!(back.review);
+        assert!(!export_json(&back, |_| None).unwrap().contains("review"));
+    }
+
+    #[test]
+    fn imported_files_cannot_point_at_local_files() {
+        let json = serde_json::json!({
+            "format": FILE_FORMAT,
+            "version": FILE_VERSION,
+            "dashboard": {
+                "name": "Crafted",
+                "widgets": [
+                    {"id": 5, "source": {"SavedConsole": "/etc/passwd"}, "place": {"x": 30, "y": 0, "w": 0, "h": 999}},
+                    {"id": 5, "source": {"Sql": "select 1"}},
+                ],
+            },
+            "connections": [],
+        })
+        .to_string();
+        let d = import_json(&json, &[]).unwrap();
+        assert_eq!(d.widgets[0].source, Source::Sql(String::new()));
+        // Ids are numbered again, and places put back on the grid.
+        assert_eq!(d.widgets[0].id, 1);
+        assert_eq!(d.widgets[1].id, 2);
+        let p = d.widgets[0].place;
+        assert!(p.x + p.w <= COLUMNS && p.w >= MIN_W && p.h <= MAX_H);
     }
 
     #[test]
