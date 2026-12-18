@@ -358,6 +358,7 @@ cargo-xwin downloads the Windows SDK and requires acceptance of Microsoft's lice
 | [Navigation and search](docs/navigation-search.md) | Table search, schema search, local groups/colors and tab management |
 | [Database backups](docs/database-backups.md) | Engine support, native utilities, destinations and cancellation |
 | [Session monitor](docs/session-monitor.md) | Server sessions and queries, blocking chains, cancel and terminate per engine |
+| [Dashboards](docs/dashboards.md) | Charts, key figures and tables from read-only queries, grid layout, variables, auto-refresh and exports |
 | [Procedures and functions](docs/routines.md) | Browsing, the routine dialog, editing per engine and executing with parameters |
 | [Task scheduler](docs/sql-scheduler.md) | Recurring SQL and backup tasks, the background process, time limits and history |
 | [Schema compare](docs/schema-compare.md) | Differences between two schemas and the migration script that applies them |

@@ -217,6 +217,7 @@ impl DataCraftApp {
                 if let Some(i) = self.consoles.iter().position(|c| c.id == id) {
                     self.active = i;
                     self.object_browser.active = false;
+                    self.dashboards.active = None;
                     if self.consoles[i].table.is_none() {
                         if let Some(editor) = &mut self.consoles[i].routine {
                             editor.page = crate::ui::routine_dialog::RoutinePage::Definition;

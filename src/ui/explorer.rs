@@ -49,6 +49,8 @@ pub struct ExplorerState {
     /// Consoles saved on disk, by data source (#92).
     pub saved_consoles:
         std::collections::BTreeMap<ConnId, Vec<crate::saved_consoles::SavedConsole>>,
+    /// Dashboards (id, name), listed below the connections.
+    pub dashboards: Vec<(u64, String)>,
 }
 
 /// "New group" / "Rename group": the name, and the connection to move into a new group.
@@ -73,6 +75,14 @@ pub struct TableRef {
 }
 
 pub enum ExplorerAction {
+    /// Open a dashboard in its tab.
+    OpenDashboard(u64),
+    NewDashboard,
+    ImportDashboard,
+    RenameDashboard(u64),
+    DuplicateDashboard(u64),
+    ExportDashboard(u64),
+    DeleteDashboard(u64),
     /// Open a saved console (or bring its tab to the front).
     OpenSavedConsole(ConnId, std::path::PathBuf),
     RenameSavedConsole(std::path::PathBuf),
@@ -665,6 +675,7 @@ pub fn show(ui: &mut Ui, state: &mut ExplorerState, conns: &[ConnState]) -> Vec<
                 });
             }
             connection_list(ui, state, &mut actions, conns, &filter);
+            dashboard_rows(ui, state, &mut actions, &filter);
             ui.add_space(8.0);
             // The empty space below the rows takes a dragged connection out of its group.
             let rest = ui.available_size().max(vec2(0.0, 24.0));
@@ -678,6 +689,101 @@ pub fn show(ui: &mut Ui, state: &mut ExplorerState, conns: &[ConnState]) -> Vec<
         ui.ctx().request_repaint();
     }
     actions
+}
+
+/// The dashboards, in a folder below the connections (open unless collapsed).
+fn dashboard_rows(
+    ui: &mut Ui,
+    state: &mut ExplorerState,
+    actions: &mut Vec<ExplorerAction>,
+    filter: &str,
+) {
+    let list: Vec<(u64, String)> = state
+        .dashboards
+        .iter()
+        .filter(|(_, name)| filter.is_empty() || name.to_lowercase().contains(filter))
+        .cloned()
+        .collect();
+    if !filter.is_empty() && list.is_empty() {
+        return;
+    }
+    let key = "dashboards";
+    let open = !filter.is_empty() || !state.collapsed.contains(key);
+    let count = list.len().to_string();
+    let row = tree_row(
+        ui,
+        state,
+        RowSpec {
+            key,
+            depth: 0,
+            expandable: true,
+            expanded: open,
+            icon: Ico::Dashboard,
+            label: tr("Dashboards"),
+            badge: Some(&count),
+            detail: None,
+            status: None,
+            label_color: None,
+        },
+    );
+    if row.toggled {
+        if open {
+            state.collapsed.insert(key.to_string());
+        } else {
+            state.collapsed.remove(key);
+        }
+    }
+    row.resp.context_menu(|ui| {
+        crate::ui::theme::menu(ui);
+        if ui.button(tr("New Dashboard…")).clicked() {
+            actions.push(ExplorerAction::NewDashboard);
+            ui.close();
+        }
+        if ui.button(tr("Import Dashboard…")).clicked() {
+            actions.push(ExplorerAction::ImportDashboard);
+            ui.close();
+        }
+    });
+    if !open {
+        return;
+    }
+    for (id, name) in list {
+        let dkey = format!("dashboard:{id}");
+        let row = tree_row(
+            ui,
+            state,
+            RowSpec {
+                key: &dkey,
+                depth: 1,
+                expandable: false,
+                expanded: false,
+                icon: Ico::Dashboard,
+                label: &name,
+                badge: None,
+                detail: None,
+                status: None,
+                label_color: None,
+            },
+        );
+        if row.resp.double_clicked() {
+            actions.push(ExplorerAction::OpenDashboard(id));
+        }
+        row.resp.context_menu(|ui| {
+            crate::ui::theme::menu(ui);
+            for (label, action) in [
+                (tr("Open"), ExplorerAction::OpenDashboard(id)),
+                (tr("Rename…"), ExplorerAction::RenameDashboard(id)),
+                (tr("Duplicate…"), ExplorerAction::DuplicateDashboard(id)),
+                (tr("Export…"), ExplorerAction::ExportDashboard(id)),
+                (tr("Delete…"), ExplorerAction::DeleteDashboard(id)),
+            ] {
+                if ui.button(label).clicked() {
+                    actions.push(action);
+                    ui.close();
+                }
+            }
+        });
+    }
 }
 
 /// The top level: groups with their connections, then the connections without a group.

@@ -2,6 +2,7 @@
 
 mod app;
 mod config;
+mod dashboard;
 mod db;
 mod edit;
 mod i18n;

@@ -237,6 +237,7 @@ impl DataCraftApp {
             }
             self.active = i;
             self.object_browser.active = false;
+            self.dashboards.active = None;
             return;
         }
         let request_id = self.send_routine_definition(&r);

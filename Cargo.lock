@@ -1431,6 +1431,7 @@ dependencies = [
  "nativeclick",
  "oracle",
  "pkcs8 0.10.2",
+ "png",
  "rcgen",
  "redis",
  "reqwest",

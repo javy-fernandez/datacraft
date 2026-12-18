@@ -64,6 +64,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+mod dashboards;
 mod fk_nav;
 mod navigation;
 mod routines;
@@ -345,6 +346,9 @@ struct Persisted {
     check_updates: bool,
     /// "Skip this version": no notice until a newer one.
     skipped_version: Option<String>,
+    /// Open dashboard tabs and the one shown.
+    open_dashboards: Vec<u64>,
+    active_dashboard: Option<u64>,
 }
 
 impl Persisted {
@@ -389,6 +393,8 @@ impl Default for Persisted {
             show_frame_stats: false,
             check_updates: true,
             skipped_version: None,
+            open_dashboards: Vec::new(),
+            active_dashboard: None,
         }
     }
 }
@@ -462,6 +468,8 @@ pub struct DataCraftApp {
     script: Option<crate::ui::script_dialog::ScriptDialog>,
     /// "Session Monitor…" windows, one per connection.
     session_monitors: Vec<crate::ui::session_monitor::SessionMonitor>,
+    /// Dashboards and their open tabs.
+    dashboards: crate::ui::dashboard::Dashboards,
     next_monitor_request: u64,
     check_updates: bool,
     skipped_version: Option<String>,
@@ -602,6 +610,15 @@ impl DataCraftApp {
             show_settings: false,
             script: None,
             session_monitors: Vec::new(),
+            // Demo mode never touches the saved dashboards.
+            dashboards: if demo.is_some() {
+                Default::default()
+            } else {
+                crate::ui::dashboard::Dashboards::load(
+                    persisted.open_dashboards,
+                    persisted.active_dashboard,
+                )
+            },
             next_monitor_request: 0,
             check_updates: persisted.check_updates,
             skipped_version: persisted.skipped_version,
@@ -823,6 +840,7 @@ impl DataCraftApp {
     /// Creates a console and activates it. Returns its index.
     fn new_console(&mut self, conn: Option<ConnId>, title: Option<String>, text: String) -> usize {
         self.object_browser.active = false;
+        self.dashboards.active = None;
         let id = self.alloc_console_id();
         let title = title.unwrap_or_else(|| {
             self.console_counter += 1;
@@ -1249,6 +1267,15 @@ impl DataCraftApp {
                     {
                         self.load_object_catalog();
                     }
+                }
+                // Widget queries of the dashboards.
+                Response::Executed {
+                    console,
+                    results,
+                    error,
+                    ..
+                } if crate::ui::dashboard::is_dashboard_request(console) => {
+                    self.dashboards.finished(console, results, error);
                 }
                 Response::Executed {
                     console,
@@ -2306,6 +2333,7 @@ impl DataCraftApp {
     /// Opens (or activates) a table's data editor.
     fn open_table(&mut self, t: &TableRef) {
         self.object_browser.active = false;
+        self.dashboards.active = None;
         let default_db = self
             .conn(t.conn)
             .and_then(|c| c.default_db())
@@ -2563,6 +2591,15 @@ impl DataCraftApp {
                 continue;
             }
             match a {
+                a @ (ExplorerAction::OpenDashboard(_)
+                | ExplorerAction::NewDashboard
+                | ExplorerAction::ImportDashboard
+                | ExplorerAction::RenameDashboard(_)
+                | ExplorerAction::DuplicateDashboard(_)
+                | ExplorerAction::ExportDashboard(_)
+                | ExplorerAction::DeleteDashboard(_)) => {
+                    self.dashboard_explorer_action(&a);
+                }
                 ExplorerAction::Backup(conn, db) => {
                     if let Some(c) = self
                         .conn(conn)
@@ -3925,6 +3962,7 @@ impl DataCraftApp {
                 if let Some(i) = self.console_of_file(&path) {
                     self.active = i;
                     self.object_browser.active = false;
+                    self.dashboards.active = None;
                     return;
                 }
                 let saved = crate::saved_consoles::text_hash(&text);
@@ -4065,6 +4103,7 @@ impl DataCraftApp {
         if let Some(i) = self.console_of_file(&path) {
             self.active = i;
             self.object_browser.active = false;
+            self.dashboards.active = None;
             return;
         }
         match std::fs::read_to_string(&path) {
@@ -4299,7 +4338,8 @@ impl DataCraftApp {
         if self.modal_open() {
             return;
         }
-        let in_objects = self.object_browser.active;
+        // A dashboard tab hides the consoles: their shortcuts don't apply.
+        let in_objects = self.object_browser.active || self.dashboards.active.is_some();
         let in_table = !in_objects
             && self
                 .consoles
@@ -4346,6 +4386,11 @@ impl DataCraftApp {
         }
     }
 
+    /// A console or data editor tab is shown (not the Objects tab nor a dashboard).
+    fn console_shown(&self) -> bool {
+        !self.object_browser.active && self.dashboards.active.is_none()
+    }
+
     /// A modal dialog is open: shortcuts and run commands are ignored.
     fn modal_open(&self) -> bool {
         self.backup.is_some()
@@ -4356,6 +4401,7 @@ impl DataCraftApp {
             || self.object_browser.schema_search.open
             || self.object_browser.has_dialog()
             || self.explorer.has_dialog()
+            || self.dashboards.has_dialog()
             || self.dialog.is_some()
             || self.confirm_delete.is_some()
             || self.console_file_dialog.is_some()
@@ -4452,8 +4498,14 @@ impl DataCraftApp {
                 M::NewConnection if !modal => self.open_new_connection_dialog(),
                 M::NewConsole if !modal => self.new_console_here(),
                 M::OpenSql if !modal => self.open_sql_file(),
-                M::SaveSqlAs if !modal && !self.object_browser.active => self.save_console_as(),
+                M::NewDashboard if !modal => self.dashboards.new_dashboard(),
+                M::SaveSqlAs if !modal && self.console_shown() => self.save_console_as(),
                 M::ImportDataGripConsoles if !modal => self.import_datagrip_consoles(),
+                M::CloseTab if !modal && self.dashboards.active.is_some() => {
+                    if let Some(id) = self.dashboards.active {
+                        self.close_dashboard(id);
+                    }
+                }
                 M::CloseTab if !modal && self.object_browser.active => {
                     self.object_browser.active = false;
                     self.object_browser.scope = None;
@@ -4465,7 +4517,11 @@ impl DataCraftApp {
                 M::Find if !modal => {
                     if self.object_browser.active {
                         ctx.memory_mut(|m| m.request_focus(egui::Id::new("object_search")));
-                    } else if let Some(c) = self.consoles.get_mut(self.active) {
+                    } else if let Some(c) = self
+                        .consoles
+                        .get_mut(self.active)
+                        .filter(|_| self.dashboards.active.is_none())
+                    {
                         c.open_find(false);
                     } else {
                         self.show_explorer = true;
@@ -4483,15 +4539,10 @@ impl DataCraftApp {
                 M::FontBigger => self.font_size = (self.font_size + 1.0).min(32.0),
                 M::FontSmaller => self.font_size = (self.font_size - 1.0).max(8.0),
                 M::FontReset => self.font_size = DEFAULT_FONT_SIZE,
-                M::Run if !modal && !self.object_browser.active => {
-                    self.run_console(self.active, false)
-                }
-                M::RunAll if !modal && !self.object_browser.active => {
-                    self.run_console(self.active, true)
-                }
-                M::SaveChanges if !modal && !self.object_browser.active => {
-                    self.save_active_changes()
-                }
+                M::Run if !modal && self.console_shown() => self.run_console(self.active, false),
+                M::RunAll if !modal && self.console_shown() => self.run_console(self.active, true),
+                M::SaveChanges if !modal && self.console_shown() => self.save_active_changes(),
+                M::Reload if self.dashboards.active.is_some() => {}
                 // ⌘R: reload in the data editor, replace in a console (like DataGrip).
                 M::Reload if !modal => {
                     if self.object_browser.active {
@@ -4539,6 +4590,14 @@ impl DataCraftApp {
                 self.new_console_here();
                 ui.close();
             }
+            if ui.button(tr("New Dashboard…")).clicked() {
+                self.dashboards.new_dashboard();
+                ui.close();
+            }
+            if ui.button(tr("Import Dashboard…")).clicked() {
+                ui.close();
+                self.import_dashboard();
+            }
             ui.separator();
             if ui.button(tr("Open .sql…")).clicked() {
                 ui.close();
@@ -4561,7 +4620,7 @@ impl DataCraftApp {
                 self.scheduler = Some(crate::scheduler::dialog::Dialog::new(ui.ctx(), &configs));
                 ui.close();
             }
-            let can_save = !self.object_browser.active
+            let can_save = self.console_shown()
                 && self
                     .consoles
                     .get(self.active)
@@ -5114,7 +5173,7 @@ impl DataCraftApp {
                 .circle_filled(c, 3.0, palette(self.dark).accent);
         }
         let structure = stripe_button(&mut top, Ico::Structure, false, tr("Tab structure"));
-        let sql_editor = !self.object_browser.active
+        let sql_editor = self.console_shown()
             && self
                 .consoles
                 .get(self.active)
@@ -5328,6 +5387,7 @@ impl DataCraftApp {
         let mut close_all = false;
         let mut close_tabs = None;
         let mut close_objects = false;
+        let mut dashboard_tab: Option<(u64, bool)> = None;
         let w = ui.available_width();
         ui.allocate_ui_with_layout(
             vec2(w, 40.0),
@@ -5385,6 +5445,48 @@ impl DataCraftApp {
                                             );
                                             if ui.button(tr("Close all")).clicked() {
                                                 close_all = true;
+                                                ui.close();
+                                            }
+                                        });
+                                    }
+                                    // Dashboard tabs: (id, closed) of the one clicked.
+                                    for &id in &self.dashboards.open {
+                                        let Some(name) = self.dashboards.name(id) else {
+                                            continue;
+                                        };
+                                        let (resp, closed) = theme::tab(
+                                            ui,
+                                            self.dashboards.active == Some(id),
+                                            Some(Ico::Dashboard),
+                                            name,
+                                            true,
+                                        );
+                                        if closed || resp.middle_clicked() {
+                                            dashboard_tab = Some((id, true));
+                                        } else if resp.clicked() {
+                                            dashboard_tab = Some((id, false));
+                                        }
+                                        if resp.double_clicked() {
+                                            ui.memory_mut(|m| {
+                                                m.data.insert_temp(
+                                                    egui::Id::new("rename_dashboard"),
+                                                    id,
+                                                )
+                                            });
+                                        }
+                                        resp.context_menu(|ui| {
+                                            crate::ui::theme::menu(ui);
+                                            if ui.button(tr("Rename…")).clicked() {
+                                                ui.memory_mut(|m| {
+                                                    m.data.insert_temp(
+                                                        egui::Id::new("rename_dashboard"),
+                                                        id,
+                                                    )
+                                                });
+                                                ui.close();
+                                            }
+                                            if ui.button(tr("Close")).clicked() {
+                                                dashboard_tab = Some((id, true));
                                                 ui.close();
                                             }
                                         });
@@ -5451,7 +5553,7 @@ impl DataCraftApp {
                                         };
                                         let (resp, closed) = theme::tab(
                                             ui,
-                                            !self.object_browser.active && i == self.active,
+                                            self.console_shown() && i == self.active,
                                             Some(ico),
                                             &title,
                                             true,
@@ -5549,6 +5651,10 @@ impl DataCraftApp {
                             new = true;
                             ui.close();
                         }
+                        if ui.button(tr("New Dashboard…")).clicked() {
+                            self.dashboards.new_dashboard();
+                            ui.close();
+                        }
                         if ui
                             .add_enabled(
                                 !self.consoles.is_empty(),
@@ -5582,6 +5688,17 @@ impl DataCraftApp {
         if let Some(i) = activate {
             self.active = i;
             self.object_browser.active = false;
+            self.dashboards.active = None;
+        }
+        match dashboard_tab {
+            Some((id, true)) => self.close_dashboard(id),
+            Some((id, false)) => self.open_dashboard(id),
+            None => {}
+        }
+        if let Some(id) =
+            ui.memory_mut(|m| m.data.remove_temp::<u64>(egui::Id::new("rename_dashboard")))
+        {
+            self.dashboards.rename_dashboard(id);
         }
         if start_rename.is_some() {
             self.renaming = start_rename;
@@ -5623,6 +5740,11 @@ impl DataCraftApp {
 
     fn central(&mut self, ui: &mut Ui) {
         let p = palette(self.dark);
+        self.sync_dashboard_focus();
+        if self.dashboards.active.is_some() {
+            self.show_dashboard(ui);
+            return;
+        }
         if self.object_browser.active {
             let mut actions = Vec::new();
             theme::island_frame(&p).show(ui, |ui| {
@@ -5912,6 +6034,7 @@ impl DataCraftApp {
         self.table_grants_dialog(ctx);
         self.references_dialog(ctx);
         self.show_session_monitors(ctx);
+        self.dashboard_windows(ctx);
         if let Some(dialog) = self.scheduler.as_mut() {
             let configs: Vec<_> = self
                 .conns
@@ -7288,6 +7411,7 @@ impl eframe::App for DataCraftApp {
             let explorer_actions = panel
                 .show(ui, |ui| {
                     theme::fixed_island(ui, &p, |ui| {
+                        self.explorer.dashboards = self.dashboards.list();
                         explorer::show(ui, &mut self.explorer, &self.conns)
                     })
                 })
@@ -7381,8 +7505,13 @@ impl eframe::App for DataCraftApp {
             show_frame_stats: self.perf.show_stats,
             check_updates: self.check_updates,
             skipped_version: self.skipped_version.clone(),
+            open_dashboards: self.dashboards.open.clone(),
+            active_dashboard: self.dashboards.active,
         };
         eframe::set_value(storage, STORAGE_KEY, &state);
+        if let Some(e) = self.dashboards.save_if_dirty() {
+            eprintln!("{e}");
+        }
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -7500,6 +7629,7 @@ mod tests {
             show_settings: false,
             script: None,
             session_monitors: Vec::new(),
+            dashboards: Default::default(),
             next_monitor_request: 0,
             check_updates: false,
             skipped_version: None,

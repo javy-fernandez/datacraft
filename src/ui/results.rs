@@ -1260,7 +1260,7 @@ pub fn to_csv(view: &ResultView) -> String {
     csv_text(&view.rs.columns, &rows)
 }
 
-fn csv_text(columns: &[String], rows: &[&Vec<Cell>]) -> String {
+pub(crate) fn csv_text(columns: &[String], rows: &[&Vec<Cell>]) -> String {
     let mut out = String::new();
     out.push_str(
         &columns
