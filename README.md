@@ -403,12 +403,12 @@ Thank you to everyone who has contributed code, fixes and translations to DataCr
 
 | # | Contributor | Commits | Share | Lines changed | Share |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 1 | [javy-fernandez](https://github.com/javy-fernandez) | 152 | 56.1% | +56,002 / −4,647 | 28.4% |
-| 2 | [YoSiem](https://github.com/YoSiem) | 90 | 33.2% | +51,002 / −7,822 | 27.5% |
-| 3 | [Ivan Temchenko](https://github.com/35359595) | 10 | 3.7% | +55,154 / −12,989 | 31.9% |
-| 4 | [Claude](https://github.com/claude) | 8 | 3.0% | +6,399 / −41 | 3.0% |
-| 5 | [moein](https://github.com/mo1ein) | 7 | 2.6% | +10,476 / −856 | 5.3% |
-| | 3 others | 4 | 1.5% | 8,189 | 3.8% |
+| 1 | [javy-fernandez](https://github.com/javy-fernandez) | 155 | 56.4% | +56,010 / −4,658 | 28.4% |
+| 2 | [YoSiem](https://github.com/YoSiem) | 90 | 32.7% | +51,002 / −7,822 | 27.5% |
+| 3 | [Ivan Temchenko](https://github.com/35359595) | 10 | 3.6% | +55,154 / −12,989 | 31.9% |
+| 4 | [Claude](https://github.com/claude) | 8 | 2.9% | +6,399 / −41 | 3.0% |
+| 5 | [moein](https://github.com/mo1ein) | 7 | 2.5% | +10,476 / −856 | 5.3% |
+| | 4 others | 5 | 1.8% | 8,269 | 3.9% |
 
 Counted from non-merge commits on `main`; merge commits, bots and `Cargo.lock` are excluded.
 The chart is refreshed by the [contributors workflow](.github/workflows/contributors.yml).

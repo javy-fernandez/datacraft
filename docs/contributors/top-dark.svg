@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="560" viewBox="0 0 840 560" role="img" aria-labelledby="title desc">
 <title id="title">Top 5 contributors</title>
-<desc id="desc">javy-fernandez: 56.1% of commits, 28.4% of changed lines; YoSiem: 33.2% of commits, 27.5% of changed lines; Ivan Temchenko: 3.7% of commits, 31.9% of changed lines; Claude: 3.0% of commits, 3.0% of changed lines; moein: 2.6% of commits, 5.3% of changed lines; 3 other contributors: 1.5% of commits, 3.8% of changed lines</desc>
+<desc id="desc">javy-fernandez: 56.4% of commits, 28.4% of changed lines; YoSiem: 32.7% of commits, 27.5% of changed lines; Ivan Temchenko: 3.6% of commits, 31.9% of changed lines; Claude: 2.9% of commits, 3.0% of changed lines; moein: 2.5% of commits, 5.3% of changed lines; 4 other contributors: 1.8% of commits, 3.9% of changed lines</desc>
 <style>
 text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;fill:#f0f6fc}
 .t{font-size:18px;font-weight:600} .s{font-size:13px;fill:#9198a1} .n{font-size:15px;font-weight:600}
@@ -11,7 +11,7 @@ text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Hel
 </style>
 <rect x="0.5" y="0.5" width="839" height="559" rx="12" fill="#0d1117" stroke="#3d444d"/>
 <text class="t" x="28" y="44">Top 5 contributors</text>
-<text class="s" x="28" y="66">Share of 271 non-merge commits and 213,577 changed lines · main as of 18 Dec 2026</text>
+<text class="s" x="28" y="66">Share of 275 non-merge commits and 213,676 changed lines · main as of 21 Dec 2026</text>
 <rect x="28" y="84" width="12" height="12" rx="3" fill="#1d9aaa"/>
 <text class="l" x="46" y="94.5">Commits</text>
 <rect x="124" y="84" width="12" height="12" rx="3" fill="#d95926"/>
@@ -20,10 +20,10 @@ text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Hel
 <image href="data:image/jpeg;base64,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" x="30" y="124" width="40" height="40" clip-path="url(#a0)" preserveAspectRatio="xMidYMid slice"/>
 <circle cx="50" cy="144" r="19.5" fill="none" stroke="#3d444d"/>
 <text class="n" x="86" y="139">javy-fernandez</text>
-<text class="d" x="86" y="159">152 commits · +56,002 −4,647</text>
+<text class="d" x="86" y="159">155 commits · +56,010 −4,658</text>
 <rect x="330" y="128" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="128" width="219.9" height="10" rx="5" fill="#1d9aaa"/>
-<text class="p" x="812" y="137.5" text-anchor="end">56.1%</text>
+<rect x="330" y="128" width="220.9" height="10" rx="5" fill="#1d9aaa"/>
+<text class="p" x="812" y="137.5" text-anchor="end">56.4%</text>
 <rect x="330" y="146" width="392" height="10" rx="5" fill="#212830"/>
 <rect x="330" y="146" width="111.3" height="10" rx="5" fill="#d95926"/>
 <text class="q" x="812" y="155.5" text-anchor="end">28.4%</text>
@@ -34,10 +34,10 @@ text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Hel
 <text class="n" x="86" y="207">YoSiem</text>
 <text class="d" x="86" y="227">90 commits · +51,002 −7,822</text>
 <rect x="330" y="196" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="196" width="130.2" height="10" rx="5" fill="#1d9aaa"/>
-<text class="p" x="812" y="205.5" text-anchor="end">33.2%</text>
+<rect x="330" y="196" width="128.3" height="10" rx="5" fill="#1d9aaa"/>
+<text class="p" x="812" y="205.5" text-anchor="end">32.7%</text>
 <rect x="330" y="214" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="214" width="108.0" height="10" rx="5" fill="#d95926"/>
+<rect x="330" y="214" width="107.9" height="10" rx="5" fill="#d95926"/>
 <text class="q" x="812" y="223.5" text-anchor="end">27.5%</text>
 <line x1="28" x2="812" y1="246" y2="246" stroke="#1c2128"/>
 <clipPath id="a2"><circle cx="50" cy="280" r="20"/></clipPath>
@@ -46,10 +46,10 @@ text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Hel
 <text class="n" x="86" y="275">Ivan Temchenko<tspan class="h" dx="6">@35359595</tspan></text>
 <text class="d" x="86" y="295">10 commits · +55,154 −12,989</text>
 <rect x="330" y="264" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="264" width="14.5" height="10" rx="5" fill="#1d9aaa"/>
-<text class="p" x="812" y="273.5" text-anchor="end">3.7%</text>
+<rect x="330" y="264" width="14.3" height="10" rx="5" fill="#1d9aaa"/>
+<text class="p" x="812" y="273.5" text-anchor="end">3.6%</text>
 <rect x="330" y="282" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="282" width="125.1" height="10" rx="5" fill="#d95926"/>
+<rect x="330" y="282" width="125.0" height="10" rx="5" fill="#d95926"/>
 <text class="q" x="812" y="291.5" text-anchor="end">31.9%</text>
 <line x1="28" x2="812" y1="314" y2="314" stroke="#1c2128"/>
 <clipPath id="a3"><circle cx="50" cy="348" r="20"/></clipPath>
@@ -58,8 +58,8 @@ text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Hel
 <text class="n" x="86" y="343">Claude</text>
 <text class="d" x="86" y="363">8 commits · +6,399 −41</text>
 <rect x="330" y="332" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="332" width="11.6" height="10" rx="5" fill="#1d9aaa"/>
-<text class="p" x="812" y="341.5" text-anchor="end">3.0%</text>
+<rect x="330" y="332" width="11.4" height="10" rx="5" fill="#1d9aaa"/>
+<text class="p" x="812" y="341.5" text-anchor="end">2.9%</text>
 <rect x="330" y="350" width="392" height="10" rx="5" fill="#212830"/>
 <rect x="330" y="350" width="11.8" height="10" rx="5" fill="#d95926"/>
 <text class="q" x="812" y="359.5" text-anchor="end">3.0%</text>
@@ -70,21 +70,21 @@ text{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Hel
 <text class="n" x="86" y="411">moein<tspan class="h" dx="6">@mo1ein</tspan></text>
 <text class="d" x="86" y="431">7 commits · +10,476 −856</text>
 <rect x="330" y="400" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="400" width="10.1" height="10" rx="5" fill="#1d9aaa"/>
-<text class="p" x="812" y="409.5" text-anchor="end">2.6%</text>
+<rect x="330" y="400" width="10.0" height="10" rx="5" fill="#1d9aaa"/>
+<text class="p" x="812" y="409.5" text-anchor="end">2.5%</text>
 <rect x="330" y="418" width="392" height="10" rx="5" fill="#212830"/>
 <rect x="330" y="418" width="20.8" height="10" rx="5" fill="#d95926"/>
 <text class="q" x="812" y="427.5" text-anchor="end">5.3%</text>
 <line x1="28" x2="812" y1="450" y2="450" stroke="#1c2128"/>
 <circle cx="50" cy="484" r="20" fill="#123b41"/>
-<text class="i" x="50" y="489" text-anchor="middle">+3</text>
-<text class="n" x="86" y="479">3 other contributors</text>
-<text class="d" x="86" y="499">4 commits · 8,189 lines</text>
+<text class="i" x="50" y="489" text-anchor="middle">+4</text>
+<text class="n" x="86" y="479">4 other contributors</text>
+<text class="d" x="86" y="499">5 commits · 8,269 lines</text>
 <rect x="330" y="468" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="468" width="5.8" height="10" rx="5" fill="#1d9aaa"/>
-<text class="p" x="812" y="477.5" text-anchor="end">1.5%</text>
+<rect x="330" y="468" width="7.1" height="10" rx="5" fill="#1d9aaa"/>
+<text class="p" x="812" y="477.5" text-anchor="end">1.8%</text>
 <rect x="330" y="486" width="392" height="10" rx="5" fill="#212830"/>
-<rect x="330" y="486" width="15.0" height="10" rx="5" fill="#d95926"/>
-<text class="q" x="812" y="495.5" text-anchor="end">3.8%</text>
+<rect x="330" y="486" width="15.2" height="10" rx="5" fill="#d95926"/>
+<text class="q" x="812" y="495.5" text-anchor="end">3.9%</text>
 <text class="f" x="28" y="544">Bars span 100% of the total. Merge commits, bots and Cargo.lock are not counted.</text>
 </svg>
