@@ -815,8 +815,8 @@ impl ConnectionDialog {
         }
     }
 
-    /// SSL part of the SSH/SSL tab (PostgreSQL, MySQL, MariaDB): the mode and the files, read on
-    /// every connect.
+    /// SSL part of the SSH/SSL tab (PostgreSQL, MySQL, MariaDB, SQL Server): the mode and the
+    /// files, read on every connect.
     fn ssl(&mut self, ui: &mut Ui, p: &Palette) {
         let t = &mut self.items[self.selected].cfg.tls;
         ui.label(RichText::new("SSL").strong());
