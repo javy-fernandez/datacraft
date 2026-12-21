@@ -955,7 +955,10 @@ mod tests {
                     "{url}"
                 );
             }
-            if tls::supported(driver) {
+            // SQL Server's URL carries `trustServerCertificate` (the trust_cert flag), not the
+            // SSL mode, so the mode doesn't survive a copy-and-paste round-trip; its SSL tab
+            // configures the mode directly.
+            if tls::supported(driver) && driver != Driver::MsSql {
                 assert_eq!(back.tls.mode, TlsMode::Require, "{url}");
             }
         }

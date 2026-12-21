@@ -1,5 +1,6 @@
-//! TLS of a data source (the SSL part of its SSH/SSL tab) for PostgreSQL and MySQL/MariaDB: how
-//! the connection is encrypted and checked, the CA to trust and the client's own certificate.
+//! TLS of a data source (the SSL part of its SSH/SSL tab) for PostgreSQL, MySQL/MariaDB and SQL
+//! Server: how the connection is encrypted and checked, the CA to trust and the client's own
+//! certificate.
 //!
 //! The files are read on every connect, so a renewed certificate needs no edit. The client key
 //! may be PKCS#8, PKCS#1 or SEC1 PEM; an encrypted PKCS#8 key takes its passphrase, which is kept
@@ -95,7 +96,10 @@ pub struct TlsSettings {
 
 /// Engines whose TLS the SSL settings configure.
 pub fn supported(driver: Driver) -> bool {
-    matches!(driver, Driver::Postgres | Driver::MySql | Driver::MariaDb)
+    matches!(
+        driver,
+        Driver::Postgres | Driver::MySql | Driver::MariaDb | Driver::MsSql
+    )
 }
 
 /// `~/…` is the home folder.
@@ -695,9 +699,12 @@ mod tests {
     #[test]
     fn engines_and_paths() {
         assert!(
-            supported(Driver::Postgres) && supported(Driver::MySql) && supported(Driver::MariaDb)
+            supported(Driver::Postgres)
+                && supported(Driver::MySql)
+                && supported(Driver::MariaDb)
+                && supported(Driver::MsSql)
         );
-        assert!(!supported(Driver::Sqlite) && !supported(Driver::MsSql));
+        assert!(!supported(Driver::Sqlite));
         if let Some(home) = dirs::home_dir() {
             assert_eq!(path("~/certs/ca.pem"), home.join("certs").join("ca.pem"));
         }

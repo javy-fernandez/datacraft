@@ -9,6 +9,7 @@ use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, FromSql,
 use tokio::net::TcpStream;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
+use super::tls::{self, TlsMode};
 use super::{Cell, ColumnInfo, ConnectionConfig, ObjectKind, ResultSet, SchemaInfo, TableInfo};
 use crate::db::sqlite::hex_preview;
 use crate::i18n::{tr, trf};
@@ -35,6 +36,52 @@ fn ms_error(e: tiberius::error::Error) -> anyhow::Error {
     }
 }
 
+/// Maps the data source's SSL mode to tiberius' encryption level and wires certificate trust.
+///
+/// SQL Server's TDS has no "encrypt only if the server offers it" level, so every mode but
+/// `Disable` asks for encryption; `Disable` turns it off and the login password then travels in
+/// the clear — only for servers that cannot do modern TLS. An explicit *Verify* mode checks the
+/// certificate against the CA file (or the system store); otherwise "Trust server certificate"
+/// accepts any certificate. A client certificate authenticates the client when the server asks
+/// for one.
+fn apply_tls(config: &mut Config, cfg: &ConnectionConfig) -> anyhow::Result<()> {
+    match cfg.tls.mode {
+        TlsMode::Disable => config.encryption(EncryptionLevel::NotSupported),
+        TlsMode::Prefer => config.encryption(EncryptionLevel::On),
+        TlsMode::Require | TlsMode::VerifyCa | TlsMode::VerifyFull => {
+            config.encryption(EncryptionLevel::Required)
+        }
+    }
+    if cfg.tls.mode == TlsMode::Disable {
+        return Ok(());
+    }
+    let verify = matches!(cfg.tls.mode, TlsMode::VerifyCa | TlsMode::VerifyFull);
+    if !verify && cfg.trust_cert {
+        config.trust_cert();
+    } else if !cfg.tls.ca_file.trim().is_empty() {
+        config.trust_cert_ca_bundle(ca_bytes(cfg)?);
+    }
+    // tiberius reads the client certificate and key from the files; a passphrase-protected key is
+    // not decrypted here (SQL Server rarely asks for client certificates).
+    if !cfg.tls.cert_file.trim().is_empty() && !cfg.tls.key_file.trim().is_empty() {
+        config.client_certificate(
+            tls::path(&cfg.tls.cert_file),
+            tls::path(&cfg.tls.key_file),
+        );
+    }
+    Ok(())
+}
+
+/// The CA file's bytes, for tiberius to parse (PEM or DER, one or many certificates).
+fn ca_bytes(cfg: &ConnectionConfig) -> anyhow::Result<Vec<u8>> {
+    std::fs::read(tls::path(&cfg.tls.ca_file)).map_err(|e| {
+        anyhow!(trf(
+            "Could not read {file}: {error}",
+            &[("file", &cfg.tls.ca_file), ("error", &e)]
+        ))
+    })
+}
+
 impl MsSession {
     pub async fn connect(cfg: &ConnectionConfig) -> anyhow::Result<Self> {
         let host = if cfg.host.trim().is_empty() {
@@ -54,11 +101,8 @@ impl MsSession {
         }
         config.application_name("DataCraft");
         config.authentication(AuthMethod::sql_server(&cfg.user, &cfg.password));
-        // Always encrypt when the server supports it; the certificate is only validated when it isn't trusted.
-        config.encryption(EncryptionLevel::Required);
-        if cfg.trust_cert {
-            config.trust_cert();
-        }
+        // The data source's SSL mode decides whether and how the connection is encrypted.
+        apply_tls(&mut config, cfg)?;
 
         let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((host, port)))
             .await
