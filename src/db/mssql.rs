@@ -64,10 +64,7 @@ fn apply_tls(config: &mut Config, cfg: &ConnectionConfig) -> anyhow::Result<()> 
     // tiberius reads the client certificate and key from the files; a passphrase-protected key is
     // not decrypted here (SQL Server rarely asks for client certificates).
     if !cfg.tls.cert_file.trim().is_empty() && !cfg.tls.key_file.trim().is_empty() {
-        config.client_certificate(
-            tls::path(&cfg.tls.cert_file),
-            tls::path(&cfg.tls.key_file),
-        );
+        config.client_certificate(tls::path(&cfg.tls.cert_file), tls::path(&cfg.tls.key_file));
     }
     Ok(())
 }
