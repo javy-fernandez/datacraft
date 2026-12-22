@@ -73,6 +73,7 @@ impl Page {
             ],
             Self::General => vec![
                 tr("Reopen the last tabs at startup"),
+                tr("Keep the query history"),
                 tr("Check for updates at startup"),
             ],
             Self::Keymap => shortcut_sections()
@@ -412,6 +413,12 @@ impl DataCraftApp {
                 check(ui, &query, &mut self.reopen_tabs, name).on_hover_text(tr(
                     "Consoles whose text is not saved to a file are always reopened",
                 ));
+                let name = tr("Keep the query history");
+                let mut keep = self.keep_queries;
+                check(ui, &query, &mut keep, name).on_hover_text(tr(
+                    "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes",
+                ));
+                self.set_keep_queries(keep);
                 check(
                     ui,
                     &query,
@@ -592,6 +599,16 @@ impl DataCraftApp {
     }
 
     /// The defaults of the page shown.
+    fn set_keep_queries(&mut self, keep: bool) {
+        if self.keep_queries != keep {
+            self.keep_queries = keep;
+            let demo = std::env::var("DATACRAFT_DEMO").is_ok_and(|v| !v.is_empty());
+            if !demo {
+                self.query_history.save_to(query_history_file(), keep);
+            }
+        }
+    }
+
     fn restore_settings(&mut self) {
         let defaults = Persisted::default();
         match self.settings.page {
@@ -626,6 +643,7 @@ impl DataCraftApp {
             Page::Explorer => self.explorer.settings = defaults.explorer_settings,
             Page::General => {
                 self.reopen_tabs = defaults.reopen_tabs;
+                self.set_keep_queries(defaults.keep_queries);
                 self.check_updates = defaults.check_updates;
             }
             Page::Keymap => {}

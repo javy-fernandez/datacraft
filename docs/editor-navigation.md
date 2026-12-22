@@ -48,6 +48,14 @@ When the database refuses a statement, the editor underlines the text the error 
 
 Issue navigation covers that error, unmatched brackets, unfinished quoted text or block comments, and trailing whitespace. Right-click a gutter issue marker to choose all issues or the highest priority. Full SQL grammar and semantic validation continue to come from the database when a statement runs. Reference resolution is conservative and does not implement a complete SQL semantic model for nested or correlated queries.
 
+## Query history
+
+**Query history** in the console's toolbar (Option+Command+E, Ctrl+Alt+E elsewhere) lists the statements that ran on the console's connection, the latest first, with the time or the day and red for those that failed. Type to search: every word has to be in the statement. Arrows and Enter, or a click, insert a statement at the caret. **All connections** lists the others too, and **Clear history** forgets the ones of the list's connection, or all of them.
+
+The last 2000 statements are kept between sessions in `query-history.jsonl`, in DataCraft's data folder on this computer, which only its user can read (on Windows, by the folder's own permissions). Statements that set or compare a password and those over 64 KB last only until DataCraft closes. A script leaves its last 50 statements. To keep nothing, turn off **Settings > General > Keep the query history**, which also deletes the file.
+
+## Trying it
+
 To try execution scopes in a connected PostgreSQL or SQLite console, enter `SELECT 1;` and `SELECT 2;` on separate lines. Move the caret between them and check that the outline follows the current statement. Run with Command/Ctrl+Enter, or click either gutter triangle, and check that only that statement executes and receives a timing label. Open File Structure, select both statements, and execute the selection to run both in source order.
 
 To try the switcher, open two SQL consoles with different text and caret positions. Hold physical Ctrl, press Tab, then release Ctrl to activate the previewed tab. Repeat with Esc to cancel and continue typing in the original editor. Navigate lists the other actions; try a bookmark and a Go to Line jump, then use Back to return to the previous jump.

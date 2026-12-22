@@ -2079,6 +2079,10 @@
     "Type to search": "Escriba para buscar",
     "Nothing found": "No se encontró nada",
     "First {count} results": "Primeros {count} resultados",
-    "Only databases already opened in the explorer are searched": "Solo se busca en las bases de datos ya abiertas en el explorador"
+    "Only databases already opened in the explorer are searched": "Solo se busca en las bases de datos ya abiertas en el explorador",
+    "Keep the query history": "Conservar el historial de consultas",
+    "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "Solo en este equipo, sin las sentencias que contienen una contraseña. Si se desactiva, el archivo se elimina y el historial dura hasta cerrar DataCraft",
+    "Failed after {time}": "Falló después de {time}",
+    "All connections": "Todas las conexiones"
   }
 }

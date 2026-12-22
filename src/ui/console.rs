@@ -8,7 +8,7 @@ use crate::ui::icons::{self, Ico};
 use crate::ui::results::{self, OutputEntry, ResultView};
 use crate::ui::theme::{self, pal, palette};
 use crate::ui::{ConnStatusKind, ConnSummary, byte_to_char, char_to_byte, quote_ident};
-use crate::ui::{filter_history, hover_card};
+use crate::ui::{filter_history, hover_card, query_history};
 use crate::worker::ConnId;
 use egui::emath::GuiRounding as _;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
@@ -150,7 +150,9 @@ pub struct Console {
     /// Find / replace bar of the editor (open if Some).
     find: Option<FindState>,
     /// Query history popup (open if Some).
-    history: Option<HistoryState>,
+    history: Option<query_history::Popup>,
+    /// The statements it lists, given by the app while it is open.
+    pub past_queries: Vec<std::sync::Arc<query_history::Entry>>,
     /// Bottom-left corner of the toolbar's history button (popup anchor).
     history_anchor: Option<egui::Pos2>,
     /// Char position the editor scrolls to on the next frame.
@@ -267,12 +269,6 @@ struct FindState {
     case_sensitive: bool,
     whole_word: bool,
     /// Give the search field the focus on the next frame.
-    focus: bool,
-}
-
-/// State of the query history popup.
-struct HistoryState {
-    filter: String,
     focus: bool,
 }
 
@@ -395,6 +391,8 @@ pub enum ConsoleAction {
     ApplyFilter,
     /// Forget the filters used on the table.
     ClearFilterHistory,
+    /// Forget the statements of a connection, or all of them.
+    ClearQueryHistory(Option<ConnId>),
     Page(PageMove),
     Inspect(bool),
     Run,
@@ -490,6 +488,7 @@ impl Console {
             export_format: results::ExportFormat::Csv,
             find: None,
             history: None,
+            past_queries: Vec::new(),
             history_anchor: None,
             scroll_to: None,
             demo_done: false,
@@ -727,8 +726,22 @@ impl Console {
         for c in cmds {
             self.apply_cmd(&ctx, cx, c, &mut actions);
         }
-        if let Some(stmt) = self.history_popup(ui) {
-            self.insert_text(&ctx, &stmt);
+        if let (Some(popup), Some(anchor)) = (&mut self.history, self.history_anchor) {
+            let id = egui::Id::new(("query_history", self.id));
+            let queries = &self.past_queries;
+            match popup.show(ui, id, anchor, queries, self.conn, cx.connections) {
+                None => {}
+                Some(query_history::Picked::Clear(conn)) => {
+                    actions.push(ConsoleAction::ClearQueryHistory(conn));
+                }
+                Some(picked) => {
+                    self.history = None;
+                    self.past_queries = Vec::new();
+                    if let query_history::Picked::Insert(statement) = picked {
+                        self.insert_text(&ctx, &statement);
+                    }
+                }
+            }
         }
         self.navigation_ui(ui, cx, &mut actions);
         self.hover_actions(&mut actions);
@@ -1094,10 +1107,7 @@ impl Console {
             }
         }
         if std::env::var("DATACRAFT_DEMO_HISTORY").is_ok_and(|v| v == "1") {
-            self.history = Some(HistoryState {
-                filter: String::new(),
-                focus: false,
-            });
+            self.history = Some(query_history::Popup::new());
         }
         cmds
     }
@@ -1248,10 +1258,7 @@ impl Console {
             EditCmd::History => {
                 self.history = match self.history {
                     Some(_) => None,
-                    None => Some(HistoryState {
-                        filter: String::new(),
-                        focus: true,
-                    }),
+                    None => Some(query_history::Popup::new()),
                 };
             }
             EditCmd::Find => self.open_find(false),
@@ -1565,139 +1572,8 @@ impl Console {
         }
     }
 
-    /// Query history popup under the toolbar button. Returns the statement to insert.
-    fn history_popup(&mut self, ui: &Ui) -> Option<String> {
-        let anchor = self.history_anchor?;
-        let h = self.history.as_mut()?;
-        let p = pal(ui);
-        let area_id = egui::Id::new(("query_history", self.id));
-        let entries = history_entries(&self.log, &h.filter);
-        let mut picked = None;
-        let mut close = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        let inner = egui::Area::new(area_id)
-            .order(egui::Order::Foreground)
-            .fixed_pos(anchor)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style())
-                    .inner_margin(8)
-                    .show(ui, |ui| {
-                        ui.set_width(460.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(tr("Query History"))
-                                    .font(theme::title(13.0))
-                                    .color(p.text),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .add_enabled(
-                                            !entries.is_empty(),
-                                            egui::Button::new(
-                                                RichText::new(tr("Copy all queries"))
-                                                    .size(crate::ui::theme::ui_px(12.0)),
-                                            )
-                                            .frame(false),
-                                        )
-                                        .clicked()
-                                    {
-                                        let all: Vec<&str> = entries
-                                            .iter()
-                                            .rev()
-                                            .map(|e| e.statement.trim())
-                                            .collect();
-                                        ui.ctx().copy_text(all.join(";\n\n") + ";\n");
-                                    }
-                                },
-                            );
-                        });
-                        ui.add_space(4.0);
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut h.filter)
-                                .hint_text(RichText::new(tr("Filter queries")).color(p.disabled))
-                                .desired_width(f32::INFINITY),
-                        );
-                        if h.focus {
-                            resp.request_focus();
-                            h.focus = false;
-                        }
-                        ui.add_space(4.0);
-                        if entries.is_empty() {
-                            let msg = if self.log.iter().any(|e| !e.statement.is_empty()) {
-                                tr("No matches")
-                            } else {
-                                tr("No queries executed yet")
-                            };
-                            ui.label(RichText::new(msg).color(p.muted));
-                            return;
-                        }
-                        let list_h = (entries.len() as f32 * 26.0).min(340.0);
-                        egui::ScrollArea::vertical()
-                            .min_scrolled_height(list_h)
-                            .max_height(340.0)
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                for e in &entries {
-                                    let one_line: String = e
-                                        .statement
-                                        .split_whitespace()
-                                        .collect::<Vec<_>>()
-                                        .join(" ");
-                                    let (rect, resp) = ui.allocate_exact_size(
-                                        vec2(ui.available_width(), 26.0),
-                                        Sense::click(),
-                                    );
-                                    if resp.hovered() {
-                                        ui.painter().rect_filled(rect, 5.0, p.row_hover);
-                                    }
-                                    let cy = rect.center().y;
-                                    ui.painter().text(
-                                        pos2(rect.left() + 6.0, cy),
-                                        egui::Align2::LEFT_CENTER,
-                                        &e.time,
-                                        FontId::proportional(crate::ui::theme::ui_px(11.5)),
-                                        p.muted,
-                                    );
-                                    let text_rect = Rect::from_min_max(
-                                        pos2(rect.left() + 70.0, rect.top()),
-                                        pos2(rect.right() - 6.0, rect.bottom()),
-                                    );
-                                    let galley = ui.painter().layout(
-                                        one_line,
-                                        FontId::monospace(12.5),
-                                        p.text,
-                                        f32::INFINITY,
-                                    );
-                                    ui.painter().with_clip_rect(text_rect).galley(
-                                        pos2(text_rect.left(), cy - galley.size().y / 2.0),
-                                        galley,
-                                        p.text,
-                                    );
-                                    let resp = resp.on_hover_text(
-                                        RichText::new(e.statement.trim()).monospace(),
-                                    );
-                                    if resp.clicked() {
-                                        picked = Some(e.statement.trim().to_string());
-                                    }
-                                }
-                            });
-                    });
-            });
-        let area_rect = inner.response.rect;
-        let clicked_outside = ui.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|pos| !area_rect.contains(pos) && pos.distance(anchor) > 30.0)
-        });
-        if clicked_outside || picked.is_some() {
-            close = true;
-        }
-        if close {
-            self.history = None;
-        }
-        picked
+    pub fn shows_history(&self) -> bool {
+        self.history.is_some()
     }
 
     /// Content of a console's results island.
@@ -4221,19 +4097,6 @@ fn delete_lines(text: &str, a: usize, b: usize) -> (String, usize, usize) {
     (out, caret, caret)
 }
 
-/// Executed statements for the history popup: most recent first, without repeats
-/// (whitespace-insensitive) and containing `filter` (case-insensitive).
-fn history_entries<'a>(log: &'a [OutputEntry], filter: &str) -> Vec<&'a OutputEntry> {
-    let filter = filter.trim().to_lowercase();
-    let mut seen = std::collections::HashSet::new();
-    log.iter()
-        .rev()
-        .filter(|e| !e.statement.trim().is_empty())
-        .filter(|e| seen.insert(e.statement.split_whitespace().collect::<Vec<_>>().join(" ")))
-        .filter(|e| filter.is_empty() || e.statement.to_lowercase().contains(&filter))
-        .collect()
-}
-
 fn is_ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
 }
@@ -5638,30 +5501,6 @@ mod tests {
         assert_eq!(n, 7);
         assert_eq!(pos_of_nonspace(b, n), 8);
         assert_eq!(pos_of_nonspace(b, 0), 0);
-    }
-
-    #[test]
-    fn history_dedup_and_filter() {
-        let e = |t: &str, s: &str| OutputEntry {
-            time: t.into(),
-            statement: s.into(),
-            message: String::new(),
-            is_error: false,
-        };
-        let log = vec![
-            e("10:00:00", "select 1"),
-            e("10:00:01", ""),
-            e("10:00:02", "SELECT * FROM users"),
-            e("10:00:03", "select  1"),
-        ];
-        let h = history_entries(&log, "");
-        assert_eq!(
-            h.iter().map(|e| e.time.as_str()).collect::<Vec<_>>(),
-            ["10:00:03", "10:00:02"]
-        );
-        let h = history_entries(&log, " users ");
-        assert_eq!(h.len(), 1);
-        assert_eq!(h[0].statement, "SELECT * FROM users");
     }
 
     #[test]

@@ -457,6 +457,37 @@ fn find_delimiter(script: &str, tok: Token, d: &str) -> Option<usize> {
 }
 
 /// The words of `text`, lowercased, without strings, quoted names and comments.
+/// Whether a statement sets or compares a password, which should not be written anywhere.
+pub fn holds_password(text: &str, driver: Driver) -> bool {
+    let tokens: Vec<(Kind, &str)> = Lexer::new(text, Dialect::for_driver(driver))
+        .filter(|t| {
+            !matches!(
+                t.kind,
+                Kind::Whitespace | Kind::LineComment | Kind::BlockComment
+            )
+        })
+        .map(|t| (t.kind, &text[t.start..t.end]))
+        .collect();
+    let is = |at: usize, words: &[&str]| {
+        (tokens.get(at)).is_some_and(|(kind, text)| {
+            *kind == Kind::Word && words.iter().any(|w| text.eq_ignore_ascii_case(w))
+        })
+    };
+    let password = |at| is(at, &["password", "passwd", "pwd", "secret"]);
+    (0..tokens.len()).any(|at| {
+        // CREATE USER … IDENTIFIED BY '…', also without quotes in Oracle.
+        is(at, &["identified"])
+            || is(at, &["set"]) && password(at + 1)
+            // PASSWORD '…', PASSWORD = N'…', PASSWORD('…')
+            || password(at)
+                && (tokens[at + 1..].iter().take(4))
+                    .take_while(|(kind, text)| {
+                        !matches!(*kind, Kind::Semicolon) && !matches!(*text, "," | ")")
+                    })
+                    .any(|(kind, _)| *kind == Kind::Str)
+    })
+}
+
 pub fn words(text: &str, driver: Driver) -> Vec<String> {
     Lexer::new(text, Dialect::for_driver(driver))
         .filter(|t| t.kind == Kind::Word)
@@ -2255,6 +2286,28 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statements_with_passwords_are_recognized() {
+        for sql in [
+            "CREATE USER a@'%' IDENTIFIED WITH plugin BY 'x'",
+            "alter user a identified by secret1",
+            "CREATE ROLE a LOGIN ENCRYPTED PASSWORD 'x'",
+            "CREATE LOGIN a WITH PASSWORD = N'x'",
+            "SET PASSWORD FOR a = 'x'",
+            "SELECT PASSWORD('x')",
+            "UPDATE users SET password = 'x'",
+        ] {
+            assert!(holds_password(sql, Driver::MariaDb), "{sql}");
+        }
+        for sql in [
+            "SELECT id, password, 'x' FROM users",
+            "SELECT 'password' FROM users -- identified",
+            "SELECT password FROM users; SELECT 'x'",
+        ] {
+            assert!(!holds_password(sql, Driver::MariaDb), "{sql}");
+        }
+    }
 
     #[test]
     fn unfinished_sqlite_triggers_leave_following_statements_runnable() {

@@ -27,6 +27,7 @@ pub mod object_browser;
 pub mod object_organization;
 pub mod performance;
 pub mod plan_view;
+pub mod query_history;
 pub mod restore_dialog;
 pub mod results;
 pub mod routine_dialog;

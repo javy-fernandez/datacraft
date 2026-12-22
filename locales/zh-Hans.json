@@ -2079,6 +2079,10 @@
     "Type to search": "输入以搜索",
     "Nothing found": "未找到任何内容",
     "First {count} results": "前 {count} 个结果",
-    "Only databases already opened in the explorer are searched": "仅搜索已在资源管理器中打开的数据库"
+    "Only databases already opened in the explorer are searched": "仅搜索已在资源管理器中打开的数据库",
+    "Keep the query history": "保留查询历史",
+    "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "仅保存在此计算机上，不包含带有密码的语句。关闭后文件会被删除，历史仅保留到 DataCraft 关闭",
+    "Failed after {time}": "{time} 后失败",
+    "All connections": "所有连接"
   }
 }

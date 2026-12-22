@@ -86,6 +86,8 @@ mod table_structure;
 mod transactions;
 mod views;
 
+#[cfg(test)]
+mod query_history_tests;
 #[cfg(all(test, target_os = "windows"))]
 mod readme_screenshots;
 
@@ -408,6 +410,8 @@ struct Persisted {
     text_weight: theme::TextWeight,
     /// Open the tabs of the last session again.
     reopen_tabs: bool,
+    /// Keep the statements that ran (`query_history::QueryHistory`) between sessions.
+    keep_queries: bool,
 }
 
 impl Persisted {
@@ -461,6 +465,7 @@ impl Default for Persisted {
             explorer_settings: Default::default(),
             text_weight: Default::default(),
             reopen_tabs: true,
+            keep_queries: true,
         }
     }
 }
@@ -498,6 +503,7 @@ pub struct DataCraftApp {
     table_model: Option<table_model::Dialog>,
     save_on_row_change: bool,
     filter_history: crate::ui::filter_history::FilterHistory,
+    query_history: crate::ui::query_history::QueryHistory,
     hover: hover::State,
     dialog: Option<ConnectionDialog>,
     confirm_delete: Option<ConnId>,
@@ -539,6 +545,7 @@ pub struct DataCraftApp {
     /// How data grids look.
     grid: crate::ui::grid_settings::GridSettings,
     text_weight: theme::TextWeight,
+    keep_queries: bool,
     reopen_tabs: bool,
     script: Option<crate::ui::script_dialog::ScriptDialog>,
     /// "Session Monitor…" windows, one per connection.
@@ -676,6 +683,12 @@ impl DataCraftApp {
             table_model: None,
             save_on_row_change: persisted.save_on_row_change,
             filter_history: persisted.filter_history,
+            // Demo mode never touches the user's queries.
+            query_history: if demo.is_some() || !persisted.keep_queries {
+                Default::default()
+            } else {
+                crate::ui::query_history::QueryHistory::load(query_history_file())
+            },
             dialog: None,
             confirm_delete: None,
             confirm_analyze: None,
@@ -704,6 +717,7 @@ impl DataCraftApp {
             grid: persisted.grid.valid(),
             text_weight: persisted.text_weight,
             reopen_tabs: persisted.reopen_tabs,
+            keep_queries: persisted.keep_queries,
             script: None,
             session_monitors: Vec::new(),
             // Demo mode never touches the saved dashboards.
@@ -1406,6 +1420,7 @@ impl DataCraftApp {
                     let succeeded = error.is_none();
                     self.result_salt += 1;
                     let salt = self.result_salt;
+                    self.record_queries(console, &executions);
                     if let Some(c) = self.console_by_id(console) {
                         c.execution_finished(&results, &executions);
                         apply_execution(c, results, error, elapsed, salt);
@@ -2551,6 +2566,31 @@ impl DataCraftApp {
                 (t.where_clause.clone(), t.order_by.clone()),
             );
         }
+    }
+
+    /// Adds what a console ran to the query history. Loading a table is not a query someone wrote.
+    fn record_queries(&mut self, console: u64, executions: &[crate::worker::StatementExecution]) {
+        let Some(console) = (self.consoles.iter())
+            .find(|c| c.id == console && c.table.is_none() && c.ddl.is_none())
+        else {
+            return;
+        };
+        let (Some(conn), Some((_, db))) = (console.conn, self.filter_place(console)) else {
+            return;
+        };
+        let driver = (self.conn(conn)).map_or(Driver::Postgres, |c| c.cfg.driver);
+        let run = (executions.iter())
+            .map(|e| crate::ui::query_history::Entry {
+                secret: sql::holds_password(&e.statement, driver),
+                statement: e.statement.clone(),
+                conn,
+                db: db.clone(),
+                at: chrono::Local::now().timestamp_millis(),
+                milliseconds: e.elapsed.as_millis() as u64,
+                failed: e.failed,
+            })
+            .collect();
+        self.query_history.record(run);
     }
 
     fn clear_filter_history(&mut self, index: usize) {
@@ -4110,6 +4150,7 @@ impl DataCraftApp {
         self.object_browser.organizations.retain(|o| o.conn != id);
         config::delete_secrets(id);
         self.filter_history.forget_connection(id);
+        self.query_history.clear(Some(id));
         self.closed_tabs.forget_connection(id);
         for c in self.consoles.iter_mut().filter(|c| c.conn == Some(id)) {
             c.conn = None;
@@ -6204,6 +6245,9 @@ impl DataCraftApp {
                 .saved
                 .apply_settings(&self.navigation.settings);
             console.hover_cards = hover_cards;
+            if console.shows_history() {
+                console.past_queries = self.query_history.entries().to_vec();
+            }
             if let Some(t) = console.table.as_mut() {
                 t.history = history;
                 t.recent_filters = recent_filters;
@@ -6253,6 +6297,7 @@ impl DataCraftApp {
                         self.apply_filter_now(idx);
                     }
                 }
+                ConsoleAction::ClearQueryHistory(conn) => self.query_history.clear(conn),
                 ConsoleAction::ClearFilterHistory => self.clear_filter_history(idx),
                 ConsoleAction::Page(page) => {
                     if let Some(id) = self.consoles.get(idx).map(|c| c.id)
@@ -7370,6 +7415,10 @@ fn separator(ui: &mut Ui, color: egui::Color32) {
     );
 }
 
+fn query_history_file() -> std::path::PathBuf {
+    config::data_dir().join("query-history.jsonl")
+}
+
 fn now() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }
@@ -7707,6 +7756,7 @@ impl eframe::App for DataCraftApp {
             explorer_settings: self.explorer.settings,
             text_weight: self.text_weight,
             reopen_tabs: self.reopen_tabs,
+            keep_queries: self.keep_queries,
         };
         eframe::set_value(storage, STORAGE_KEY, &state);
         if let Some(e) = self.dashboards.save_if_dirty() {
@@ -7809,6 +7859,7 @@ mod tests {
             object_browser: crate::ui::object_browser::ObjectBrowser::default(),
             table_model: None,
             save_on_row_change: false,
+            query_history: Default::default(),
             filter_history: Default::default(),
             dialog: None,
             confirm_delete: None,
@@ -7835,6 +7886,7 @@ mod tests {
             grid: Default::default(),
             text_weight: Default::default(),
             reopen_tabs: true,
+            keep_queries: true,
             script: None,
             session_monitors: Vec::new(),
             dashboards: Default::default(),
