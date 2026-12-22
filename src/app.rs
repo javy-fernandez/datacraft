@@ -4701,6 +4701,7 @@ impl DataCraftApp {
     }
 
     fn theme_menu(&mut self, ui: &mut Ui) {
+        crate::ui::theme::menu(ui);
         let mut picked = None;
         for (dark, name) in [(false, "Islands Light"), (true, "Islands Dark")] {
             let current = self.custom_theme.is_none() && self.dark == dark;
@@ -4715,7 +4716,7 @@ impl DataCraftApp {
         let opened = last + 1 < pass;
         egui::ScrollArea::vertical()
             .id_salt("imported-themes")
-            .max_height(170.0)
+            .max_height(300.0)
             .show(ui, |ui| {
                 for t in &self.themes {
                     let current = self.custom_theme.as_ref() == Some(&t.name);
@@ -4732,6 +4733,7 @@ impl DataCraftApp {
             self.pick_theme(dark, name);
             ui.close();
         }
+        ui.separator();
         if ui
             .button(tr("Import JetBrains theme…"))
             .on_hover_text(tr(
@@ -4780,8 +4782,14 @@ impl DataCraftApp {
     fn view_menu(&mut self, ui: &mut Ui) {
         crate::ui::theme::menu(ui);
         let p = palette(self.dark);
-        ui.label(RichText::new(tr("Theme")).small().color(p.muted));
-        self.theme_menu(ui);
+        let theme = match &self.custom_theme {
+            Some(name) => name,
+            None if self.dark => "Islands Dark",
+            None => "Islands Light",
+        };
+        ui.menu_button(format!("{} ({theme})", tr("Theme")), |ui| {
+            self.theme_menu(ui)
+        });
         ui.separator();
         ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
         ui.checkbox(&mut self.show_results, tr("Services (results)"));

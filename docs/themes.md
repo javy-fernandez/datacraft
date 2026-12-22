@@ -1,7 +1,8 @@
 # Themes
 
 DataCraft comes with **Islands Light** and **Islands Dark**, and can use themes made for
-JetBrains IDEs. Open **Settings** (the gear) and choose **Import JetBrains theme…**.
+JetBrains IDEs. Open **Settings** (the gear) and choose
+**Theme → Import JetBrains theme…**.
 
 | File | What it changes |
 |---|---|
@@ -12,7 +13,7 @@ JetBrains IDEs. Open **Settings** (the gear) and choose **Import JetBrains theme
 To bring over the editor colors of a JetBrains IDE, open **Settings → Editor → Color Scheme**
 there, choose **Export** from the scheme's menu, and import the `.icls` file here.
 
-Imported themes are listed under **Theme** and are kept in the `themes` folder of DataCraft's
+Imported themes are listed in the same menu and are kept in the `themes` folder of DataCraft's
 data folder. Importing a theme with the same name replaces it. **Remove** deletes the one in use.
 
 ## What is used
