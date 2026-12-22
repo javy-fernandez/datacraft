@@ -2041,5 +2041,19 @@
     "{count} themes imported": "{count} 個のテーマをインポートしました",
     "There is no JetBrains theme in this file": "このファイルに JetBrains テーマはありません",
     "The file is too large": "ファイルが大きすぎます"
+  },
+  "settings": {
+    "Appearance": "外観",
+    "Data grid": "データグリッド",
+    "Interface font": "インターフェースのフォント",
+    "Font size": "フォントサイズ",
+    "Row height": "行の高さ",
+    "Compact": "コンパクト",
+    "Comfortable": "ゆったり",
+    "Rows per page": "1ページの行数",
+    "Also the most rows a query in a console returns": "コンソールのクエリが返す最大行数にもなります",
+    "Restore defaults": "既定値に戻す",
+    "Search settings": "設定を検索",
+    "Editor": "エディター"
   }
 }

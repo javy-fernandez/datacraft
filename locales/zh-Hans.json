@@ -2041,5 +2041,19 @@
     "{count} themes imported": "已导入 {count} 个主题",
     "There is no JetBrains theme in this file": "此文件中没有 JetBrains 主题",
     "The file is too large": "文件过大"
+  },
+  "settings": {
+    "Appearance": "外观",
+    "Data grid": "数据网格",
+    "Interface font": "界面字体",
+    "Font size": "字号",
+    "Row height": "行高",
+    "Compact": "紧凑",
+    "Comfortable": "宽松",
+    "Rows per page": "每页行数",
+    "Also the most rows a query in a console returns": "也是控制台中查询返回的最大行数",
+    "Restore defaults": "恢复默认设置",
+    "Search settings": "搜索设置",
+    "Editor": "编辑器"
   }
 }

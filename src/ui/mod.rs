@@ -15,6 +15,7 @@ pub mod filter_history;
 pub mod filter_sort;
 pub mod fk_nav;
 pub mod fonts;
+pub mod grid_settings;
 pub mod icons;
 pub mod import_dialog;
 pub mod inspector;

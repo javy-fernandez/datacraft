@@ -5,6 +5,7 @@ use crate::db::{Cell, ColumnInfo, ResultSet};
 use crate::i18n::{tr, trf};
 use crate::ui::editing::{EditState, EditTarget, RowRef};
 use crate::ui::filter_sort::{Condition, Operator};
+use crate::ui::grid_settings::GridSettings;
 use crate::ui::icons::{self, Ico};
 use crate::ui::theme::{self, pal};
 use egui::text::{CCursor, CCursorRange};
@@ -1503,7 +1504,6 @@ pub fn export_csv(view: &ResultView) -> Result<bool, String> {
 }
 
 /// Grid row and header height.
-const ROW_H: f32 = 24.0;
 const HEADER_H: f32 = 30.0;
 
 /// The follow button of a foreign-key cell, at the edge away from the value.
@@ -1707,7 +1707,9 @@ pub fn show_result(
     let filters_active: Vec<usize> = view.filters.keys().copied().collect();
     let editing_now = view.edit.as_ref().is_some_and(|e| e.editing.is_some());
     let edit_id = egui::Id::new(("cell_edit", view.salt));
-    let page_rows = (area_rect.height() / ROW_H).floor().max(1.0) as usize;
+    let grid = GridSettings::load(ui.ctx());
+    let row_h = grid.row_height();
+    let page_rows = (area_rect.height() / row_h).floor().max(1.0) as usize;
     let owns_focus = ui.memory(|m| m.focused().is_none() || m.has_focus(edit_id));
     let editor_pending_focus = view
         .edit
@@ -1888,7 +1890,7 @@ pub fn show_result(
     let n_rows = view.n_view_rows();
     let n_cols = view.rs.columns.len();
     let digits = n_rows.max(1).to_string().len() as f32;
-    let cell_font = theme::mono(ui, 13.0);
+    let cell_font = grid.font();
     let char_w = ui.fonts_mut(|f| f.glyph_width(&cell_font, '0'));
     let index_width = 22.0 + digits * char_w;
 
@@ -2082,7 +2084,7 @@ pub fn show_result(
                     }
                 })
                 .body(|body| {
-                    body.rows(ROW_H, n_rows, |mut row| {
+                    body.rows(row_h, n_rows, |mut row| {
                         let vr = row.index();
                         let Some(rref) = view.row_ref(vr) else { return };
                         let edit = view.edit.as_ref();
@@ -2736,9 +2738,9 @@ pub fn show_result(
     } else if view.drag_anchor.is_some()
         && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
     {
-        let direction = if pos.y > area_rect.bottom() - ROW_H {
+        let direction = if pos.y > area_rect.bottom() - row_h {
             Some(Key::ArrowDown)
-        } else if pos.y < area_rect.top() + HEADER_H + ROW_H {
+        } else if pos.y < area_rect.top() + HEADER_H + row_h {
             Some(Key::ArrowUp)
         } else if pos.x > area_rect.right() - 12.0 {
             Some(Key::ArrowRight)
@@ -2786,7 +2788,7 @@ fn value_popup_ui(ui: &Ui, view: &mut ResultView) {
         return;
     };
     let p = pal(ui);
-    let font = theme::mono(ui, 13.0);
+    let font = GridSettings::load(ui.ctx()).font();
     let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
     let longest = popup
         .shown

@@ -986,6 +986,23 @@ pub fn icon_tab(ui: &mut Ui, icon: Ico, label: &str, selected: bool) -> Response
 }
 
 /// Thin vertical toolbar separator.
+/// A checkbox with square corners: with the ones of buttons it looks like a radio button.
+pub fn checkbox(ui: &mut Ui, value: &mut bool, text: impl Into<egui::WidgetText>) -> Response {
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for state in [
+            &mut widgets.noninteractive,
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            state.corner_radius = CornerRadius::same(3);
+        }
+        ui.checkbox(value, text.into())
+    })
+    .inner
+}
+
 pub fn toolbar_separator(ui: &mut Ui) {
     let p = pal(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(9.0, 18.0), Sense::hover());

@@ -2038,7 +2038,7 @@ impl Console {
                     if let Some(t) = self.table.as_mut() {
                         let editable =
                             !busy && self.results.last().is_some_and(|v| v.edit.is_some());
-                        ui.add_enabled(editable, egui::Checkbox::new(&mut t.save_on_row_change, tr("Save on row change")))
+                        ui.add_enabled_ui(editable, |ui| theme::checkbox(ui, &mut t.save_on_row_change, tr("Save on row change"))).inner
                     .on_hover_text(tr("Automatically submit all pending grid changes when leaving the edited rows. Off by default."));
                     }
                     theme::toolbar_separator(ui);

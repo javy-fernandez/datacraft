@@ -2041,5 +2041,19 @@
     "{count} themes imported": "{count} thèmes importés",
     "There is no JetBrains theme in this file": "Ce fichier ne contient aucun thème JetBrains",
     "The file is too large": "Le fichier est trop volumineux"
+  },
+  "settings": {
+    "Appearance": "Apparence",
+    "Data grid": "Grille de données",
+    "Interface font": "Police de l'interface",
+    "Font size": "Taille de police",
+    "Row height": "Hauteur des lignes",
+    "Compact": "Compacte",
+    "Comfortable": "Confortable",
+    "Rows per page": "Lignes par page",
+    "Also the most rows a query in a console returns": "Aussi le nombre maximal de lignes renvoyées par une requête dans une console",
+    "Restore defaults": "Rétablir les valeurs par défaut",
+    "Search settings": "Rechercher dans les paramètres",
+    "Editor": "Éditeur"
   }
 }
