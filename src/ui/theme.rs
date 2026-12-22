@@ -83,6 +83,7 @@ pub struct Palette {
     pub gutter_fg: Color32,
     pub gutter_fg_caret: Color32,
     pub caret_row: Color32,
+    pub indent_guide: Color32,
     pub editor_selection: Color32,
     /// DataGrip Islands editor scheme's CONSOLE_RANGE_TO_EXECUTE: unfilled BOXED effect.
     pub execution_scope_border: Color32,
@@ -141,6 +142,7 @@ pub const LIGHT: Palette = Palette {
     gutter_fg: hex(0x8A8F9C),
     gutter_fg_caret: hex(0x767A8A),
     caret_row: hex(0xF5F8FE),
+    indent_guide: hex(0xEBECF0),
     editor_selection: hex(0xA6D2FF),
     execution_scope_border: hex(0xBAA8FF),
     error: hex(0xC54E58),
@@ -192,6 +194,7 @@ pub const DARK: Palette = Palette {
     gutter_fg: hex(0x6B6F78),
     gutter_fg_caret: hex(0xA1A3AB),
     caret_row: hex(0x26282E),
+    indent_guide: hex(0x313438),
     editor_selection: hex(0x214283),
     execution_scope_border: hex(0x3D7A49),
     error: hex(0xF57E84),
@@ -248,6 +251,27 @@ pub fn bold(size: f32) -> FontId {
 
 pub fn mono_bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(FONT_MONO_BOLD.into()))
+}
+
+/// The editor font near `size`, for the SQL editor and the grid. At low scales the size is
+/// adjusted so that each character takes a whole number of pixels: otherwise glyphs land between
+/// pixels, and text looks uneven and heavy.
+pub fn mono(ui: &Ui, size: f32) -> FontId {
+    let font = FontId::monospace(size);
+    let ppp = ui.pixels_per_point();
+    if ppp >= 1.5 {
+        return font;
+    }
+    let cell = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * ppp;
+    if cell < 1.0 {
+        return font;
+    }
+    FontId::monospace(size * cell.round() / cell)
+}
+
+/// Height of a line of SQL in the editor.
+pub fn code_line_height(font: &FontId) -> f32 {
+    (font.size * 1.65).round()
 }
 
 /// System fonts for the scripts Inter and JetBrains Mono lack (Chinese, Japanese, Korean,
@@ -342,8 +366,9 @@ pub fn ui_px(size: f32) -> f32 {
 
 /// On Windows, grid-fit stems horizontally too (egui's default keeps them where the outline
 /// puts them), so text stays crisp at 100 % scale (#83). macOS and Linux keep egui's
-/// default rendering, which looks better there.
-fn tweaked(data: FontData) -> FontData {
+/// default rendering, which looks better there. The editor font has cells of whole pixels
+/// (see [`mono`]), so its glyphs need no positions between pixels, which blur them.
+fn tweaked(data: FontData, mono: bool) -> FontData {
     if !cfg!(windows) {
         return data;
     }
@@ -355,6 +380,7 @@ fn tweaked(data: FontData) -> FontData {
                 preserve_linear_metrics: false,
             },
         ),
+        subpixel_binning: mono.then_some(false),
         ..Default::default()
     })
 }
@@ -405,9 +431,10 @@ pub fn install_fonts(ctx: &egui::Context) {
 pub fn install_fonts_with(ctx: &egui::Context, choice: &FontChoice) {
     let mut fonts = FontDefinitions::default();
     let mut add = |name: &str, data: FontData| {
-        fonts
-            .font_data
-            .insert(name.to_owned(), Arc::new(tweaked(data)));
+        fonts.font_data.insert(
+            name.to_owned(),
+            Arc::new(tweaked(data, name.starts_with("mono"))),
+        );
     };
 
     let ui_name = choice.ui.as_deref().unwrap_or(default_ui_font());
@@ -501,12 +528,13 @@ pub fn install_fonts_with(ctx: &egui::Context, choice: &FontChoice) {
 // ------------------------------------------------------------------ visuals
 
 /// How glyph coverage turns into opacity. Windows has no ClearType in egui, so dark text on a
-/// light background gets its edges strengthened, closer to native apps (#83); dark mode keeps
-/// egui's default, which already does that.
+/// light background gets its edges strengthened, closer to native apps (#83). In dark mode
+/// egui's default does that so much that text looks bold, so Windows uses a lighter curve.
 fn text_contrast(dark: bool, windows: bool) -> egui::epaint::FontColorTransferFunction {
     use egui::epaint::FontColorTransferFunction as F;
     match (dark, windows) {
-        (true, _) => F::DARK_MODE_DEFAULT,
+        (true, true) => F::Gamma(0.8),
+        (true, false) => F::DARK_MODE_DEFAULT,
         (false, true) => F::Gamma(0.7),
         (false, false) => F::LIGHT_MODE_DEFAULT,
     }
@@ -1135,6 +1163,18 @@ mod tests {
         };
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn editor_characters_take_whole_pixels() {
+        for size in [11.0, 12.5, 13.0, 14.0, 17.0] {
+            let mut h = egui_kittest::Harness::new_ui(move |ui| {
+                let cell = |ui: &Ui, font: &FontId| ui.fonts_mut(|f| f.glyph_width(font, '0'));
+                let width = cell(ui, &mono(ui, size));
+                assert!((width - width.round()).abs() < 0.01, "{size}: {width}");
+            });
+            h.run_steps(2);
+        }
     }
 
     #[test]

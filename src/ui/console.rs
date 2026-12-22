@@ -9,6 +9,7 @@ use crate::ui::results::{self, OutputEntry, ResultView};
 use crate::ui::theme::{self, pal, palette};
 use crate::ui::{ConnStatusKind, ConnSummary, byte_to_char, char_to_byte, quote_ident};
 use crate::worker::ConnId;
+use egui::emath::GuiRounding as _;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Event, FontId, Key, Modifiers, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use std::hash::{Hash, Hasher};
@@ -122,6 +123,8 @@ pub struct Console {
     /// Selection range (chars, sorted) from the last frame.
     pub cursor: Option<(usize, usize)>,
     hl_cache: Option<(u64, LayoutJob)>,
+    /// The laid out text and its copy with the glyphs centered in their lines.
+    centered: Option<(Arc<egui::Galley>, Arc<egui::Galley>)>,
     completion: Option<Completion>,
     /// If Some, the tab is a table data editor instead of a console.
     pub table: Option<TableTab>,
@@ -341,6 +344,7 @@ impl Console {
             result_tab: ResultTab::Output,
             cursor: None,
             hl_cache: None,
+            centered: None,
             completion: None,
             table: None,
             replace_view: None,
@@ -799,12 +803,8 @@ impl Console {
                     }
                     _ => tr("No changes").to_string(),
                 };
-                let mut job = sql::highlight_for(
-                    &preview,
-                    cx.driver,
-                    cx.dark,
-                    FontId::monospace(cx.font_size),
-                );
+                let mut job =
+                    sql::highlight_for(&preview, cx.driver, cx.dark, theme::mono(ui, cx.font_size));
                 job.wrap.max_width = if self.routine.as_ref().is_some_and(|r| r.word_wrap) {
                     ui.available_width()
                 } else {
@@ -2486,8 +2486,12 @@ impl Console {
             let resp = child.add(
                 egui::TextEdit::singleline(text)
                     .id(egui::Id::new((salt, id)))
-                    .hint_text(RichText::new(hint).monospace().color(p.muted))
-                    .font(FontId::monospace(13.0))
+                    .hint_text(
+                        RichText::new(hint)
+                            .font(theme::mono(ui, 13.0))
+                            .color(p.muted),
+                    )
+                    .font(theme::mono(&child, 13.0))
                     .frame(egui::Frame::NONE)
                     .background_color(egui::Color32::TRANSPARENT)
                     .desired_width(edit_rect.width()),
@@ -2711,7 +2715,8 @@ impl Console {
         }
         self.navigation_keys(ui, cmds);
         let pal = palette(cx.dark);
-        let font = FontId::monospace(cx.font_size);
+        let font = theme::mono(ui, cx.font_size);
+        let line_h = theme::code_line_height(&font);
         let editor_id = self.editor_id();
         let focused = ui.memory(|m| m.has_focus(editor_id));
         let busy = self.is_busy();
@@ -2765,7 +2770,8 @@ impl Console {
         // Layouter caching the highlighted LayoutJob.
         let dark = cx.dark;
         let driver = cx.driver;
-        let font_size = cx.font_size;
+        let code_font = font.clone();
+        let font_size = font.size;
         // Find bar matches are painted with a background (the selected one stronger).
         let search = self
             .find
@@ -2774,6 +2780,13 @@ impl Console {
             .map(|f| (f.query.clone(), f.case_sensitive, f.whole_word));
         let selected = self.cursor;
         let hl_cache = &mut self.hl_cache;
+        let centered = &mut self.centered;
+        let text_shift = {
+            let natural = ui.fonts_mut(|f| f.row_height(&font));
+            ((line_h - natural) / 2.0)
+                .max(0.0)
+                .round_to_pixels(ui.pixels_per_point())
+        };
         let text_revision = std::cell::Cell::new(self.navigation.revision());
         let word_wrap = self.routine.as_ref().is_some_and(|r| r.word_wrap);
         let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
@@ -2792,8 +2805,10 @@ impl Console {
             let mut job = match hl_cache {
                 Some((k, job)) if *k == key => job.clone(),
                 _ => {
-                    let mut job =
-                        sql::highlight_for(text, driver, dark, FontId::monospace(font_size));
+                    let mut job = sql::highlight_for(text, driver, dark, code_font.clone());
+                    for section in &mut job.sections {
+                        section.format.line_height = Some(line_h);
+                    }
                     job.wrap.max_width = f32::INFINITY;
                     if let Some((q, case, whole)) = &search {
                         let (other, current) = match_colors(dark);
@@ -2811,17 +2826,25 @@ impl Console {
                 }
             };
             job.wrap.max_width = if word_wrap { wrap } else { f32::INFINITY };
-            ui.fonts_mut(|f| f.layout_job(job))
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            match centered {
+                Some((source, shifted)) if Arc::ptr_eq(source, &galley) => shifted.clone(),
+                _ => {
+                    let shifted = Arc::new(shift_text(&galley, text_shift));
+                    *centered = Some((galley, shifted.clone()));
+                    shifted
+                }
+            }
         };
 
-        let row_h = ui.fonts_mut(|f| f.row_height(&font));
+        let row_h = line_h;
         let line_count = self
             .navigation
             .line_count()
             .unwrap_or_else(|| self.text.bytes().filter(|&b| b == b'\n').count() + 1);
         let digits = line_count.to_string().len().max(2) as f32;
         let gutter_w = if self.navigation.saved.line_numbers {
-            digits * cx.font_size * 0.62 + 42.0
+            digits * font_size * 0.62 + 42.0
         } else {
             30.0
         };
@@ -2898,6 +2921,7 @@ impl Console {
 
                         let mut line = 1;
                         let mut start_of_line = true;
+                        let mut guides: Vec<f32> = Vec::new();
                         for row in &output.galley.rows {
                             let y = output.galley_pos.y + row.pos.y;
                             if y > ui.clip_rect().bottom() { break; }
@@ -2906,6 +2930,19 @@ impl Console {
                                     line += 1;
                                     start_of_line = row.ends_with_newline;
                                     continue;
+                                }
+                                // Indent guides, one per four columns before the text; blank lines
+                                // continue those above.
+                                if let Some(indent) = row.glyphs.iter().position(|g| !g.chr.is_whitespace()) {
+                                    guides.clear();
+                                    guides.extend(row.glyphs[..indent].iter().step_by(4).skip(1).map(|g| g.pos.x));
+                                }
+                                for x in &guides {
+                                    ui.painter().vline(
+                                        output.galley_pos.x + x,
+                                        y..=y + row.height(),
+                                        Stroke::new(1.0, pal.indent_guide),
+                                    );
                                 }
                                 let on_caret = line == caret_line;
                                 if on_caret && focused {
@@ -2916,7 +2953,7 @@ impl Console {
                                     ui.painter().set(caret_bg, egui::Shape::rect_filled(r, 0.0, pal.caret_row));
                                 }
                                 if self.navigation.saved.line_numbers { ui.painter().text(
-                                    egui::pos2(gutter_rect.right() - 4.0, y),
+                                    egui::pos2(gutter_rect.right() - 4.0, y + text_shift),
                                     egui::Align2::RIGHT_TOP,
                                     line.to_string(),
                                     font.clone(),
@@ -2931,7 +2968,7 @@ impl Console {
                                     if response.clicked() && !busy { gutter_run = Some(idx); }
                                 }
                                 if bookmark_lines.contains(&line) {
-                                    ui.painter().text(pos2(gutter_rect.left() + 24.0, y), egui::Align2::LEFT_TOP, "◆", font.clone(), pal.accent);
+                                    ui.painter().text(pos2(gutter_rect.left() + 24.0, y + text_shift), egui::Align2::LEFT_TOP, "◆", font.clone(), pal.accent);
                                 }
                                 if let Some(&problem_index) = problem_lines.get(&line) {
                                     let problem = &index.issues[problem_index];
@@ -4050,6 +4087,20 @@ fn tx_pill(ui: &mut Ui, tx: &crate::worker::TxInfo) {
 }
 
 /// Thin full-width horizontal line (separator inside an island).
+/// Moves the glyphs down within their rows: egui puts them at the top of taller lines.
+fn shift_text(galley: &egui::Galley, dy: f32) -> egui::Galley {
+    let mut galley = galley.clone();
+    for placed in &mut galley.rows {
+        let row = Arc::make_mut(&mut placed.row);
+        let glyphs = row.visuals.glyph_vertex_range.clone();
+        for vertex in &mut row.visuals.mesh.vertices[glyphs] {
+            vertex.pos.y += dy;
+        }
+        row.visuals.mesh_bounds.max.y += dy;
+    }
+    galley
+}
+
 fn hline(ui: &mut Ui) {
     let p = pal(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());

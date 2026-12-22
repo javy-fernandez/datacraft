@@ -1838,7 +1838,7 @@ pub fn show_result(
     let n_rows = view.n_view_rows();
     let n_cols = view.rs.columns.len();
     let digits = n_rows.max(1).to_string().len() as f32;
-    let cell_font = FontId::monospace(12.5);
+    let cell_font = theme::mono(ui, 13.0);
     let char_w = ui.fonts_mut(|f| f.glyph_width(&cell_font, '0'));
     let index_width = 22.0 + digits * char_w;
 
@@ -1858,8 +1858,8 @@ pub fn show_result(
                 })
                 .max()
                 .unwrap_or(0);
-            // Header: key (24) + bold name + funnel and sort (44).
-            let header_w = header as f32 * (char_w + 0.6) + 72.0;
+            // Header: key (24) + name + funnel and sort (44).
+            let header_w = header as f32 * char_w + 72.0;
             let content_w = content.min(40) as f32 * char_w + 22.0;
             header_w.max(content_w).clamp(60.0, 380.0)
         })
@@ -1970,11 +1970,8 @@ pub fn show_result(
                                 } else {
                                     6.0
                                 };
-                            let galley = painter.layout_no_wrap(
-                                name.clone(),
-                                theme::mono_bold(12.5),
-                                p.text,
-                            );
+                            let galley =
+                                painter.layout_no_wrap(name.clone(), cell_font.clone(), p.text);
                             let tp = pos2(text_left, cy - galley.size().y / 2.0);
                             painter
                                 .with_clip_rect(Rect::from_min_max(
@@ -2730,7 +2727,7 @@ fn value_popup_ui(ui: &Ui, view: &mut ResultView) {
         return;
     };
     let p = pal(ui);
-    let font = FontId::monospace(12.5);
+    let font = theme::mono(ui, 13.0);
     let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
     let longest = popup
         .shown
