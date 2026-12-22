@@ -4,11 +4,14 @@
 
 use crate::db::{ConnectionConfig, Environment};
 use crate::i18n::{tr, tr_ctx};
+use crate::sql;
+use crate::ui::custom_theme::CustomTheme;
 use crate::ui::icons::{self, Ico};
 use egui::{
     Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Rect, Response,
     Sense, Shadow, Stroke, TextStyle, Ui, Vec2, vec2,
 };
+use std::cell::Cell;
 use std::sync::Arc;
 
 const fn hex(rgb: u32) -> Color32 {
@@ -65,6 +68,8 @@ pub struct Palette {
     pub control_bg: Color32,
     /// Button.default.startBackground (control-brand-bg).
     pub accent: Color32,
+    /// Lines between toolbars and groups of controls (Separator.separatorColor).
+    pub separator: Color32,
     /// Table.gridColor.
     pub grid: Color32,
     /// Table header background.
@@ -131,6 +136,7 @@ pub const LIGHT: Palette = Palette {
     control_border: hex(0xD1D3D9),
     control_bg: hex(0xFFFFFF),
     accent: hex(0x3871E1),
+    separator: hex(0xDDDFE4),
     grid: hex(0xE9EAEE),
     header_bg: hex(0xF7F8F9),
     popup_bg: hex(0xFFFFFF),
@@ -183,6 +189,7 @@ pub const DARK: Palette = Palette {
     control_border: hex(0x40434A),
     control_bg: hex(0x191A1C),
     accent: hex(0x3871E1),
+    separator: hex(0x393B40),
     grid: hex(0x2B2D31),
     header_bg: hex(0x212326),
     popup_bg: hex(0x26282C),
@@ -215,23 +222,53 @@ pub const DARK: Palette = Palette {
     row_deleted: hex(0x45282B),
 };
 
-impl Palette {
-    /// Lines between toolbars and groups of controls.
-    pub fn separator(&self) -> Color32 {
-        if self.dark {
-            hex(0x393B40)
-        } else {
-            hex(0xDDDFE4)
-        }
-    }
-}
-
 /// Height and corner radius of toolbar controls.
 pub const CONTROL_H: f32 = 26.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 
-pub fn palette(dark: bool) -> Palette {
+/// The built-in Islands colors.
+pub fn islands(dark: bool) -> Palette {
     if dark { DARK } else { LIGHT }
+}
+
+thread_local! {
+    /// The imported theme in use, on the thread that paints.
+    static CUSTOM: Cell<Option<(Palette, sql::Palette)>> = const { Cell::new(None) };
+    static REVISION: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Uses an imported theme (`None` = Islands). Call [`apply`] afterwards.
+pub fn set_custom(theme: Option<&CustomTheme>) {
+    CUSTOM.set(theme.map(|t| (t.palette(), t.syntax())));
+    REVISION.set(REVISION.get() + 1);
+}
+
+/// Changes with the imported theme, for what keeps colored text between frames.
+pub fn revision() -> u64 {
+    REVISION.get()
+}
+
+fn custom(dark: bool) -> Option<(Palette, sql::Palette)> {
+    CUSTOM.get().filter(|(p, _)| p.dark == dark)
+}
+
+pub fn palette(dark: bool) -> Palette {
+    custom(dark).map_or_else(|| islands(dark), |(p, _)| p)
+}
+
+/// The SQL editor's text colors.
+pub fn syntax(dark: bool) -> sql::Palette {
+    custom(dark).map_or_else(|| sql::Palette::islands(dark), |(_, s)| s)
+}
+
+/// Contrast ratio of two opaque colors, as WCAG defines it.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let luminance = |c: Color32| {
+        let [r, g, b, _] = egui::Rgba::from(c).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// Palette for the `Ui`'s mode.
@@ -581,6 +618,11 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.handle_shape = egui::style::HandleShape::Circle;
     v.text_options.color_transfer_function = text_contrast(dark, cfg!(windows));
 
+    let hovered_border = match custom(dark) {
+        Some((p, _)) => blend(p.control_border, p.text.gamma_multiply(0.25)),
+        None if dark => hex(0x5F6269),
+        None => hex(0xB5B7BD),
+    };
     let r = CornerRadius::same(6);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.island_bg;
@@ -598,7 +640,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 
     w.hovered.bg_fill = p.control_bg;
     w.hovered.weak_bg_fill = blend(p.control_bg, p.hover);
-    w.hovered.bg_stroke = Stroke::new(1.0, if dark { hex(0x5F6269) } else { hex(0xB5B7BD) });
+    w.hovered.bg_stroke = Stroke::new(1.0, hovered_border);
     w.hovered.fg_stroke = Stroke::new(1.0, p.text);
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
@@ -917,15 +959,20 @@ pub fn toolbar_separator(ui: &mut Ui) {
     ui.painter().vline(
         rect.center().x,
         rect.y_range(),
-        Stroke::new(1.0, p.separator()),
+        Stroke::new(1.0, p.separator),
     );
 }
 
 /// Blue primary button (Button.default).
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
     let p = pal(ui);
+    let color = if contrast(p.accent, Color32::WHITE) >= 2.5 {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
     ui.add(
-        egui::Button::new(egui::RichText::new(text).color(Color32::WHITE))
+        egui::Button::new(egui::RichText::new(text).color(color))
             .fill(p.accent)
             .stroke(Stroke::new(1.0, p.accent))
             .corner_radius(6)
@@ -1155,15 +1202,6 @@ pub fn menu(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn contrast(a: Color32, b: Color32) -> f32 {
-        let luminance = |c: Color32| {
-            let c = egui::Rgba::from(c);
-            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
-        };
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
 
     #[test]
     fn editor_characters_take_whole_pixels() {

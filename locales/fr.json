@@ -2023,5 +2023,17 @@
     "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "Ce tableau de bord a été importé : vérifiez les requêtes de ses widgets (Modifier le widget…) avant de les exécuter.",
     "Run Queries": "Exécuter les requêtes",
     "The widget is not on screen": "Le widget n'est pas à l'écran"
+  },
+  "themes": {
+    "Import JetBrains theme…": "Importer un thème JetBrains…",
+    "Import JetBrains Theme": "Importer un thème JetBrains",
+    "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes": "Plugins de thèmes (.jar, .zip), thèmes .theme.json et palettes d’éditeur .icls",
+    "Remove “{name}”": "Supprimer « {name} »",
+    "Could not remove the theme: {error}": "Impossible de supprimer le thème : {error}",
+    "Could not import the theme: {error}": "Impossible d’importer le thème : {error}",
+    "Theme “{name}” imported": "Thème « {name} » importé",
+    "{count} themes imported": "{count} thèmes importés",
+    "There is no JetBrains theme in this file": "Ce fichier ne contient aucun thème JetBrains",
+    "The file is too large": "Le fichier est trop volumineux"
   }
 }

@@ -68,6 +68,8 @@ mongodb = { version = "3.9.1", default-features = false, features = ["compat-3-0
 # its own, so it uses the process's aws-lc one like the rest (no ring).
 hdbconnect_async = { version = "0.33.0", default-features = false, features = ["tokio"] }
 fontdb = "0.23"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+roxmltree = "0.21"
 
 # Keep the background scheduler's Keychain reads non-interactive.
 [target.'cfg(target_os = "macos")'.dependencies]

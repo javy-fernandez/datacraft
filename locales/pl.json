@@ -2023,5 +2023,17 @@
     "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "Ten pulpit został zaimportowany: sprawdź zapytania jego widżetów (Edytuj widżet…) przed ich uruchomieniem.",
     "Run Queries": "Uruchom zapytania",
     "The widget is not on screen": "Widżet nie jest widoczny na ekranie"
+  },
+  "themes": {
+    "Import JetBrains theme…": "Importuj motyw JetBrains…",
+    "Import JetBrains Theme": "Importuj motyw JetBrains",
+    "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes": "Wtyczki z motywami (.jar, .zip), motywy .theme.json i schematy edytora .icls",
+    "Remove “{name}”": "Usuń „{name}”",
+    "Could not remove the theme: {error}": "Nie udało się usunąć motywu: {error}",
+    "Could not import the theme: {error}": "Nie udało się zaimportować motywu: {error}",
+    "Theme “{name}” imported": "Zaimportowano motyw „{name}”",
+    "{count} themes imported": "Zaimportowane motywy: {count}",
+    "There is no JetBrains theme in this file": "W tym pliku nie ma motywu JetBrains",
+    "The file is too large": "Plik jest za duży"
   }
 }

@@ -48,6 +48,7 @@ use crate::ui::connection_dialog::{ConnectionDialog, DialogResult};
 use crate::ui::console::{self, CloseResults, Console, ConsoleAction, ConsoleCtx, ResultTab};
 use crate::ui::copy_dialog::{CopyAction, CopyDialog};
 use crate::ui::create_dialog::{self, CreateDialog, CreateResult, CreateTarget};
+use crate::ui::custom_theme::{self, CustomTheme};
 use crate::ui::drop_dialog::{DropDialog, DropKind, DropResult};
 use crate::ui::editing::{self, RowRef};
 use crate::ui::explorer::{self, ExplorerAction, ExplorerState, TableRef};
@@ -320,6 +321,8 @@ struct Persisted {
     save_on_row_change: bool,
     /// Islands Dark theme (Islands Light by default). Replaces the old `dark` (Darcula).
     islands_dark: bool,
+    /// Name of the imported JetBrains theme in use, instead of Islands.
+    custom_theme: Option<String>,
     font_size: f32,
     /// Interface and editor fonts picked in Settings.
     fonts: theme::FontChoice,
@@ -376,6 +379,7 @@ impl Default for Persisted {
             object_information_hidden: false,
             save_on_row_change: false,
             islands_dark: false,
+            custom_theme: None,
             font_size: DEFAULT_FONT_SIZE,
             fonts: Default::default(),
             interface_font_size: None,
@@ -486,6 +490,9 @@ pub struct DataCraftApp {
     show_results: bool,
     dark: bool,
     applied_dark: Option<bool>,
+    /// Imported JetBrains themes, and the one in use.
+    themes: Vec<CustomTheme>,
+    custom_theme: Option<String>,
     font_size: f32,
     /// Interface and editor fonts, and the interface text size (Settings).
     fonts: theme::FontChoice,
@@ -629,6 +636,8 @@ impl DataCraftApp {
             show_results: persisted.show_results,
             dark: persisted.islands_dark,
             applied_dark: None,
+            themes: custom_theme::load(),
+            custom_theme: None,
             font_size: persisted.font_size.clamp(8.0, 32.0),
             fonts: persisted.fonts.clone(),
             ui_font_size,
@@ -657,6 +666,9 @@ impl DataCraftApp {
                 persisted.show_frame_stats,
             ),
         };
+        if persisted.custom_theme.is_some() {
+            app.pick_theme(app.dark, persisted.custom_theme);
+        }
         app.restore_tabs(persisted.consoles, persisted.active);
         app.refresh_saved_consoles();
         if app.check_updates && demo.is_none() {
@@ -4531,8 +4543,8 @@ impl DataCraftApp {
                 M::ToggleExplorer => self.show_explorer = !self.show_explorer,
                 M::Navigate(cmd) if !modal => self.navigation_command(ctx, cmd),
                 M::ToggleResults => self.show_results = !self.show_results,
-                M::ThemeLight => self.dark = false,
-                M::ThemeDark => self.dark = true,
+                M::ThemeLight => self.pick_theme(false, None),
+                M::ThemeDark => self.pick_theme(true, None),
                 M::ZoomIn => self.zoom = zoom_in(self.zoom),
                 M::ZoomOut => self.zoom = zoom_out(self.zoom),
                 M::ZoomReset => self.zoom = 1.0,
@@ -4566,7 +4578,11 @@ impl DataCraftApp {
             }
         }
         if let Some(menu) = self.native_menu.as_ref() {
-            menu.sync(self.dark, self.show_explorer, self.show_results);
+            menu.sync(
+                self.custom_theme.is_none().then_some(self.dark),
+                self.show_explorer,
+                self.show_results,
+            );
         }
     }
 
@@ -4675,18 +4691,97 @@ impl DataCraftApp {
         });
     }
 
+    /// Islands (`None`) or an imported theme; one that is gone falls back to Islands.
+    fn pick_theme(&mut self, dark: bool, name: Option<String>) {
+        let theme = self.themes.iter().find(|t| Some(&t.name) == name.as_ref());
+        self.dark = theme.map_or(dark, |t| t.dark);
+        theme::set_custom(theme);
+        self.custom_theme = theme.map(|t| t.name.clone());
+        self.applied_dark = None;
+    }
+
+    fn theme_menu(&mut self, ui: &mut Ui) {
+        let mut picked = None;
+        for (dark, name) in [(false, "Islands Light"), (true, "Islands Dark")] {
+            let current = self.custom_theme.is_none() && self.dark == dark;
+            if ui.radio(current, name).clicked() {
+                picked = Some((dark, None));
+            }
+        }
+        // A single plugin may bring dozens of themes: the menu opens at the one in use.
+        let shown = ui.id().with("themes-shown");
+        let pass = ui.ctx().cumulative_pass_nr();
+        let last = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shown), pass));
+        let opened = last + 1 < pass;
+        egui::ScrollArea::vertical()
+            .id_salt("imported-themes")
+            .max_height(170.0)
+            .show(ui, |ui| {
+                for t in &self.themes {
+                    let current = self.custom_theme.as_ref() == Some(&t.name);
+                    let row = ui.radio(current, &t.name);
+                    if current && opened {
+                        row.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if row.clicked() {
+                        picked = Some((t.dark, Some(t.name.clone())));
+                    }
+                }
+            });
+        if let Some((dark, name)) = picked {
+            self.pick_theme(dark, name);
+            ui.close();
+        }
+        if ui
+            .button(tr("Import JetBrains theme…"))
+            .on_hover_text(tr(
+                "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes",
+            ))
+            .clicked()
+        {
+            ui.close();
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title(tr("Import JetBrains Theme"))
+                .add_filter("JetBrains", &["jar", "zip", "json", "icls", "xml"])
+                .pick_file()
+            {
+                self.import_theme(&path);
+            }
+        }
+        if let Some(name) = self.custom_theme.clone()
+            && ui
+                .button(trf("Remove “{name}”", &[("name", &name)]))
+                .clicked()
+        {
+            ui.close();
+            match custom_theme::remove(&name) {
+                Ok(()) => {
+                    self.themes.retain(|t| t.name != name);
+                    self.pick_theme(self.dark, None);
+                }
+                Err(e) => self.error(trf("Could not remove the theme: {error}", &[("error", &e)])),
+            }
+        }
+    }
+
+    fn import_theme(&mut self, path: &std::path::Path) {
+        let imported = custom_theme::import(path)
+            .and_then(|themes| custom_theme::save(&themes).map(|()| themes));
+        match imported {
+            Ok(themes) => {
+                self.themes = custom_theme::load();
+                self.pick_theme(self.dark, Some(themes[0].name.clone()));
+                self.info(custom_theme::imported_message(&themes));
+            }
+            Err(e) => self.error(trf("Could not import the theme: {error}", &[("error", &e)])),
+        }
+    }
+
     fn view_menu(&mut self, ui: &mut Ui) {
         crate::ui::theme::menu(ui);
         let p = palette(self.dark);
         ui.label(RichText::new(tr("Theme")).small().color(p.muted));
-        if ui.radio(!self.dark, "Islands Light").clicked() {
-            self.dark = false;
-            ui.close();
-        }
-        if ui.radio(self.dark, "Islands Dark").clicked() {
-            self.dark = true;
-            ui.close();
-        }
+        self.theme_menu(ui);
         ui.separator();
         ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
         ui.checkbox(&mut self.show_results, tr("Services (results)"));
@@ -7466,6 +7561,7 @@ impl eframe::App for DataCraftApp {
             },
             save_on_row_change: self.save_on_row_change,
             islands_dark: self.dark,
+            custom_theme: self.custom_theme.clone(),
             font_size: self.font_size,
             fonts: self.fonts.clone(),
             interface_font_size: (self.ui_font_size != theme::default_ui_font_size())
@@ -7640,6 +7736,8 @@ mod tests {
             show_results: true,
             dark: true,
             applied_dark: None,
+            themes: Vec::new(),
+            custom_theme: None,
             font_size: DEFAULT_FONT_SIZE,
             fonts: Default::default(),
             ui_font_size: theme::default_ui_font_size(),

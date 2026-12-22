@@ -2447,7 +2447,7 @@ impl Console {
         ui.painter().vline(
             left.right(),
             rect.y_range().shrink(6.0),
-            Stroke::new(1.0, p.separator()),
+            Stroke::new(1.0, p.separator),
         );
         let mut submit = false;
         // InfluxDB: a Flux predicate on `r` and the time range (see `influx::table_query`). Kusto:
@@ -2795,6 +2795,7 @@ impl Console {
             text.hash(&mut h);
             text_revision.set(h.finish());
             dark.hash(&mut h);
+            theme::revision().hash(&mut h);
             driver.hash(&mut h);
             font_size.to_bits().hash(&mut h);
             search.hash(&mut h);
@@ -3134,11 +3135,7 @@ impl Console {
                                         FontId::monospace(13.0)
                                     };
                                     let color = if item.kind == ItemKind::Keyword {
-                                        if pal.dark {
-                                            egui::Color32::from_rgb(0xCF, 0x8E, 0x6D)
-                                        } else {
-                                            egui::Color32::from_rgb(0x00, 0x33, 0xB3)
-                                        }
+                                        theme::syntax(pal.dark).keyword
                                     } else {
                                         pal.text
                                     };

@@ -2023,5 +2023,17 @@
     "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "このダッシュボードはインポートされたものです。実行する前にウィジェットのクエリを確認してください（ウィジェットを編集…）。",
     "Run Queries": "クエリを実行",
     "The widget is not on screen": "ウィジェットが画面に表示されていません"
+  },
+  "themes": {
+    "Import JetBrains theme…": "JetBrains テーマをインポート…",
+    "Import JetBrains Theme": "JetBrains テーマをインポート",
+    "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes": "テーマプラグイン (.jar、.zip)、.theme.json テーマ、.icls エディター配色",
+    "Remove “{name}”": "「{name}」を削除",
+    "Could not remove the theme: {error}": "テーマを削除できませんでした: {error}",
+    "Could not import the theme: {error}": "テーマをインポートできませんでした: {error}",
+    "Theme “{name}” imported": "テーマ「{name}」をインポートしました",
+    "{count} themes imported": "{count} 個のテーマをインポートしました",
+    "There is no JetBrains theme in this file": "このファイルに JetBrains テーマはありません",
+    "The file is too large": "ファイルが大きすぎます"
   }
 }

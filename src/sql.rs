@@ -592,11 +592,7 @@ fn highlight_dialect(
     dark_mode: bool,
     font: egui::FontId,
 ) -> egui::text::LayoutJob {
-    let palette = if dark_mode {
-        Palette::DARK
-    } else {
-        Palette::LIGHT
-    };
+    let palette = crate::ui::theme::syntax(dark_mode);
     let mut job = LayoutJob::default();
     let mut pending: Option<(usize, usize, Style)> = None;
 
@@ -2160,14 +2156,17 @@ impl Style {
     }
 }
 
-struct Palette {
-    text: Color32,
-    keyword: Color32,
-    string: Color32,
-    number: Color32,
-    comment: Color32,
-    ident: Color32,
-    function: Color32,
+/// The editor's text colors.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub text: Color32,
+    pub keyword: Color32,
+    pub string: Color32,
+    pub number: Color32,
+    pub comment: Color32,
+    /// Columns and quoted names.
+    pub ident: Color32,
+    pub function: Color32,
 }
 
 impl Palette {
@@ -2191,6 +2190,11 @@ impl Palette {
         ident: Color32::from_rgb(0x87, 0x10, 0x94),
         function: Color32::from_rgb(0x00, 0x62, 0x7A),
     };
+
+    /// The built-in colors.
+    pub fn islands(dark: bool) -> Palette {
+        if dark { Self::DARK } else { Self::LIGHT }
+    }
 
     fn format(&self, style: Style, font: &egui::FontId) -> TextFormat {
         let color = match style {

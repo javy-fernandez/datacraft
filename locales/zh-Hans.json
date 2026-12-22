@@ -2023,5 +2023,17 @@
     "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "此仪表板是导入的：运行前请检查其小组件的查询（编辑小组件…）。",
     "Run Queries": "运行查询",
     "The widget is not on screen": "小组件不在屏幕上"
+  },
+  "themes": {
+    "Import JetBrains theme…": "导入 JetBrains 主题…",
+    "Import JetBrains Theme": "导入 JetBrains 主题",
+    "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes": "主题插件（.jar、.zip）、.theme.json 主题和 .icls 编辑器配色方案",
+    "Remove “{name}”": "移除“{name}”",
+    "Could not remove the theme: {error}": "无法移除主题：{error}",
+    "Could not import the theme: {error}": "无法导入主题：{error}",
+    "Theme “{name}” imported": "已导入主题“{name}”",
+    "{count} themes imported": "已导入 {count} 个主题",
+    "There is no JetBrains theme in this file": "此文件中没有 JetBrains 主题",
+    "The file is too large": "文件过大"
   }
 }
