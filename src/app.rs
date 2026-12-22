@@ -6581,6 +6581,10 @@ impl DataCraftApp {
                             (tr("Next match"), "⌘G / F3"),
                             (tr("Previous match"), "⇧⌘G / ⇧F3"),
                         ][..]),
+                        (tr("Database Explorer"), &[
+                            (tr("Edit Table Data"), "F4"), (tr("Show DDL"), "⌘B"),
+                            (tr("Rename…"), "F2"), (tr("Refresh"), "F5"),
+                        ][..]),
                         (tr("Results panel"), &[
                             (tr("Find…"), "⌘F"), (tr("Reload data"), "⌘R"),
                             (tr("Submit changes"), "⌘S"), (tr("Undo"), "⌘Z"),

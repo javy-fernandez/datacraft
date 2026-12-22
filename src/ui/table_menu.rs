@@ -11,6 +11,13 @@ pub struct TableContext {
     pub read_only: bool,
 }
 
+impl TableContext {
+    /// Whether its objects can be altered from here.
+    pub fn can_change(self) -> bool {
+        self.connected && !self.read_only && !self.driver.is_nosql()
+    }
+}
+
 /// Engines whose tables have a "Show DDL" (also on a middle click of the table).
 pub fn has_ddl(driver: Driver) -> bool {
     !driver.is_nosql() || driver == Driver::Kusto
@@ -25,7 +32,7 @@ pub fn show(
 ) {
     let sql = !cx.driver.is_nosql();
     let single = tables.len() == 1 && kind.is_some();
-    let writable = cx.connected && !cx.read_only && sql;
+    let writable = cx.can_change();
     let table = single && kind == Some(ObjectKind::Table);
     let data_export = crate::db::table_export::supported(cx.driver);
     let structure_export = crate::db::table_export::supported_kind(

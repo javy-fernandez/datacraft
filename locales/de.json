@@ -257,6 +257,7 @@
     "1 row affected": "1 Zeile betroffen",
     "{n} rows affected": "{n} Zeilen betroffen",
     "Export to {format}": "Nach {format} exportieren",
+    "Filter by": "Filtern nach",
     "Filter by values": "Nach Werten filtern",
     "{name}\nClick to sort": "{name}\nZum Sortieren klicken",
     "Read-only cell": "Schreibgeschützte Zelle",

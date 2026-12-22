@@ -16,6 +16,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod bar_completion;
 mod execution;
 pub mod navigation;
 
@@ -82,6 +83,7 @@ enum ItemKind {
     View,
     Schema,
     Keyword,
+    Function,
 }
 
 struct CompletionItem {
@@ -126,6 +128,7 @@ pub struct Console {
     /// The laid out text and its copy with the glyphs centered in their lines.
     centered: Option<(Arc<egui::Galley>, Arc<egui::Galley>)>,
     completion: Option<Completion>,
+    bar_completion: bar_completion::BarCompletion,
     /// If Some, the tab is a table data editor instead of a console.
     pub table: Option<TableTab>,
     /// After saving changes: the next run replaces only this result.
@@ -346,6 +349,7 @@ impl Console {
             hl_cache: None,
             centered: None,
             completion: None,
+            bar_completion: Default::default(),
             table: None,
             replace_view: None,
             export_format: results::ExportFormat::Csv,
@@ -1580,6 +1584,7 @@ impl Console {
         let save_on_row_change = self.table.as_ref().is_some_and(|t| t.save_on_row_change);
         let view_index = self.results.len().checked_sub(1);
         if let Some(view) = self.results.last_mut() {
+            view.filterable = !cx.driver.is_nosql();
             let response = ui
                 .add_enabled_ui(!busy, |ui| {
                     results::show_result(
@@ -1594,6 +1599,13 @@ impl Console {
                 .inner;
             if let Some(err) = response.error {
                 actions.push(ConsoleAction::Error(err));
+            }
+            if let Some(condition) = response.filter
+                && let Some(t) = self.table.as_mut()
+                && t.filter_sort
+                    .add_condition(cx.driver, cx.columns.unwrap_or(&[]), condition)
+            {
+                actions.push(ConsoleAction::ApplyFilter);
             }
             if response.submit
                 && let Some(i) = view_index
@@ -2475,10 +2487,41 @@ impl Console {
             (&mut t.where_clause, &mut t.order_by)
         };
         let mut revert = false;
-        for (r, ico, hint, text, salt) in [
-            (left, Ico::Filter, where_hint, where_text, "where"),
-            (right, Ico::Sort, order_hint, order_text, "order"),
+        let source = bar_completion::Source {
+            driver,
+            columns: match (cx.columns, self.results.last()) {
+                (Some(columns), _) => columns
+                    .iter()
+                    .map(|c| (c.name.as_str(), c.data_type.as_str()))
+                    .collect(),
+                (None, Some(view)) => view.rs.columns.iter().map(|c| (c.as_str(), "")).collect(),
+                (None, None) => Vec::new(),
+            },
+            auto: cx.auto_complete,
+        };
+        use bar_completion::Field;
+        for (r, ico, hint, text, salt, field) in [
+            (
+                left,
+                Ico::Filter,
+                where_hint,
+                where_text,
+                "where",
+                Field::Where,
+            ),
+            (
+                right,
+                Ico::Sort,
+                order_hint,
+                order_text,
+                "order",
+                Field::OrderBy,
+            ),
         ] {
+            let field_id = egui::Id::new((salt, id));
+            if sql && !running {
+                self.bar_completion.keys(ui, field_id, field, text, &source);
+            }
             icons::paint(
                 ui.painter(),
                 Rect::from_min_size(
@@ -2499,20 +2542,48 @@ impl Console {
                     .max_rect(edit_rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
-            let resp = child.add_enabled(
-                !(sql && running),
-                egui::TextEdit::singleline(text)
-                    .id(egui::Id::new((salt, id)))
-                    .hint_text(
-                        RichText::new(hint)
-                            .font(theme::mono(ui, 13.0))
-                            .color(p.muted),
+            // The colors of the SQL editor.
+            let clause = match field {
+                Field::Where => "SELECT * FROM t WHERE ",
+                Field::OrderBy => "SELECT * FROM t ORDER BY ",
+            };
+            let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _: f32| {
+                let font = theme::mono(ui, 13.0);
+                let job = if sql {
+                    sql::highlight_clause(
+                        clause,
+                        buf.as_str(),
+                        &source.columns,
+                        driver,
+                        p.dark,
+                        font,
                     )
-                    .font(theme::mono(&child, 13.0))
-                    .frame(egui::Frame::NONE)
-                    .background_color(egui::Color32::TRANSPARENT)
-                    .desired_width(edit_rect.width()),
-            );
+                } else {
+                    LayoutJob::simple_singleline(buf.as_str().into(), font, p.text)
+                };
+                ui.fonts_mut(|f| f.layout_job(job))
+            };
+            let output = child
+                .add_enabled_ui(!(sql && running), |ui| {
+                    egui::TextEdit::singleline(text)
+                        .id(field_id)
+                        .hint_text(
+                            RichText::new(hint)
+                                .font(theme::mono(ui, 13.0))
+                                .color(p.muted),
+                        )
+                        .font(theme::mono(ui, 13.0))
+                        .layouter(&mut layouter)
+                        .frame(egui::Frame::NONE)
+                        .background_color(egui::Color32::TRANSPARENT)
+                        .desired_width(edit_rect.width())
+                        .show(ui)
+                })
+                .inner;
+            if sql {
+                self.bar_completion.show(ui, &output, field, text, &source);
+            }
+            let resp = &output.response;
             if resp.has_focus() {
                 ui.painter()
                     .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, p.accent));
@@ -2781,19 +2852,9 @@ impl Console {
                     }
                 });
             }
-            let open_req = ui.input_mut(|i| {
-                let before = i.events.len();
-                i.events.retain(|e| {
-                    !matches!(e, Event::Key { key: Key::Space, pressed: true, modifiers, .. } if modifiers.ctrl)
-                });
-                // Some systems also emit the text " " with Ctrl held.
-                let removed = before != i.events.len();
-                if removed {
-                    i.events.retain(|e| !matches!(e, Event::Text(t) if t == " "));
-                }
-                removed
-            });
-            if open_req && let Some((_, c)) = self.cursor {
+            if take_ctrl_space(ui)
+                && let Some((_, c)) = self.cursor
+            {
                 self.open_completion(c, cx, false);
             }
         }
@@ -3095,8 +3156,8 @@ impl Console {
             self.refresh_completion(cx);
         }
         if let Some(anchor) = popup_anchor
-            && self.completion.is_some()
-            && self.completion_popup(ui, anchor)
+            && let Some(list) = self.completion.as_mut()
+            && completion_list(ui, egui::Id::new(("completion", self.id)), list, anchor)
         {
             self.accept_completion(ui.ctx(), cx.driver);
             ui.memory_mut(|m| m.request_focus(editor_id));
@@ -3109,97 +3170,6 @@ impl Console {
         if !ui.memory(|m| m.has_focus(editor_id)) && !over_popup {
             self.completion = None;
         }
-    }
-
-    /// Draws the popup; returns true if an item was clicked.
-    fn completion_popup(&mut self, ui: &Ui, anchor: egui::Pos2) -> bool {
-        let pal = palette(ui.visuals().dark_mode);
-        let Some(comp) = self.completion.as_mut() else {
-            return false;
-        };
-        let mut clicked = false;
-        egui::Area::new(egui::Id::new(("completion", self.id)))
-            .order(egui::Order::Foreground)
-            .fixed_pos(anchor)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style())
-                    .inner_margin(4)
-                    .show(ui, |ui| {
-                        ui.set_min_width(300.0);
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        // Without a minimum the list shrinks to the scroll area's default 64 px.
-                        let list_h = (comp.items.len() as f32 * 24.0).min(240.0);
-                        egui::ScrollArea::vertical()
-                            .min_scrolled_height(list_h)
-                            .max_height(240.0)
-                            .show(ui, |ui| {
-                                for (i, item) in comp.items.iter().enumerate() {
-                                    let sel = i == comp.selected;
-                                    let ico = match item.kind {
-                                        ItemKind::Keyword => None,
-                                        ItemKind::Table => Some(Ico::Table),
-                                        ItemKind::View => Some(Ico::View),
-                                        ItemKind::Column => Some(Ico::Column),
-                                        ItemKind::Schema => Some(Ico::Schema),
-                                    };
-                                    let (rect, resp) = ui.allocate_exact_size(
-                                        vec2(ui.available_width().max(300.0), 24.0),
-                                        Sense::click(),
-                                    );
-                                    if sel {
-                                        ui.painter().rect_filled(rect, 5.0, pal.selection);
-                                    } else if resp.hovered() {
-                                        ui.painter().rect_filled(rect, 5.0, pal.row_hover);
-                                    }
-                                    let cy = rect.center().y;
-                                    if let Some(ico) = ico {
-                                        icons::paint(
-                                            ui.painter(),
-                                            Rect::from_min_size(
-                                                pos2(rect.left() + 6.0, cy - 8.0),
-                                                egui::Vec2::splat(16.0),
-                                            ),
-                                            ico,
-                                            pal.icon,
-                                            &pal,
-                                            true,
-                                        );
-                                    }
-                                    let font = FontId::monospace(13.0);
-                                    let color = if item.kind == ItemKind::Keyword {
-                                        theme::syntax(pal.dark).keyword
-                                    } else {
-                                        pal.text
-                                    };
-                                    ui.painter().text(
-                                        pos2(rect.left() + 28.0, cy),
-                                        egui::Align2::LEFT_CENTER,
-                                        &item.text,
-                                        font,
-                                        color,
-                                    );
-                                    if !item.detail.is_empty() {
-                                        ui.painter().text(
-                                            pos2(rect.right() - 8.0, cy),
-                                            egui::Align2::RIGHT_CENTER,
-                                            &item.detail,
-                                            FontId::proportional(crate::ui::theme::ui_px(12.0)),
-                                            pal.muted,
-                                        );
-                                    }
-                                    if sel && comp.scroll_to_selected {
-                                        resp.scroll_to_me(None);
-                                    }
-                                    if resp.clicked() {
-                                        comp.selected = i;
-                                        clicked = true;
-                                    }
-                                }
-                            });
-                    });
-            });
-        comp.scroll_to_selected = false;
-        clicked
     }
 
     fn open_completion(&mut self, cursor: usize, cx: &ConsoleCtx<'_>, auto: bool) {
@@ -3301,6 +3271,119 @@ impl Console {
         self.set_cursor(ctx, new_pos, new_pos);
         self.hl_cache = None;
     }
+}
+
+/// Draws the completion list; returns true if an item was clicked.
+fn completion_list(ui: &Ui, id: egui::Id, comp: &mut Completion, anchor: egui::Pos2) -> bool {
+    let pal = palette(ui.visuals().dark_mode);
+    let mut clicked = false;
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(anchor)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style())
+                .inner_margin(4)
+                .show(ui, |ui| {
+                    ui.set_min_width(300.0);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    // Without a minimum the list shrinks to the scroll area's default 64 px.
+                    let list_h = (comp.items.len() as f32 * 24.0).min(240.0);
+                    egui::ScrollArea::vertical()
+                        .min_scrolled_height(list_h)
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            for (i, item) in comp.items.iter().enumerate() {
+                                let sel = i == comp.selected;
+                                let ico = match item.kind {
+                                    ItemKind::Keyword => None,
+                                    ItemKind::Table => Some(Ico::Table),
+                                    ItemKind::View => Some(Ico::View),
+                                    ItemKind::Column => Some(Ico::Column),
+                                    ItemKind::Schema => Some(Ico::Schema),
+                                    ItemKind::Function => Some(Ico::Function),
+                                };
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    vec2(ui.available_width().max(300.0), 24.0),
+                                    Sense::click(),
+                                );
+                                if sel {
+                                    ui.painter().rect_filled(rect, 5.0, pal.selection);
+                                } else if resp.hovered() {
+                                    ui.painter().rect_filled(rect, 5.0, pal.row_hover);
+                                }
+                                let cy = rect.center().y;
+                                if let Some(ico) = ico {
+                                    icons::paint(
+                                        ui.painter(),
+                                        Rect::from_min_size(
+                                            pos2(rect.left() + 6.0, cy - 8.0),
+                                            egui::Vec2::splat(16.0),
+                                        ),
+                                        ico,
+                                        pal.icon,
+                                        &pal,
+                                        true,
+                                    );
+                                }
+                                let font = FontId::monospace(13.0);
+                                let syntax = theme::syntax(pal.dark);
+                                let color = match item.kind {
+                                    ItemKind::Keyword => syntax.keyword,
+                                    ItemKind::Function => syntax.function,
+                                    ItemKind::Column => syntax.ident,
+                                    _ => pal.text,
+                                };
+                                // A theme's syntax colors are meant for the editor's background.
+                                let color = if sel && theme::contrast(color, pal.selection) < 3.5 {
+                                    pal.text
+                                } else {
+                                    color
+                                };
+                                ui.painter().text(
+                                    pos2(rect.left() + 28.0, cy),
+                                    egui::Align2::LEFT_CENTER,
+                                    &item.text,
+                                    font,
+                                    color,
+                                );
+                                if !item.detail.is_empty() {
+                                    ui.painter().text(
+                                        pos2(rect.right() - 8.0, cy),
+                                        egui::Align2::RIGHT_CENTER,
+                                        &item.detail,
+                                        FontId::proportional(crate::ui::theme::ui_px(12.0)),
+                                        pal.muted,
+                                    );
+                                }
+                                if sel && comp.scroll_to_selected {
+                                    resp.scroll_to_me(None);
+                                }
+                                if resp.clicked() {
+                                    comp.selected = i;
+                                    clicked = true;
+                                }
+                            }
+                        });
+                });
+        });
+    comp.scroll_to_selected = false;
+    clicked
+}
+
+/// Ctrl+Space, on every system.
+fn take_ctrl_space(ui: &Ui) -> bool {
+    ui.input_mut(|i| {
+        let before = i.events.len();
+        i.events.retain(|e| {
+            !matches!(e, Event::Key { key: Key::Space, pressed: true, modifiers, .. } if modifiers.ctrl)
+        });
+        // Some systems also emit the text " " with Ctrl held.
+        let removed = before != i.events.len();
+        if removed {
+            i.events.retain(|e| !matches!(e, Event::Text(t) if t == " "));
+        }
+        removed
+    })
 }
 
 /// Removes a key press with exactly these modifiers (⌘/Ctrl, ⌥, ⇧) from the frame's events.
@@ -4190,6 +4273,12 @@ mod tests {
         }));
         view.begin_edit(0, 1);
         console.results.push(view);
+        let columns = ["id", "note"].map(|name| ColumnInfo {
+            name: name.into(),
+            data_type: "text".into(),
+            nullable: true,
+            primary_key: name == "id",
+        });
         let mut first = true;
         let mut h = egui_kittest::Harness::builder()
             .with_size(vec2(1000.0, 500.0))
@@ -4206,7 +4295,7 @@ mod tests {
                         driver: Driver::Sqlite,
                         dark: false,
                         font_size: 14.0,
-                        columns: None,
+                        columns: Some(&columns),
                         auto_complete: true,
                     };
                     for action in state.console.show_table(ui, &cx) {
@@ -4287,6 +4376,95 @@ mod tests {
         assert_eq!(table(&h).1, Some(("id > 1".into(), String::new())));
         // The Enter did not start editing the selected cell.
         assert!(!h.state().console.results[0].is_editing());
+    }
+
+    #[test]
+    fn the_filter_bar_completes_columns_and_operators() {
+        let mut h = table_harness();
+        let column = h.state().console.results[0].rs.columns[1].clone();
+        let id = h.state().console.id;
+        h.ctx
+            .memory_mut(|m| m.request_focus(egui::Id::new(("where", id))));
+        h.run_steps(2);
+        let text = |h: &egui_kittest::Harness<'static, TableState>| {
+            let t = h.state().console.table.as_ref().unwrap();
+            t.filter_sort.bar.where_text.clone()
+        };
+        let typing = |h: &mut egui_kittest::Harness<'static, TableState>, text: &str| {
+            for c in text.chars() {
+                h.input_mut().events.push(Event::Text(c.into()));
+                h.run_steps(2);
+            }
+        };
+        typing(&mut h, &column[..2]);
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        assert_eq!(text(&h), column);
+        assert_eq!(h.state().filters, 0, "Enter took the completion");
+        typing(&mut h, " lik");
+        h.key_press(Key::Tab);
+        h.run_steps(2);
+        assert_eq!(text(&h), format!("{column} LIKE"));
+        // Esc closes the list and keeps the draft; the field stays focused.
+        typing(&mut h, " l");
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert_eq!(text(&h), format!("{column} LIKE l"));
+        typing(&mut h, "ow");
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        assert_eq!(text(&h), format!("{column} LIKE LOWER()"));
+        // The caret is between the parentheses, and without a list Enter applies.
+        typing(&mut h, "'x'");
+        assert_eq!(text(&h), format!("{column} LIKE LOWER('x')"));
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        assert_eq!(h.state().filters, 1);
+    }
+
+    #[test]
+    fn a_cell_menu_filters_the_table() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = table_harness();
+        h.state_mut().console.discard_edits();
+        h.run_steps(2);
+        let menu = |h: &mut egui_kittest::Harness<'static, TableState>| {
+            fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                    egui::Shape::Text(t) if t.galley.text() == text => {
+                        Some(t.pos + t.galley.size() / 2.0)
+                    }
+                    _ => None,
+                }
+            }
+            let shapes = &h.output().shapes;
+            let cell = shapes
+                .iter()
+                .find_map(|s| find(&s.shape, "First note"))
+                .unwrap();
+            for pressed in [true, false] {
+                h.event(Event::PointerMoved(cell));
+                h.event(Event::PointerButton {
+                    pos: cell,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+                h.run_steps(1);
+            }
+            h.run_steps(3);
+            h.get_by_label_contains("Filter by").click();
+            h.run_steps(3);
+        };
+        menu(&mut h);
+        let column = h.state().console.results[0].rs.columns[1].clone();
+        h.get_by_label(&format!("{column} IS NOT NULL")).click();
+        h.run_steps(3);
+        let filter = &h.state().console.table.as_ref().unwrap().filter_sort;
+        assert_eq!(filter.bar.where_text, "(\"note\" IS NOT NULL)");
+        assert!(filter.pending.is_some());
+        assert_eq!(h.state().filters, 1);
     }
 
     /// #85: a right click inside the selection keeps it, and the menu cuts it.

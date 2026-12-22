@@ -102,6 +102,16 @@ impl Condition {
             second: String::new(),
         }
     }
+
+    /// A comparison of `column` with one value.
+    pub fn comparing(column: String, operator: Operator, value: String) -> Self {
+        Self {
+            operator,
+            value,
+            ..Self::new(column)
+        }
+    }
+
     fn sql(&self, driver: Driver, columns: &[ColumnInfo]) -> Result<Option<String>, &'static str> {
         if !self.enabled {
             return Ok(None);
@@ -465,6 +475,57 @@ impl FilterSort {
         true
     }
 
+    /// Narrows the bar's filter with one more condition and leaves it pending. The builder gets
+    /// it as a row of its own while it still says the same as the bar.
+    pub fn add_condition(
+        &mut self,
+        driver: Driver,
+        columns: &[ColumnInfo],
+        condition: Condition,
+    ) -> bool {
+        let predicate = match condition.sql(driver, columns) {
+            Ok(sql) => sql.unwrap_or_default(),
+            Err(error) => {
+                self.bar.error = Some(error.into());
+                return false;
+            }
+        };
+        let current = self.bar.where_text.trim().to_owned();
+        let builder = !self.text_mode
+            && self
+                .builder_sql(driver, columns)
+                .is_ok_and(|(filter, _)| filter == current);
+        if builder {
+            // AND binds tighter than OR: the conditions so far go into a group.
+            if self
+                .filter
+                .children
+                .iter()
+                .any(|row| row.connector == Connector::Or)
+            {
+                let group = std::mem::take(&mut self.filter);
+                self.filter.children.push(Node::Group(group).into());
+            }
+            self.filter.children.push(Node::Condition(condition).into());
+            if let Ok((filter, _)) = self.builder_sql(driver, columns) {
+                self.bar.where_text = filter;
+            }
+        } else if current.is_empty() {
+            self.bar.where_text = predicate;
+        } else {
+            // The new condition goes first: a comment at the end of the text can't swallow it.
+            let or = current
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| word.eq_ignore_ascii_case("or"));
+            self.bar.where_text = if or || current.contains("||") {
+                format!("{predicate} AND ({current})")
+            } else {
+                format!("{predicate} AND {current}")
+            };
+        }
+        self.apply_bar(driver, columns)
+    }
+
     pub fn sql(
         &self,
         driver: Driver,
@@ -770,6 +831,52 @@ mod tests {
         assert!(f.bar.error.is_none() && f.text_mode);
         assert_eq!(f.where_text, "note = 'a;b'");
         assert_eq!(f.pending, Some(("note = 'a;b'".into(), "id DESC".into())));
+    }
+
+    #[test]
+    fn a_cell_condition_narrows_the_filter() {
+        let columns = ["id", "status"].map(|name| ColumnInfo {
+            name: name.into(),
+            data_type: "text".into(),
+            nullable: true,
+            primary_key: false,
+        });
+        let driver = Driver::MariaDb;
+        let paid = || Condition::comparing("status".into(), Operator::Equal, "pa'id".into());
+        // Rows of the builder, which keeps showing them.
+        let mut f = FilterSort::default();
+        assert!(f.add_condition(driver, &columns, paid()));
+        assert_eq!(f.bar.where_text, "(`status` = 'pa''id')");
+        let null = Condition::comparing("id".into(), Operator::Null, String::new());
+        assert!(f.add_condition(driver, &columns, null.clone()));
+        assert_eq!(f.bar.where_text, "(`status` = 'pa''id' AND `id` IS NULL)");
+        assert!(!f.text_mode && f.filter.children.len() == 2);
+        assert_eq!(f.pending.as_ref().unwrap().0, f.bar.where_text);
+        // An OR stays together.
+        f.filter.children[0].connector = Connector::Or;
+        let (filter, _) = f.builder_sql(driver, &columns).unwrap();
+        f.sync_bar(&filter, "");
+        assert!(f.add_condition(driver, &columns, paid()));
+        assert_eq!(
+            f.bar.where_text,
+            "((`status` = 'pa''id' OR `id` IS NULL) AND `status` = 'pa''id')"
+        );
+        // Text written by hand is kept, also when it isn't applied yet.
+        for (text, expected) in [
+            ("id > 1", "`id` IS NULL AND id > 1"),
+            ("id > 1 or id < 0", "`id` IS NULL AND (id > 1 or id < 0)"),
+            ("order_id = 1", "`id` IS NULL AND order_id = 1"),
+        ] {
+            f.bar.where_text = text.into();
+            assert!(f.add_condition(driver, &columns, null.clone()));
+            assert_eq!(f.bar.where_text, expected);
+            assert!(f.text_mode);
+        }
+        // A column the table doesn't have changes nothing.
+        let other = Condition::comparing("x".into(), Operator::Null, String::new());
+        f.pending = None;
+        assert!(!f.add_condition(driver, &columns, other));
+        assert!(f.bar.error.is_some() && f.pending.is_none());
     }
 
     #[test]

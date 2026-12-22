@@ -257,6 +257,7 @@
     "1 row affected": "1 行が影響を受けました",
     "{n} rows affected": "{n} 行が影響を受けました",
     "Export to {format}": "{format} にエクスポート",
+    "Filter by": "この値で絞り込む",
     "Filter by values": "値で絞り込む",
     "{name}\nClick to sort": "{name}\nクリックしてソート",
     "Read-only cell": "読み取り専用のセル",

@@ -74,6 +74,8 @@ pub struct Palette {
     pub grid: Color32,
     /// Table header background.
     pub header_bg: Color32,
+    /// Behind the text a search found (SearchMatch.startBackground).
+    pub search_match: Color32,
     /// Popup.background.
     pub popup_bg: Color32,
     /// Popup.borderColor.
@@ -139,6 +141,7 @@ pub const LIGHT: Palette = Palette {
     separator: hex(0xDDDFE4),
     grid: hex(0xE9EAEE),
     header_bg: hex(0xF7F8F9),
+    search_match: hex(0xFFEB99),
     popup_bg: hex(0xFFFFFF),
     popup_border: hex(0xD1D3D9),
     stripe_selected: hex(0xDDDFE4),
@@ -192,6 +195,7 @@ pub const DARK: Palette = Palette {
     separator: hex(0x393B40),
     grid: hex(0x2B2D31),
     header_bg: hex(0x212326),
+    search_match: hex(0x6A5A2C),
     popup_bg: hex(0x26282C),
     popup_border: hex(0x33353B),
     stripe_selected: hex(0x40434A),

@@ -257,6 +257,7 @@
     "1 row affected": "Zmieniono 1 wiersz",
     "{n} rows affected": "Zmienione wiersze: {n}",
     "Export to {format}": "Eksportuj do {format}",
+    "Filter by": "Filtruj według",
     "Filter by values": "Filtruj według wartości",
     "{name}\nClick to sort": "{name}\nKliknij, aby sortować",
     "Read-only cell": "Komórka tylko do odczytu",

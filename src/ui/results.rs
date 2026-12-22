@@ -4,6 +4,7 @@
 use crate::db::{Cell, ColumnInfo, ResultSet};
 use crate::i18n::{tr, trf};
 use crate::ui::editing::{EditState, EditTarget, RowRef};
+use crate::ui::filter_sort::{Condition, Operator};
 use crate::ui::icons::{self, Ico};
 use crate::ui::theme::{self, pal};
 use egui::text::{CCursor, CCursorRange};
@@ -196,6 +197,8 @@ pub struct ResultView {
     /// An explain plan the result holds, shown as a tree unless `plan_as_text`.
     plan: Option<crate::db::plan::PlanNode>,
     plan_as_text: bool,
+    /// The rows are a table's, so a cell can narrow its filter (cell menu).
+    pub filterable: bool,
 }
 
 impl ResultView {
@@ -438,6 +441,7 @@ impl ResultView {
         Self {
             plan,
             plan_as_text: false,
+            filterable: false,
             cell_editor: None,
             rs,
             title,
@@ -1546,6 +1550,7 @@ enum GridAction {
     ViewValue(usize, usize, egui::Pos2),
     Copy(String),
     Jump(crate::ui::fk_nav::Jump),
+    FilterBy(Condition),
 }
 
 #[derive(Default)]
@@ -1554,6 +1559,45 @@ pub struct GridResponse {
     pub submit: bool,
     /// A foreign-key navigation for the app.
     pub jump: Option<crate::ui::fk_nav::Jump>,
+    /// A condition to add to the table's filter.
+    pub filter: Option<Condition>,
+}
+
+/// "Filter by" of a cell's menu.
+fn filter_by_menu(ui: &mut Ui, column: &str, value: &Cell) -> Option<Condition> {
+    let mut picked = None;
+    ui.menu_button(tr("Filter by"), |ui| {
+        crate::ui::theme::menu(ui);
+        let text = value.as_deref().unwrap_or_default();
+        // A long or many-line value would stretch the menu.
+        let mut short: String = text.chars().take(32).collect();
+        if short.len() < text.len() {
+            short.push('…');
+        }
+        let short = short.replace(['\n', '\r'], " ");
+        let whole = value.is_some() && !crate::edit::is_lossy_display(value);
+        for (operator, label, enabled) in [
+            (Operator::Equal, format!("{column} = {short}"), whole),
+            (Operator::NotEqual, format!("{column} <> {short}"), whole),
+            (
+                Operator::Contains,
+                format!("{column} LIKE %{short}%"),
+                whole && !text.is_empty(),
+            ),
+            (Operator::Null, format!("{column} IS NULL"), true),
+            (Operator::NotNull, format!("{column} IS NOT NULL"), true),
+        ] {
+            if enabled && ui.button(label).clicked() {
+                let value = match operator {
+                    Operator::Null | Operator::NotNull => String::new(),
+                    _ => text.to_owned(),
+                };
+                picked = Some(Condition::comparing(column.to_owned(), operator, value));
+                ui.close();
+            }
+        }
+    });
+    picked
 }
 
 /// Draws a result set as a DataGrip-style data grid. `columns_info` marks primary keys in
@@ -1596,6 +1640,7 @@ pub fn show_result(
 
     let mut actions: Vec<GridAction> = Vec::new();
     let mut jump = None;
+    let mut filter = None;
     let links = view.links.clone();
     let previous_row = view.selected_row();
     if ui.is_enabled()
@@ -2466,6 +2511,13 @@ pub fn show_result(
                                         ui.close();
                                     }
                                 }
+                                if view.filterable
+                                    && let (Some(column), Some(value)) =
+                                        (view.rs.columns.get(c), &value)
+                                    && let Some(condition) = filter_by_menu(ui, column, value)
+                                {
+                                    actions.push(GridAction::FilterBy(condition));
+                                }
                                 if ui.button(tr("Copy value")).clicked() {
                                     actions.push(GridAction::Copy(
                                         value.clone().flatten().unwrap_or_default(),
@@ -2675,6 +2727,7 @@ pub fn show_result(
                 }
             }
             GridAction::Copy(t) => ui.ctx().copy_text(t),
+            GridAction::FilterBy(condition) => filter = Some(condition),
             GridAction::Jump(j) => jump = Some(j),
         }
     }
@@ -2720,6 +2773,7 @@ pub fn show_result(
     }
     GridResponse {
         error,
+        filter,
         submit: save_on_row_change && view.row_change_needs_save(previous_row),
         jump,
     }

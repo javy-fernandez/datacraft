@@ -468,6 +468,11 @@ impl CustomTheme {
             "Menu.background",
         ])
         .map_or(mix(bg, text, 0.04), behind);
+        p.search_match = opaque(&["SearchMatch.startBackground", "SearchMatch.endBackground"])
+            .map(behind)
+            // It must stand out on a plain row and on the selected one.
+            .filter(|c| contrast(*c, bg) >= 1.25 && contrast(*c, p.selection) >= 1.25)
+            .unwrap_or_else(|| behind(mix(bg, p.warn, 0.6)));
         p.popup_border = opaque(&["Popup.borderColor"])
             .filter(|c| contrast(*c, p.popup_bg) >= 1.1)
             .unwrap_or(mix(bg, text, 0.18));

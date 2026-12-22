@@ -257,6 +257,7 @@
     "1 row affected": "影响 1 行",
     "{n} rows affected": "影响 {n} 行",
     "Export to {format}": "导出为 {format}",
+    "Filter by": "按此值筛选",
     "Filter by values": "按值筛选",
     "{name}\nClick to sort": "{name}\n点击排序",
     "Read-only cell": "只读单元格",

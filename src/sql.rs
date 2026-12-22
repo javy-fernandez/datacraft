@@ -586,6 +586,46 @@ pub fn highlight_for(
     highlight_dialect(text, Dialect::for_driver(driver), dark_mode, font)
 }
 
+/// Highlights the part of a statement that follows `before`, for fields that hold one clause.
+/// `columns` are the names and types of the table's columns.
+pub fn highlight_clause(
+    before: &str,
+    text: &str,
+    columns: &[(&str, &str)],
+    driver: Driver,
+    dark_mode: bool,
+    font: egui::FontId,
+) -> LayoutJob {
+    let whole = highlight_for(&format!("{before}{text}"), driver, dark_mode, font);
+    let palette = crate::ui::theme::syntax(dark_mode);
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    job.break_on_newline = false;
+    for section in whole.sections {
+        let (start, end) = (section.byte_range.start.0, section.byte_range.end.0);
+        if end > before.len() {
+            let part = &whole.text[start.max(before.len())..end];
+            if section.format.color != palette.text {
+                job.append(part, 0.0, section.format);
+                continue;
+            }
+            let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+            let mut rest = part;
+            while let Some(first) = rest.chars().next() {
+                let len = rest.find(|c| word(c) != word(first)).unwrap_or(rest.len());
+                let (piece, tail) = rest.split_at(len);
+                let mut format = section.format.clone();
+                if columns.iter().any(|(c, _)| c.eq_ignore_ascii_case(piece)) {
+                    format.color = palette.ident;
+                }
+                job.append(piece, 0.0, format);
+                rest = tail;
+            }
+        }
+    }
+    job
+}
+
 fn highlight_dialect(
     text: &str,
     dialect: Dialect,
@@ -2467,6 +2507,34 @@ mod tests {
             .iter()
             .map(|sec| &job.text[sec.byte_range.start.0..sec.byte_range.end.0])
             .collect()
+    }
+
+    #[test]
+    fn a_clause_has_the_colors_of_the_whole_statement() {
+        let text = "status = 'paid' AND LOWER(note) = 'ț";
+        let job = highlight_clause(
+            "SELECT * FROM t WHERE ",
+            text,
+            &[("status", "text")],
+            Driver::MariaDb,
+            true,
+            egui::FontId::monospace(13.0),
+        );
+        assert_eq!(job.text, text);
+        let palette = crate::ui::theme::syntax(true);
+        for (word, color) in [
+            ("status", palette.ident),
+            ("'paid'", palette.string),
+            ("AND", palette.keyword),
+            ("LOWER", palette.function),
+        ] {
+            let at = text.find(word).unwrap();
+            let section = job
+                .sections
+                .iter()
+                .find(|s| (s.byte_range.start.0..s.byte_range.end.0).contains(&at));
+            assert_eq!(section.unwrap().format.color, color, "{word}");
+        }
     }
 
     #[test]
