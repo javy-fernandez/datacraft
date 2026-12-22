@@ -2279,6 +2279,9 @@ fn routine_row(
     if resp.double_clicked() {
         actions.push(ExplorerAction::EditRoutine(rref.clone()));
     }
+    if resp.middle_clicked() {
+        actions.push(ExplorerAction::RoutineDdl(rref.clone()));
+    }
     resp.context_menu(|ui| {
         crate::ui::theme::menu(ui);
         if ui.button(tr("Execute…")).clicked() {
@@ -2358,6 +2361,10 @@ fn table_rows(
         actions.push(ExplorerAction::OpenTable(tref.clone()));
     } else if row.toggled {
         toggle(state, &tkey, open);
+    }
+    if row.resp.middle_clicked() && crate::ui::table_menu::has_ddl(table_context.driver) {
+        state.selected_table = Some(tref.clone());
+        actions.push(ExplorerAction::GenerateDdl(tref.clone()));
     }
     row.resp.context_menu(|ui| {
         crate::ui::theme::menu(ui);
@@ -2900,7 +2907,11 @@ mod tests {
             current: true,
             schemas: Some(vec![SchemaInfo {
                 name: "public".into(),
-                tables: Vec::new(),
+                tables: vec![TableInfo {
+                    name: "orders".into(),
+                    kind: ObjectKind::Table,
+                    columns: Vec::new(),
+                }],
             }]),
         });
         let routine = |name: &str, kind| RoutineInfo {
@@ -2942,6 +2953,8 @@ mod tests {
                                 format!("execute {}({})", r.name, r.signature)
                             }
                             ExplorerAction::EditRoutine(r) => format!("edit {}", r.name),
+                            ExplorerAction::RoutineDdl(r) => format!("ddl {}", r.name),
+                            ExplorerAction::GenerateDdl(t) => format!("ddl {}", t.table),
                             ExplorerAction::DropRoutine(r) => {
                                 format!("drop {:?} {}", r.kind, r.name)
                             }
@@ -3004,6 +3017,17 @@ mod tests {
                 "edit add_tax"
             ]
         );
+
+        // A middle click opens the DDL without the menu.
+        h.state_mut().1.clear();
+        h.state_mut().0.expanded.insert("g:1:shop:public:t".into());
+        h.run_steps(2);
+        for name in ["add_tax", "orders"] {
+            h.get_by_label(name)
+                .click_button(egui::PointerButton::Middle);
+            h.run_steps(2);
+        }
+        assert_eq!(h.state().1, ["ddl add_tax", "ddl orders"]);
 
         // Filtering by name finds routines too.
         h.state_mut().0.expanded.clear();

@@ -1523,10 +1523,10 @@ impl Console {
         }
         self.table_toolbar(ui, cx, &mut actions);
         hline(ui);
-        if cx.driver.is_nosql() {
-            self.filter_row(ui, cx.driver, &mut actions);
-            hline(ui);
-        } else if let Some(t) = &mut self.table
+        self.filter_row(ui, cx, &mut actions);
+        hline(ui);
+        if !cx.driver.is_nosql()
+            && let Some(t) = &mut self.table
             && t.view.filter_sort
         {
             if ui
@@ -2436,10 +2436,17 @@ impl Console {
             });
     }
 
-    /// "WHERE | ORDER BY" row of the data editor.
-    fn filter_row(&mut self, ui: &mut Ui, driver: Driver, actions: &mut Vec<ConsoleAction>) {
+    /// "WHERE | ORDER BY" row of the data editor: Enter applies it. SQL engines edit a draft of
+    /// the applied filter, so Esc restores it and pending edits ask before the reload.
+    fn filter_row(&mut self, ui: &mut Ui, cx: &ConsoleCtx<'_>, actions: &mut Vec<ConsoleAction>) {
         let p = pal(ui);
+        let driver = cx.driver;
+        let running = self.running;
         let Some(t) = self.table.as_mut() else { return };
+        let sql = !driver.is_nosql();
+        if sql {
+            t.filter_sort.sync_bar(&t.where_clause, &t.order_by);
+        }
         let id = self.id;
         let h = 32.0;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
@@ -2461,9 +2468,16 @@ impl Console {
             Driver::Prometheus => ("job=\"node\"", "5m"),
             _ => ("WHERE", "ORDER BY"),
         };
+        let (where_text, order_text) = if sql {
+            let bar = &mut t.filter_sort.bar;
+            (&mut bar.where_text, &mut bar.order_text)
+        } else {
+            (&mut t.where_clause, &mut t.order_by)
+        };
+        let mut revert = false;
         for (r, ico, hint, text, salt) in [
-            (left, Ico::Filter, where_hint, &mut t.where_clause, "where"),
-            (right, Ico::Sort, order_hint, &mut t.order_by, "order"),
+            (left, Ico::Filter, where_hint, where_text, "where"),
+            (right, Ico::Sort, order_hint, order_text, "order"),
         ] {
             icons::paint(
                 ui.painter(),
@@ -2485,7 +2499,8 @@ impl Console {
                     .max_rect(edit_rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
-            let resp = child.add(
+            let resp = child.add_enabled(
+                !(sql && running),
                 egui::TextEdit::singleline(text)
                     .id(egui::Id::new((salt, id)))
                     .hint_text(
@@ -2502,12 +2517,29 @@ impl Console {
                 ui.painter()
                     .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, p.accent));
             }
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                submit = true;
+            // Consumed: the grid below would start or discard an edit with them.
+            if resp.lost_focus() {
+                submit |= ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                revert |= sql && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             }
         }
-        if submit {
-            actions.push(ConsoleAction::Reload);
+        if revert {
+            t.filter_sort.revert_bar();
+        }
+        if !sql {
+            if submit {
+                actions.push(ConsoleAction::Reload);
+            }
+            return;
+        }
+        if submit && t.filter_sort.apply_bar(driver, cx.columns.unwrap_or(&[])) {
+            actions.push(ConsoleAction::ApplyFilter);
+        }
+        if let Some(error) = &t.filter_sort.bar.error {
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                ui.colored_label(p.error, error);
+            });
         }
     }
 
@@ -3024,12 +3056,14 @@ impl Console {
                             ui.separator();
                             editor_menu(ui, busy, crate::db::plan::explain_statement("x", driver, true).is_some(), has_selection, cmds);
                         });
-                        if output.response.clicked() && ui.input(|i| i.modifiers.command) {
-                            if let Some(pointer) = output.response.interact_pointer_pos() {
-                                let caret = output.galley.cursor_from_pos(pointer - output.galley_pos);
-                                new_cursor = Some((caret.index.0, caret.index.0, caret));
-                                cmds.push(EditCmd::Navigate(navigation::Command::Declaration));
-                            }
+                        // ⌘-click or middle click: the DDL of the name under the pointer.
+                        if (output.response.middle_clicked()
+                            || output.response.clicked() && ui.input(|i| i.modifiers.command))
+                            && let Some(pointer) = output.response.interact_pointer_pos()
+                        {
+                            let caret = output.galley.cursor_from_pos(pointer - output.galley_pos);
+                            new_cursor = Some((caret.index.0, caret.index.0, caret));
+                            cmds.push(EditCmd::Navigate(navigation::Command::Declaration));
                         }
                     });
                 });
@@ -4129,6 +4163,7 @@ mod tests {
     struct TableState {
         console: Console,
         submits: usize,
+        filters: usize,
     }
 
     fn table_harness() -> egui_kittest::Harness<'static, TableState> {
@@ -4175,14 +4210,17 @@ mod tests {
                         auto_complete: true,
                     };
                     for action in state.console.show_table(ui, &cx) {
-                        if let ConsoleAction::Submit(0) = action {
-                            state.submits += 1;
+                        match action {
+                            ConsoleAction::Submit(0) => state.submits += 1,
+                            ConsoleAction::ApplyFilter => state.filters += 1,
+                            _ => {}
                         }
                     }
                 },
                 TableState {
                     console,
                     submits: 0,
+                    filters: 0,
                 },
             );
         h.run_steps(3);
@@ -4203,6 +4241,52 @@ mod tests {
         assert!(h.query_by_label("InnoDB").is_some());
         assert!(h.query_by_label("Collation").is_none());
         assert!(h.query_by_label("—").is_none());
+    }
+
+    #[test]
+    fn the_filter_bar_applies_with_enter_and_escape_restores_it() {
+        let mut h = table_harness();
+        {
+            let view = &mut h.state_mut().console.results[0];
+            view.finish_inline_edit();
+            view.edit.as_mut().unwrap().state.set_value(
+                &view.rs,
+                crate::ui::editing::RowRef::Existing(0),
+                1,
+                Some("Pending".into()),
+            );
+        }
+        let focus = |h: &mut egui_kittest::Harness<'static, TableState>| {
+            let id = h.state().console.id;
+            h.ctx
+                .memory_mut(|m| m.request_focus(egui::Id::new(("where", id))));
+            h.run_steps(2);
+        };
+        focus(&mut h);
+        h.input_mut().events.push(Event::Text("id > 1".into()));
+        h.run_steps(2);
+        let table = |h: &egui_kittest::Harness<'static, TableState>| {
+            let t = h.state().console.table.as_ref().unwrap();
+            (
+                t.filter_sort.bar.where_text.clone(),
+                t.filter_sort.pending.clone(),
+            )
+        };
+        assert_eq!(table(&h), ("id > 1".into(), None));
+        // Esc drops the draft, not the row's pending changes.
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert_eq!(table(&h), (String::new(), None));
+        assert!(h.state().console.has_pending_edits());
+        focus(&mut h);
+        h.input_mut().events.push(Event::Text("id > 1".into()));
+        h.run_steps(1);
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        assert_eq!(h.state().filters, 1);
+        assert_eq!(table(&h).1, Some(("id > 1".into(), String::new())));
+        // The Enter did not start editing the selected cell.
+        assert!(!h.state().console.results[0].is_editing());
     }
 
     /// #85: a right click inside the selection keeps it, and the menu cuts it.

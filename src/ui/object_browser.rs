@@ -1092,6 +1092,15 @@ impl ObjectBrowser {
                 )),
             }
         }
+        if response.middle_clicked()
+            && let ItemKey::Table(table) = &item.key
+            && crate::ui::table_menu::has_ddl(table_context.driver)
+        {
+            self.select_item(&item.key, keys, egui::Modifiers::NONE, actions);
+            actions.push(BrowserAction::Explorer(ExplorerAction::GenerateDdl(
+                table.clone(),
+            )));
+        }
         if response.drag_started_by(egui::PointerButton::Primary)
             && matches!(item.key, ItemKey::Table(_))
         {
@@ -1459,8 +1468,13 @@ impl ObjectBrowser {
             toggle_sort(&mut self.routine_sort, column);
         }
         for (routine, reference, response) in responses {
-            if response.clicked() || response.secondary_clicked() {
+            if response.clicked() || response.secondary_clicked() || response.middle_clicked() {
                 self.selected_routine = Some(reference.clone());
+            }
+            if response.middle_clicked() {
+                actions.push(BrowserAction::Explorer(ExplorerAction::RoutineDdl(
+                    reference.clone(),
+                )));
             }
             if response.double_clicked() {
                 actions.push(BrowserAction::Explorer(ExplorerAction::EditRoutine(
@@ -2037,6 +2051,7 @@ mod tests {
         connections: Vec<ConnState>,
         opened: Option<TableRef>,
         truncated: Option<TableRef>,
+        ddl: Vec<String>,
     }
 
     fn harness(layout: ObjectLayout, dark: bool) -> egui_kittest::Harness<'static, State> {
@@ -2092,6 +2107,12 @@ mod tests {
                             BrowserAction::Explorer(ExplorerAction::TruncateTable(table)) => {
                                 state.truncated = Some(table)
                             }
+                            BrowserAction::Explorer(ExplorerAction::GenerateDdl(table)) => {
+                                state.ddl.push(table.table)
+                            }
+                            BrowserAction::Explorer(ExplorerAction::RoutineDdl(routine)) => {
+                                state.ddl.push(routine.name)
+                            }
                             _ => {}
                         }
                     }
@@ -2101,6 +2122,7 @@ mod tests {
                     connections: vec![connection()],
                     opened: None,
                     truncated: None,
+                    ddl: Vec::new(),
                 },
             );
         h.run_steps(3);
@@ -2159,6 +2181,23 @@ mod tests {
         h.query_all_by_label("Information").next().unwrap().click();
         h.run();
         assert!(h.query_by_label(hint).is_some());
+    }
+
+    #[test]
+    fn middle_click_opens_the_ddl() {
+        for layout in [ObjectLayout::List, ObjectLayout::Grid] {
+            let mut h = harness(layout, true);
+            h.get_by_label("orders")
+                .click_button(egui::PointerButton::Middle);
+            h.run_steps(2);
+            assert_eq!(h.state().ddl, ["orders"]);
+            assert!(h.state().opened.is_none());
+            let mut h = routine_harness(layout);
+            h.get_by_label("archive()")
+                .click_button(egui::PointerButton::Middle);
+            h.run_steps(2);
+            assert_eq!(h.state().ddl, ["archive"]);
+        }
     }
 
     #[test]

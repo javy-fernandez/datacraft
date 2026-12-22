@@ -11,6 +11,11 @@ pub struct TableContext {
     pub read_only: bool,
 }
 
+/// Engines whose tables have a "Show DDL" (also on a middle click of the table).
+pub fn has_ddl(driver: Driver) -> bool {
+    !driver.is_nosql() || driver == Driver::Kusto
+}
+
 pub fn show(
     ui: &mut egui::Ui,
     tables: &[TableRef],
@@ -181,7 +186,7 @@ pub fn show(
             ExplorerAction::GenerateInsert(t.clone())
         });
     }
-    if sql || cx.driver == Driver::Kusto {
+    if has_ddl(cx.driver) {
         button!(single, "Show DDL", &|t: &TableRef| {
             ExplorerAction::GenerateDdl(t.clone())
         });

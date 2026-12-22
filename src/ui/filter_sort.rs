@@ -398,28 +398,80 @@ pub struct FilterSort {
     pub where_text: String,
     pub order_text: String,
     pub pending: Option<(String, String)>,
+    pub bar: FilterBar,
     error: Option<String>,
 }
 
+/// The WHERE / ORDER BY row above the grid: a draft of the filter the table is showing.
+#[derive(Clone, Default)]
+pub struct FilterBar {
+    pub where_text: String,
+    pub order_text: String,
+    /// The table's filter when the draft was last taken from it.
+    applied: (String, String),
+    pub error: Option<String>,
+}
+
+/// `text` can't end the query it is put into or start another statement.
+fn check_expression(
+    driver: Driver,
+    where_text: &str,
+    order_text: &str,
+) -> Result<(), &'static str> {
+    for (keyword, text) in [("WHERE", where_text), ("ORDER BY", order_text)] {
+        if !text.trim().is_empty()
+            && crate::sql::split_statements(
+                &format!("SELECT * FROM dc_filter {keyword} {text}"),
+                driver,
+            )
+            .len()
+                != 1
+        {
+            return Err(tr("Filter text must be a single SQL expression"));
+        }
+    }
+    Ok(())
+}
+
 impl FilterSort {
+    /// Shows the table's filter in the bar when something else changed it (the builder, a
+    /// foreign-key jump), keeping what is being typed otherwise.
+    pub fn sync_bar(&mut self, where_clause: &str, order_by: &str) {
+        if self.bar.applied.0 != where_clause || self.bar.applied.1 != order_by {
+            self.bar.applied = (where_clause.into(), order_by.into());
+            self.revert_bar();
+        }
+    }
+
+    pub fn revert_bar(&mut self) {
+        (self.bar.where_text, self.bar.order_text) = self.bar.applied.clone();
+        self.bar.error = None;
+    }
+
+    /// Leaves the bar's text pending, to be applied. The Filter & Sort panel follows it: it
+    /// stays on Builder while its conditions still say the same, else it shows the text.
+    pub fn apply_bar(&mut self, driver: Driver, columns: &[ColumnInfo]) -> bool {
+        let sql = (self.bar.where_text.clone(), self.bar.order_text.clone());
+        if let Err(error) = check_expression(driver, &sql.0, &sql.1) {
+            self.bar.error = Some(error.into());
+            return false;
+        }
+        self.bar.error = None;
+        if self.text_mode || self.builder_sql(driver, columns).as_ref() != Ok(&sql) {
+            self.text_mode = true;
+            (self.where_text, self.order_text) = sql.clone();
+        }
+        self.pending = Some(sql);
+        true
+    }
+
     pub fn sql(
         &self,
         driver: Driver,
         columns: &[ColumnInfo],
     ) -> Result<(String, String), &'static str> {
         if self.text_mode {
-            for (keyword, text) in [("WHERE", &self.where_text), ("ORDER BY", &self.order_text)] {
-                if !text.trim().is_empty()
-                    && crate::sql::split_statements(
-                        &format!("SELECT * FROM dc_filter {keyword} {text}"),
-                        driver,
-                    )
-                    .len()
-                        != 1
-                {
-                    return Err(tr("Filter text must be a single SQL expression"));
-                }
-            }
+            check_expression(driver, &self.where_text, &self.order_text)?;
             return Ok((self.where_text.clone(), self.order_text.clone()));
         }
         self.builder_sql(driver, columns)
@@ -690,6 +742,56 @@ mod tests {
             ..Default::default()
         };
         assert!(raw.sql(Driver::Sqlite, &columns).is_err());
+    }
+
+    #[test]
+    fn the_bar_follows_the_table_and_keeps_a_draft() {
+        let columns = [ColumnInfo {
+            name: "id".into(),
+            data_type: "int".into(),
+            nullable: false,
+            primary_key: true,
+        }];
+        let mut f = FilterSort::default();
+        f.sync_bar("id > 1", "id DESC");
+        assert_eq!(f.bar.where_text, "id > 1");
+        // Typing survives the next frames; Esc restores what is applied.
+        f.bar.where_text = "id > 2".into();
+        f.sync_bar("id > 1", "id DESC");
+        assert_eq!(f.bar.where_text, "id > 2");
+        f.revert_bar();
+        assert_eq!(f.bar.where_text, "id > 1");
+        // Another statement is refused, semicolons inside a string are not.
+        f.bar.where_text = "1=1; DROP TABLE t".into();
+        assert!(!f.apply_bar(Driver::MariaDb, &columns));
+        assert!(f.bar.error.is_some() && f.pending.is_none());
+        f.bar.where_text = "note = 'a;b'".into();
+        assert!(f.apply_bar(Driver::MariaDb, &columns));
+        assert!(f.bar.error.is_none() && f.text_mode);
+        assert_eq!(f.where_text, "note = 'a;b'");
+        assert_eq!(f.pending, Some(("note = 'a;b'".into(), "id DESC".into())));
+    }
+
+    #[test]
+    fn an_unchanged_bar_keeps_the_builder() {
+        let columns = [ColumnInfo {
+            name: "id".into(),
+            data_type: "int".into(),
+            nullable: false,
+            primary_key: true,
+        }];
+        let mut f = FilterSort {
+            sort: vec![SortRule {
+                enabled: true,
+                column: "id".into(),
+                descending: true,
+            }],
+            ..Default::default()
+        };
+        let (w, o) = f.sql(Driver::MariaDb, &columns).unwrap();
+        f.sync_bar(&w, &o);
+        assert!(f.apply_bar(Driver::MariaDb, &columns));
+        assert!(!f.text_mode);
     }
 
     #[test]

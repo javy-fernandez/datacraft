@@ -1192,6 +1192,39 @@ mod tests {
     }
 
     #[test]
+    fn middle_click_on_a_name_opens_its_ddl() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let mut h = harness(metadata_app("users"));
+        // Over the second letter of the first line.
+        let at = h
+            .get_all_by_role(Role::MultilineTextInput)
+            .next()
+            .unwrap()
+            .rect()
+            .min;
+        let pos = at + vec2(12.0, 14.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Middle,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            h.run_steps(1);
+        }
+        h.run_steps(2);
+        let app = h.state();
+        assert!(
+            app.consoles[app.active]
+                .text
+                .to_ascii_uppercase()
+                .contains("CREATE TABLE")
+        );
+    }
+
+    #[test]
     fn inactive_programmatic_edits_are_observed_without_scanning_other_sql() {
         let mut app = metadata_app("SELECT 1;");
         let ctx = egui::Context::default();
@@ -1819,6 +1852,100 @@ mod tests {
         drop(db);
         drop(h);
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Types in the WHERE bar of table `notes` (ids 1 to 3) and presses Enter.
+    fn filter_bar_reaches_the_server(cfg: ConnectionConfig, db: &str, schema: &str) {
+        let conn = cfg.id;
+        let mut app = crate::app::tests::tabs_app();
+        app.conns.push(ConnState::new(cfg));
+        app.object_browser.active = false;
+        app.open_table(&TableRef {
+            conn,
+            db: db.into(),
+            schema: schema.into(),
+            table: "notes".into(),
+        });
+        let index = app.active;
+        let bar = egui::Id::new(("where", app.consoles[index].id));
+        let mut h = harness(app);
+        let ids = |h: &mut egui_kittest::Harness<'static, DataCraftApp>| {
+            let deadline = Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                h.run_steps(2);
+                let c = &h.state().consoles[index];
+                if !c.is_busy() && c.pending.is_none() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the table did not load");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let c = &h.state().consoles[index];
+            c.results.last().map(|v| {
+                v.rs.rows
+                    .iter()
+                    .map(|r| r[0].clone().unwrap())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(ids(&mut h).unwrap(), ["1", "2", "3"]);
+        for (text, expected) in [("id > 1 and note <> 'c;d'", "2"), ("id = 3", "3")] {
+            h.ctx.memory_mut(|m| m.request_focus(bar));
+            h.run_steps(2);
+            h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            h.run_steps(1);
+            h.input_mut().events.push(egui::Event::Text(text.into()));
+            h.run_steps(1);
+            h.key_press(Key::Enter);
+            assert_eq!(ids(&mut h).unwrap(), [expected]);
+        }
+        // A wrong filter shows the server's error and keeps the text to correct.
+        h.ctx.memory_mut(|m| m.request_focus(bar));
+        h.run_steps(2);
+        h.input_mut()
+            .events
+            .push(egui::Event::Text(" and nope = 1".into()));
+        h.run_steps(1);
+        h.key_press(Key::Enter);
+        ids(&mut h);
+        let c = &h.state().consoles[index];
+        assert!(c.log.last().unwrap().is_error);
+        let bar = &c.table.as_ref().unwrap().filter_sort.bar;
+        assert_eq!(bar.where_text, "id = 3 and nope = 1");
+    }
+
+    #[test]
+    fn filter_bar_filters_through_the_real_sqlite_worker() {
+        let path =
+            std::env::temp_dir().join(format!("datacraft-filter-{}.db", uuid::Uuid::new_v4()));
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE notes(id INTEGER PRIMARY KEY, note TEXT);\
+                 INSERT INTO notes VALUES(1,'a'),(2,'b'),(3,'c;d');",
+            )
+            .unwrap();
+        let mut cfg = ConnectionConfig::new(7, Driver::Sqlite);
+        cfg.file_path = path.to_string_lossy().into_owned();
+        filter_bar_reaches_the_server(cfg, "main", "main");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Needs a database with `notes(id int primary key, note text)` holding (1,'a'), (2,'b')
+    /// and (3,'c;d').
+    #[test]
+    #[ignore = "Requires a MariaDB server (DATACRAFT_MARIA_HOST…)"]
+    fn filter_bar_filters_through_the_real_mariadb_worker() {
+        let env = |name: &str| std::env::var(format!("DATACRAFT_MARIA_{name}")).ok();
+        let Some(host) = env("HOST") else { return };
+        let mut cfg = ConnectionConfig::new(7, Driver::MariaDb);
+        cfg.host = host;
+        cfg.port = env("PORT").map_or(3306, |p| p.parse().unwrap());
+        cfg.user = env("USER").unwrap_or_else(|| "root".into());
+        cfg.password = env("PASSWORD").unwrap_or_default();
+        cfg.database = env("DB").unwrap_or_default();
+        let db = cfg.database.clone();
+        filter_bar_reaches_the_server(cfg, &db, &db);
     }
 
     #[test]

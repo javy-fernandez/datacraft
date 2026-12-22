@@ -781,6 +781,11 @@ impl ResultView {
         self.start_edit(vr, col)
     }
 
+    #[cfg(test)]
+    pub fn is_editing(&self) -> bool {
+        self.edit.as_ref().is_some_and(|e| e.editing.is_some())
+    }
+
     /// Commits the inline editor if one is open (before previewing or saving).
     pub fn finish_inline_edit(&mut self) {
         self.commit_edit();

@@ -22,6 +22,12 @@ bulk selections, undo, SQL preview, read-only protection and Save on row change.
 Reset discards only the current panel draft. Hex is a viewer, not a binary editor.
 
 Colored add buttons distinguish adding conditions, groups and sort columns.
+Tables of SQL engines have a **WHERE** and **ORDER BY** bar above the grid. Type a
+condition such as `status = 'paid' and total > 100` and press Enter to reload the
+first page; Esc restores the filter in use. The bar also shows the filter set by the
+builder or by a foreign-key jump. Pending edits ask before the reload, and the text
+must be a single SQL expression. **Filter & Sort** still opens the visual builder.
+
 The filter builder supports enabled conditions, nested AND/OR groups, ranges,
 newline-separated value lists, NULL/empty values and literal text matching.
 Each row's AND/OR button, immediately before its remove button, joins it to the
