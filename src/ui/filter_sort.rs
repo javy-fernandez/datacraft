@@ -286,7 +286,7 @@ impl Group {
             }
             if ui
                 .add_enabled_ui(depth < 8, |ui| {
-                    theme::tool_button(ui, Ico::Folder, tr("Add group"), false)
+                    theme::tool_button(ui, Ico::Group, tr("Add group"), false)
                 })
                 .inner
                 .clicked()
@@ -590,7 +590,7 @@ impl FilterSort {
                             }
                         }
                         ui.horizontal(|ui| {
-                            if theme::tool_button(ui, Ico::Submit, tr("Apply"), false).clicked() {
+                            if theme::tool_button(ui, Ico::Apply, tr("Apply"), false).clicked() {
                                 match self.sql(driver, columns) {
                                     Ok(sql) => {
                                         self.pending = Some(sql);
@@ -600,7 +600,9 @@ impl FilterSort {
                                     Err(error) => self.error = Some(error.into()),
                                 }
                             }
-                            if theme::tool_button(ui, Ico::Revert, tr("Clear"), false).clicked() {
+                            if theme::tool_button(ui, Ico::ClearFilter, tr("Clear"), false)
+                                .clicked()
+                            {
                                 self.filter = Group::default();
                                 self.sort.clear();
                                 self.where_text.clear();

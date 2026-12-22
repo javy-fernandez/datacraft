@@ -70,6 +70,7 @@ hdbconnect_async = { version = "0.33.0", default-features = false, features = ["
 fontdb = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 roxmltree = "0.21"
+resvg = { version = "0.51.0", default-features = false }
 
 # Keep the background scheduler's Keychain reads non-interactive.
 [target.'cfg(target_os = "macos")'.dependencies]

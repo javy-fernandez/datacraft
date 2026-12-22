@@ -561,7 +561,7 @@ fn header(
                 }
             }
         }
-        if theme::icon_button(ui, Ico::Stop, active, tr("Disconnect")).clicked()
+        if theme::icon_button(ui, Ico::Disconnect, active, tr("Disconnect")).clicked()
             && let Some(id) = sel_conn
         {
             actions.push(ExplorerAction::Disconnect(id));
@@ -578,7 +578,7 @@ fn header(
         {
             actions.push(ExplorerAction::NewConsole(id, selected_db(state, conns)));
         }
-        if theme::icon_button(ui, Ico::Table, table.is_some(), tr("Edit Table Data")).clicked()
+        if theme::icon_button(ui, Ico::EditData, table.is_some(), tr("Edit Table Data")).clicked()
             && let Some(t) = table.clone()
         {
             actions.push(ExplorerAction::OpenTable(t));
@@ -595,7 +595,7 @@ fn header(
             actions.push(ExplorerAction::GenerateDdl(t));
         }
         theme::toolbar_separator(ui);
-        let eye = theme::icon_button(ui, Ico::Eye, true, tr("Filter Tables"));
+        let eye = theme::icon_button(ui, Ico::Filter, true, tr("Filter Tables"));
         if state.show_filter {
             ui.painter().rect_stroke(
                 eye.rect,
@@ -1890,7 +1890,7 @@ fn backup_rows(
             depth,
             expandable: true,
             expanded: open,
-            icon: Ico::History,
+            icon: Ico::Backup,
             label: tr("Backups"),
             badge: None,
             detail: Some((&count, pal(ui).muted)),
@@ -1935,7 +1935,7 @@ fn backup_rows(
                     depth: depth + 1,
                     expandable: false,
                     expanded: false,
-                    icon: Ico::History,
+                    icon: Ico::Backup,
                     label: &label,
                     badge: None,
                     detail: None,

@@ -1,20 +1,20 @@
-//! Line icons drawn with the `Painter`, in the style of the JetBrains "new UI" icons
-//! (thin ~1.3 px stroke on a 16x16 grid). No external SVG is used.
+//! The app's icons: the SVGs of `assets/icons`, all on the same 16x16 grid with one-pixel lines.
+//! Each action or object has its own, so an icon never stands for two different things.
 
 use crate::db::Driver;
 use crate::ui::theme::Palette;
 use egui::emath::GuiRounding as _;
-use egui::{Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
-use std::f32::consts::{PI, TAU};
+use egui::{Color32, Painter, Rect, TextureHandle, TextureOptions, Vec2, pos2};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ico {
     ChevronLeft,
+    ChevronRight,
+    ChevronDown,
     /// First and last page.
     First,
     Last,
-    ChevronRight,
-    ChevronDown,
     Database,
     Driver(Driver),
     Schema,
@@ -22,663 +22,262 @@ pub enum Ico {
     Table,
     View,
     Column,
+    /// A row of a table.
+    Record,
     Index,
     Key,
+    ForeignKey,
+    /// Arrow out of a foreign-key value (follow it to the referenced row).
+    FollowKey,
     /// A stored procedure (Database Explorer).
     Procedure,
     /// A stored function.
     Function,
-    Plus,
-    Minus,
-    Refresh,
-    Stop,
-    Console,
-    JumpToConsole,
-    Ddl,
-    Eye,
-    Gear,
-    Search,
-    Properties,
-    Edit,
-    Info,
-    List,
-    Grid,
-    /// Dashboards: panels of different sizes.
+    /// A user or role (Database Explorer "Users" / "Roles").
+    User,
     Dashboard,
-    Record,
+    Backup,
     Play,
     PlayAll,
-    Undo,
-    Revert,
-    Submit,
+    /// Cancels what is running.
+    Stop,
+    Disconnect,
+    /// A statement's explain plan.
+    Plan,
     History,
+    Console,
+    NewConsole,
+    JumpToConsole,
+    Output,
+    Snippets,
+    Parameters,
+    WordWrap,
+    Search,
+    Save,
+    Plus,
+    Minus,
+    /// A group of conditions.
+    Group,
+    Edit,
+    EditCell,
+    EditData,
+    Undo,
+    /// Discards every change, or rolls back.
+    Revert,
+    /// Writes the pending changes to the database.
+    Submit,
+    /// Accepts: commits, or applies a filter.
+    Apply,
     Filter,
+    ClearFilter,
+    /// Previews.
+    Eye,
     Sort,
     SortAsc,
     SortDesc,
-    Lock,
-    /// A user or role (Database Explorer "Users" / "Roles").
-    User,
-    Services,
-    Terminal,
+    MoveUp,
+    MoveDown,
+    /// An object's definition.
+    Ddl,
+    Export,
+    Copy,
+    Comment,
+    Refresh,
+    Gear,
+    PageSize,
+    /// Data source properties.
+    Properties,
+    Info,
     Problems,
     Bell,
+    Lock,
+    /// The results panel, at the bottom.
+    Services,
     Structure,
+    List,
+    Grid,
     More,
     MoreVert,
     Close,
-    Export,
-    Copy,
-    Save,
-    WordWrap,
-    Code,
-    Comment,
-    /// Arrow out of a foreign-key value (follow it to the referenced row).
-    FollowKey,
 }
 
-const W: f32 = 1.3;
+macro_rules! svg {
+    ($name:literal) => {
+        (
+            $name,
+            include_bytes!(concat!("../../assets/icons/", $name, ".svg")).as_slice(),
+        )
+    };
+}
 
-/// Paints `ico` inside `rect` (assumed ~16x16). `color` is the base stroke color;
-/// some object icons use their own palette color.
-pub fn paint(painter: &Painter, rect: Rect, ico: Ico, color: Color32, p: &Palette, enabled: bool) {
-    let s = rect.width() / 16.0;
-    // At 100 % scale a 1.3 px line straddles pixels and looks soft: there, lines are one pixel
-    // wide and horizontal and vertical ones sit on the pixel grid.
-    let ppp = painter.pixels_per_point();
-    let crisp = ppp < 1.5;
-    let width = if crisp { 1.0 / ppp } else { W };
-    let o = if crisp {
-        rect.min.round_to_pixels(ppp)
-    } else {
-        rect.min
-    };
-    let at = |x: f32, y: f32| pos2(o.x + x * s, o.y + y * s);
-    let st = |c: Color32| Stroke::new(width, c);
-    let line = |pts: &[(f32, f32)], c: Color32| {
-        let mut v: Vec<Pos2> = pts.iter().map(|&(x, y)| at(x, y)).collect();
-        if crisp {
-            for i in 1..pts.len() {
-                if pts[i - 1].0 == pts[i].0 {
-                    let x = v[i].x.round_to_pixel_center(ppp);
-                    v[i - 1].x = x;
-                    v[i].x = x;
-                }
-                if pts[i - 1].1 == pts[i].1 {
-                    let y = v[i].y.round_to_pixel_center(ppp);
-                    v[i - 1].y = y;
-                    v[i].y = y;
-                }
-            }
-        }
-        painter.add(Shape::line(v, st(c)));
-    };
-    let obj = |c: Color32| if enabled { c } else { color };
+/// The name and SVG of an icon. Arrows and the cross have their own drawing for small sizes.
+fn source(ico: Ico, small: bool) -> (&'static str, &'static [u8]) {
     match ico {
-        Ico::Index => {
-            for y in [3.5, 8.0, 12.5] {
-                painter.circle_stroke(at(3.0, y), 1.0 * s, st(color));
-                line(&[(6.0, y), (14.0, y)], color);
-            }
-        }
-        Ico::Code => {
-            line(
-                &[
-                    (9.5, 1.5),
-                    (3.0, 1.5),
-                    (3.0, 14.5),
-                    (13.0, 14.5),
-                    (13.0, 5.0),
-                    (9.5, 1.5),
-                    (9.5, 5.0),
-                    (13.0, 5.0),
-                ],
-                color,
-            );
-            line(&[(6.5, 7.5), (4.5, 9.5), (6.5, 11.5)], color);
-            line(&[(9.5, 7.5), (11.5, 9.5), (9.5, 11.5)], color);
-        }
-        Ico::Comment => {
-            line(
-                &[
-                    (2.0, 2.5),
-                    (14.0, 2.5),
-                    (14.0, 11.0),
-                    (7.0, 11.0),
-                    (3.5, 14.0),
-                    (3.5, 11.0),
-                    (2.0, 11.0),
-                    (2.0, 2.5),
-                ],
-                color,
-            );
-            line(&[(5.0, 5.5), (11.0, 5.5)], color);
-            line(&[(5.0, 8.0), (9.0, 8.0)], color);
-        }
-        Ico::Save => {
-            let r = Rect::from_min_max(at(2.0, 1.5), at(14.0, 14.5));
-            painter.rect_stroke(r, 1.0 * s, st(color), StrokeKind::Middle);
-            line(&[(5.0, 1.5), (5.0, 6.0), (11.0, 6.0), (11.0, 1.5)], color);
-            line(&[(5.0, 14.5), (5.0, 9.0), (11.0, 9.0), (11.0, 14.5)], color);
-        }
-        Ico::WordWrap => {
-            line(&[(1.5, 3.0), (14.5, 3.0)], color);
-            line(
-                &[
-                    (1.5, 7.0),
-                    (11.5, 7.0),
-                    (14.0, 9.0),
-                    (14.0, 11.0),
-                    (7.0, 11.0),
-                ],
-                color,
-            );
-            line(&[(9.0, 8.5), (6.5, 11.0), (9.0, 13.5)], color);
-            line(&[(1.5, 11.0), (4.0, 11.0)], color);
-        }
-        Ico::First => {
-            line(&[(4.0, 3.5), (4.0, 12.5)], color);
-            line(&[(12.0, 3.5), (7.5, 8.0), (12.0, 12.5)], color);
-        }
-        Ico::Last => {
-            line(&[(12.0, 3.5), (12.0, 12.5)], color);
-            line(&[(4.0, 3.5), (8.5, 8.0), (4.0, 12.5)], color);
-        }
-        Ico::ChevronLeft => line(&[(10.0, 3.5), (5.5, 8.0), (10.0, 12.5)], color),
-        Ico::ChevronRight => line(&[(6.0, 3.5), (10.5, 8.0), (6.0, 12.5)], color),
-        Ico::ChevronDown => line(&[(3.5, 6.0), (8.0, 10.5), (12.5, 6.0)], color),
-        Ico::Driver(Driver::Snowflake) => {
-            // Snowflake's logo: six spokes, each with a chevron near its tip.
-            let c = obj(driver_color(Driver::Snowflake, p));
-            let stroke = Stroke::new(1.6 * s, c);
-            let center = at(8.0, 8.0);
-            for k in 0..6 {
-                let a = std::f32::consts::FRAC_PI_3 * k as f32 + std::f32::consts::FRAC_PI_6;
-                let dir = egui::vec2(a.cos(), a.sin());
-                let normal = egui::vec2(-dir.y, dir.x);
-                painter.line_segment([center + dir * 1.8 * s, center + dir * 7.0 * s], stroke);
-                let tip = center + dir * 4.6 * s;
-                painter.line_segment([tip + dir * 1.7 * s + normal * 1.7 * s, tip], stroke);
-                painter.line_segment([tip + dir * 1.7 * s - normal * 1.7 * s, tip], stroke);
-            }
-        }
-        Ico::Database | Ico::Driver(_) => {
-            let c = match ico {
-                Ico::Driver(d) => obj(driver_color(d, p)),
-                _ => obj(p.db_icon),
-            };
-            cylinder(
-                painter,
-                at(8.0, 0.0).x,
-                at(0.0, 3.0).y,
-                5.5 * s,
-                2.0 * s,
-                11.0 * s,
-                c,
-            );
-        }
-        Ico::Schema => {
-            let c = obj(p.schema_icon);
-            // Three stacked layers (diamonds).
-            for (i, dy) in [0.0f32, 3.0, 6.0].iter().enumerate() {
-                let y = 4.0 + dy;
-                if i == 0 {
-                    let pts = vec![at(8.0, y - 2.5), at(14.0, y), at(8.0, y + 2.5), at(2.0, y)];
-                    painter.add(Shape::closed_line(pts, st(c)));
-                } else {
-                    line(&[(2.0, y), (8.0, y + 2.5), (14.0, y)], c);
-                }
-            }
-        }
-        Ico::Folder => {
-            let c = obj(p.folder_icon);
-            let pts = vec![
-                at(1.5, 3.0),
-                at(6.0, 3.0),
-                at(7.5, 4.8),
-                at(14.5, 4.8),
-                at(14.5, 13.0),
-                at(1.5, 13.0),
-            ];
-            painter.add(Shape::convex_polygon(
-                pts.clone(),
-                c.gamma_multiply(0.18),
-                Stroke::NONE,
-            ));
-            painter.add(Shape::closed_line(pts, st(c)));
-            line(&[(1.5, 6.5), (14.5, 6.5)], c);
-        }
-        Ico::Table => {
-            let c = obj(p.table_icon);
-            let r = Rect::from_min_max(at(1.5, 2.5), at(14.5, 13.5));
-            painter.rect_filled(
-                Rect::from_min_max(r.min, pos2(r.max.x, at(0.0, 6.0).y)),
-                2.0 * s,
-                c.gamma_multiply(0.22),
-            );
-            painter.rect_stroke(r, 2.0 * s, st(c), StrokeKind::Middle);
-            line(&[(1.5, 6.0), (14.5, 6.0)], c);
-            line(&[(1.5, 9.75), (14.5, 9.75)], c);
-            line(&[(6.0, 6.0), (6.0, 13.5)], c);
-        }
-        Ico::View => {
-            let c = obj(p.view_icon);
-            let r = Rect::from_min_max(at(1.5, 2.5), at(14.5, 13.5));
-            painter.rect_stroke(r, 2.0 * s, st(c), StrokeKind::Middle);
-            line(&[(1.5, 6.0), (14.5, 6.0)], c);
-            painter.circle_stroke(at(5.5, 10.0), 1.8 * s, st(c));
-            painter.circle_stroke(at(10.5, 10.0), 1.8 * s, st(c));
-            line(&[(7.3, 10.0), (8.7, 10.0)], c);
-        }
-        Ico::Column => {
-            let c = obj(p.column_icon);
-            let r = Rect::from_min_max(at(2.0, 4.0), at(14.0, 12.0));
-            painter.rect_stroke(r, 1.5 * s, st(c), StrokeKind::Middle);
-            painter.rect_filled(
-                Rect::from_min_max(at(2.0, 4.0), at(6.0, 12.0)),
-                1.5 * s,
-                c.gamma_multiply(0.55),
-            );
-        }
-        Ico::Key => {
-            let c = obj(p.key_icon);
-            painter.circle_stroke(at(5.0, 8.0), 2.7 * s, Stroke::new(1.5, c));
-            line(&[(7.7, 8.0), (14.5, 8.0)], c);
-            line(&[(12.0, 8.0), (12.0, 10.8)], c);
-            line(&[(14.3, 8.0), (14.3, 10.3)], c);
-        }
-        Ico::Procedure => {
-            let c = obj(p.routine_icon);
-            painter.rect_stroke(
-                Rect::from_min_max(at(1.5, 2.5), at(14.5, 13.5)),
-                2.0 * s,
-                st(c),
-                StrokeKind::Middle,
-            );
-            painter.add(Shape::convex_polygon(
-                vec![at(6.0, 5.2), at(11.0, 8.0), at(6.0, 10.8)],
-                c,
-                Stroke::NONE,
-            ));
-        }
-        Ico::Function => {
-            let c = obj(p.routine_icon);
-            painter.rect_stroke(
-                Rect::from_min_max(at(1.5, 2.5), at(14.5, 13.5)),
-                2.0 * s,
-                st(c),
-                StrokeKind::Middle,
-            );
-            painter.text(
-                at(8.0, 8.2),
-                egui::Align2::CENTER_CENTER,
-                "fx",
-                FontId::proportional(8.5 * s),
-                c,
-            );
-        }
-        Ico::Plus => {
-            line(&[(8.0, 2.5), (8.0, 13.5)], color);
-            line(&[(2.5, 8.0), (13.5, 8.0)], color);
-        }
-        Ico::Minus => line(&[(2.5, 8.0), (13.5, 8.0)], color),
-        Ico::Refresh => {
-            arc(
-                painter,
-                at(8.0, 8.0),
-                5.2 * s,
-                -PI * 0.25,
-                PI * 1.5,
-                st(color),
-            );
-            // Arrowhead at the end of the arc (top), pointing in the direction of rotation.
-            let tip = at(8.0, 2.8);
-            painter.add(Shape::line(
-                vec![tip + vec2(-2.6, -2.6) * s, tip, tip + vec2(-2.6, 2.6) * s],
-                st(color),
-            ));
-        }
-        Ico::Stop => {
-            let c = if enabled { p.stop } else { color };
-            painter.rect_filled(Rect::from_min_max(at(3.5, 3.5), at(12.5, 12.5)), 2.0 * s, c);
-        }
-        Ico::Console => {
-            let r = Rect::from_min_max(at(1.5, 2.5), at(14.5, 13.5));
-            painter.rect_stroke(r, 2.0 * s, st(color), StrokeKind::Middle);
-            line(&[(4.5, 6.0), (7.0, 8.0), (4.5, 10.0)], color);
-            line(&[(8.5, 10.5), (11.5, 10.5)], color);
-        }
-        Ico::JumpToConsole => {
-            let r = Rect::from_min_max(at(1.5, 3.5), at(11.5, 13.5));
-            painter.rect_stroke(r, 2.0 * s, st(color), StrokeKind::Middle);
-            line(&[(4.0, 7.0), (6.0, 8.5), (4.0, 10.0)], color);
-            line(&[(9.0, 1.5), (14.5, 1.5), (14.5, 7.0)], color);
-            line(&[(14.5, 1.5), (9.5, 6.5)], color);
-        }
-        Ico::Ddl => {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "DDL",
-                FontId::proportional(10.0 * s),
-                color,
-            );
-        }
-        Ico::Eye => {
-            let mut top = Vec::new();
-            let mut bottom = Vec::new();
-            for i in 0..=16 {
-                let t = i as f32 / 16.0;
-                let x = 1.5 + t * 13.0;
-                let h = (t * PI).sin() * 4.2;
-                top.push(at(x, 8.0 - h));
-                bottom.push(at(x, 8.0 + h));
-            }
-            painter.add(Shape::line(top, st(color)));
-            painter.add(Shape::line(bottom, st(color)));
-            painter.circle_stroke(at(8.0, 8.0), 2.0 * s, st(color));
-        }
-        Ico::Gear => {
-            let c = at(8.0, 8.0);
-            painter.circle_stroke(c, 2.2 * s, st(color));
-            let mut pts = Vec::new();
-            let teeth = 8;
-            for i in 0..teeth * 4 {
-                let a = i as f32 / (teeth * 4) as f32 * TAU;
-                let r = if (i / 2) % 2 == 0 { 6.6 } else { 5.0 } * s;
-                pts.push(c + vec2(a.cos(), a.sin()) * r);
-            }
-            painter.add(Shape::closed_line(pts, st(color)));
-        }
-        Ico::Search => {
-            painter.circle_stroke(at(7.0, 7.0), 4.5 * s, st(color));
-            line(&[(10.3, 10.3), (14.0, 14.0)], color);
-        }
-        Ico::Copy => {
-            // Two sheets (Duplicate).
-            painter.rect_stroke(
-                Rect::from_min_max(at(5.5, 5.5), at(13.5, 14.0)),
-                1.5 * s,
-                st(color),
-                StrokeKind::Middle,
-            );
-            line(&[(2.5, 10.5), (2.5, 3.5), (3.5, 2.5), (10.5, 2.5)], color);
-        }
-        Ico::Properties => {
-            // Sliders (data source properties).
-            for (y, k) in [(4.0, 10.5), (8.0, 5.0), (12.0, 9.0)] {
-                line(&[(1.5, y), (14.5, y)], color);
-                painter.circle_filled(at(k, y), 2.0 * s, p.island_bg);
-                painter.circle_stroke(at(k, y), 2.0 * s, st(color));
-            }
-        }
-        Ico::Edit => {
-            line(
-                &[
-                    (3.0, 10.5),
-                    (10.5, 3.0),
-                    (13.0, 5.5),
-                    (5.5, 13.0),
-                    (2.5, 13.5),
-                    (3.0, 10.5),
-                ],
-                color,
-            );
-            line(&[(9.0, 4.5), (11.5, 7.0)], color);
-        }
-        Ico::Info => {
-            let mut center = at(8.0, 8.0);
-            if crisp {
-                // Around the stem, which sits on a pixel center.
-                center = center.round_to_pixel_center(ppp);
-                line(&[(8.0, 4.4), (8.0, 5.6)], color);
-            } else {
-                painter.circle_filled(at(8.0, 4.8), 0.8 * s, color);
-            }
-            painter.circle_stroke(center, 6.0 * s, st(color));
-            line(&[(8.0, 7.0), (8.0, 11.3)], color);
-        }
-        Ico::List | Ico::Record => {
-            for y in [4.0, 8.0, 12.0] {
-                painter.rect_filled(
-                    Rect::from_min_max(at(2.0, y - 1.0), at(4.0, y + 1.0)),
-                    0.4 * s,
-                    color,
-                );
-                line(&[(6.5, y), (14.0, y)], color);
-            }
-            if ico == Ico::Record {
-                line(&[(5.2, 1.5), (5.2, 14.5)], color);
-            }
-        }
-        Ico::Grid => {
-            for x in [2.0, 9.0] {
-                for y in [2.0, 9.0] {
-                    painter.rect_stroke(
-                        Rect::from_min_max(at(x, y), at(x + 5.0, y + 5.0)),
-                        0.6 * s,
-                        st(color),
-                        StrokeKind::Inside,
-                    );
-                }
-            }
-        }
-        Ico::Dashboard => {
-            for (x0, y0, x1, y1) in [
-                (2.0, 2.0, 9.0, 7.0),
-                (10.0, 2.0, 14.0, 7.0),
-                (2.0, 8.0, 6.0, 14.0),
-                (7.0, 8.0, 14.0, 14.0),
-            ] {
-                painter.rect_stroke(
-                    Rect::from_min_max(at(x0, y0), at(x1, y1)),
-                    0.6 * s,
-                    st(color),
-                    StrokeKind::Inside,
-                );
-            }
-        }
-        Ico::Play | Ico::PlayAll => {
-            let c = if enabled { p.run } else { color };
-            let pts = if ico == Ico::Play {
-                vec![at(4.0, 2.5), at(13.0, 8.0), at(4.0, 13.5)]
-            } else {
-                vec![at(2.0, 3.0), at(9.0, 8.0), at(2.0, 13.0)]
-            };
-            painter.add(Shape::convex_polygon(pts, c, Stroke::new(1.0, c)));
-            if ico == Ico::PlayAll {
-                painter.add(Shape::convex_polygon(
-                    vec![at(8.0, 3.0), at(15.0, 8.0), at(8.0, 13.0)],
-                    c,
-                    Stroke::new(1.0, c),
-                ));
-            }
-        }
-        Ico::Undo => {
-            arc(
-                painter,
-                at(8.5, 9.0),
-                4.5 * s,
-                -PI * 0.9,
-                PI * 0.5,
-                st(color),
-            );
-            line(&[(2.5, 4.0), (4.0, 8.0), (8.0, 6.8)], color);
-        }
-        Ico::Revert => {
-            arc(
-                painter,
-                at(8.0, 8.0),
-                5.0 * s,
-                -PI * 0.8,
-                PI * 1.0,
-                st(color),
-            );
-            line(&[(2.0, 3.5), (3.6, 6.4), (6.6, 5.6)], color);
-        }
-        Ico::Submit => {
-            line(&[(8.0, 2.5), (8.0, 11.0)], color);
-            line(&[(4.5, 6.0), (8.0, 2.5), (11.5, 6.0)], color);
-            line(&[(3.0, 13.5), (13.0, 13.5)], color);
-        }
-        Ico::History => {
-            painter.circle_stroke(at(8.0, 8.0), 5.8 * s, st(color));
-            line(&[(8.0, 4.5), (8.0, 8.0), (10.5, 9.5)], color);
-        }
-        Ico::Filter => {
-            let pts = vec![
-                at(2.0, 3.0),
-                at(14.0, 3.0),
-                at(9.5, 8.5),
-                at(9.5, 13.0),
-                at(6.5, 11.5),
-                at(6.5, 8.5),
-            ];
-            painter.add(Shape::closed_line(pts, st(color)));
-        }
-        Ico::Sort | Ico::SortAsc | Ico::SortDesc => {
-            let up = if ico == Ico::SortDesc {
-                p.disabled.gamma_multiply(0.6)
-            } else {
-                color
-            };
-            let down = if ico == Ico::SortAsc {
-                p.disabled.gamma_multiply(0.6)
-            } else {
-                color
-            };
-            line(&[(5.0, 2.5), (5.0, 13.0)], up);
-            line(&[(2.5, 5.0), (5.0, 2.5), (7.5, 5.0)], up);
-            line(&[(11.0, 3.0), (11.0, 13.5)], down);
-            line(&[(8.5, 11.0), (11.0, 13.5), (13.5, 11.0)], down);
-        }
-        Ico::Lock => {
-            let r = Rect::from_min_max(at(3.0, 7.0), at(13.0, 14.0));
-            painter.rect_stroke(r, 1.5 * s, st(color), StrokeKind::Middle);
-            arc(painter, at(8.0, 6.5), 3.0 * s, PI, TAU, st(color));
-            line(&[(5.0, 6.5), (5.0, 7.0)], color);
-            line(&[(11.0, 6.5), (11.0, 7.0)], color);
-        }
-        Ico::User => {
-            painter.circle_stroke(at(8.0, 5.5), 2.8 * s, st(color));
-            arc(painter, at(8.0, 14.5), 5.5 * s, PI, TAU, st(color));
-        }
-        Ico::Services => {
-            painter.circle_stroke(at(8.0, 8.0), 6.0 * s, st(color));
-            painter.add(Shape::convex_polygon(
-                vec![at(6.5, 5.2), at(11.0, 8.0), at(6.5, 10.8)],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Ico::Terminal => {
-            let r = Rect::from_min_max(at(1.5, 2.5), at(14.5, 13.5));
-            painter.rect_stroke(r, 2.0 * s, st(color), StrokeKind::Middle);
-            line(&[(4.0, 6.0), (6.5, 8.0), (4.0, 10.0)], color);
-            line(&[(8.0, 10.5), (12.0, 10.5)], color);
-        }
-        Ico::Problems => {
-            painter.circle_stroke(at(8.0, 8.0), 6.0 * s, st(color));
-            line(&[(8.0, 4.5), (8.0, 8.8)], color);
-            painter.circle_filled(at(8.0, 11.2), 0.9 * s, color);
-        }
-        Ico::Bell => {
-            let mut pts = vec![at(3.0, 12.0)];
-            pts.push(at(4.0, 10.0));
-            pts.push(at(4.0, 7.0));
-            let c = at(8.0, 7.0);
-            for i in 0..=10 {
-                let a = PI + i as f32 / 10.0 * PI;
-                pts.push(c + vec2(a.cos(), a.sin()) * 4.0 * s);
-            }
-            pts.push(at(12.0, 10.0));
-            pts.push(at(13.0, 12.0));
-            painter.add(Shape::closed_line(pts, st(color)));
-            line(&[(6.5, 14.0), (9.5, 14.0)], color);
-        }
-        Ico::Structure => {
-            painter.rect_stroke(
-                Rect::from_min_max(at(2.0, 2.0), at(7.0, 6.0)),
-                1.0,
-                st(color),
-                StrokeKind::Middle,
-            );
-            painter.rect_stroke(
-                Rect::from_min_max(at(9.0, 7.0), at(14.0, 10.0)),
-                1.0,
-                st(color),
-                StrokeKind::Middle,
-            );
-            painter.rect_stroke(
-                Rect::from_min_max(at(9.0, 11.5), at(14.0, 14.5)),
-                1.0,
-                st(color),
-                StrokeKind::Middle,
-            );
-            line(&[(4.5, 6.0), (4.5, 13.0), (9.0, 13.0)], color);
-            line(&[(4.5, 8.5), (9.0, 8.5)], color);
-        }
-        Ico::More => {
-            for x in [3.5, 8.0, 12.5] {
-                painter.circle_filled(at(x, 8.0), 1.15 * s, color);
-            }
-        }
-        Ico::MoreVert => {
-            for y in [3.5, 8.0, 12.5] {
-                painter.circle_filled(at(8.0, y), 1.15 * s, color);
-            }
-        }
-        Ico::Close => {
-            line(&[(4.0, 4.0), (12.0, 12.0)], color);
-            line(&[(12.0, 4.0), (4.0, 12.0)], color);
-        }
-        Ico::FollowKey => {
-            line(&[(4.0, 12.0), (12.0, 4.0)], color);
-            line(&[(6.0, 4.0), (12.0, 4.0), (12.0, 10.0)], color);
-        }
-        Ico::Export => {
-            line(&[(8.0, 2.0), (8.0, 10.5)], color);
-            line(&[(4.5, 7.0), (8.0, 10.5), (11.5, 7.0)], color);
-            line(
-                &[(2.5, 11.0), (2.5, 13.5), (13.5, 13.5), (13.5, 11.0)],
-                color,
-            );
-        }
+        Ico::ChevronLeft if small => svg!("chevron_left_12_regular"),
+        Ico::ChevronLeft => svg!("chevron_left_16_regular"),
+        Ico::ChevronRight if small => svg!("chevron_right_12_regular"),
+        Ico::ChevronRight => svg!("chevron_right_16_regular"),
+        Ico::ChevronDown if small => svg!("chevron_down_12_regular"),
+        Ico::ChevronDown => svg!("chevron_down_16_regular"),
+        Ico::First => svg!("arrow_previous_16_regular"),
+        Ico::Last => svg!("arrow_next_16_regular"),
+        Ico::Database | Ico::Driver(_) => svg!("database_stack_16_regular"),
+        Ico::Schema => svg!("schema"),
+        Ico::Folder => svg!("folder_16_regular"),
+        Ico::Table => svg!("table_16_regular"),
+        Ico::View => svg!("view"),
+        Ico::Column => svg!("column"),
+        Ico::Record => svg!("record"),
+        Ico::Index => svg!("index"),
+        Ico::Key => svg!("key_16_regular"),
+        Ico::ForeignKey => svg!("link_16_regular"),
+        Ico::FollowKey => svg!("arrow_up_right_16_regular"),
+        Ico::Procedure => svg!("script_16_regular"),
+        Ico::Function => svg!("math_formula_16_regular"),
+        Ico::User => svg!("person_16_regular"),
+        Ico::Dashboard => svg!("data_histogram_16_regular"),
+        Ico::Backup => svg!("archive_16_regular"),
+        Ico::Play => svg!("play_16_filled"),
+        Ico::PlayAll => svg!("fast_forward_16_filled"),
+        Ico::Stop => svg!("stop"),
+        Ico::Disconnect => svg!("plug_disconnected_16_regular"),
+        Ico::Plan => svg!("flowchart_16_regular"),
+        Ico::History => svg!("history_16_regular"),
+        Ico::Console => svg!("console"),
+        Ico::NewConsole => svg!("new-console"),
+        Ico::JumpToConsole => svg!("jump-to-console"),
+        Ico::Output => svg!("text_description_16_regular"),
+        Ico::Snippets => svg!("clipboard_code_16_regular"),
+        Ico::Parameters => svg!("options_16_regular"),
+        Ico::WordWrap => svg!("text_wrap_16_regular"),
+        Ico::Search => svg!("search_16_regular"),
+        Ico::Save => svg!("save_16_regular"),
+        Ico::Plus => svg!("plus"),
+        Ico::Minus => svg!("minus"),
+        Ico::Group => svg!("braces_16_regular"),
+        Ico::Edit => svg!("edit_16_regular"),
+        Ico::EditCell => svg!("table_cell_edit_16_regular"),
+        Ico::EditData => svg!("table_edit_16_regular"),
+        Ico::Undo => svg!("arrow_undo_16_regular"),
+        Ico::Revert => svg!("arrow_counterclockwise_16_regular"),
+        Ico::Submit => svg!("database_arrow_up_16_regular"),
+        Ico::Apply => svg!("checkmark_16_regular"),
+        Ico::Filter => svg!("filter"),
+        Ico::ClearFilter => svg!("clear-filter"),
+        Ico::Eye => svg!("eye"),
+        Ico::Sort => svg!("arrow_sort_16_regular"),
+        Ico::SortAsc => svg!("arrow_sort_up_lines_16_regular"),
+        Ico::SortDesc => svg!("arrow_sort_down_lines_16_regular"),
+        Ico::MoveUp => svg!("move-up"),
+        Ico::MoveDown => svg!("move-down"),
+        Ico::Ddl => svg!("document_code_16_regular"),
+        Ico::Export => svg!("document_arrow_down_16_regular"),
+        Ico::Copy => svg!("copy_16_regular"),
+        Ico::Comment => svg!("comment_16_regular"),
+        Ico::Refresh => svg!("arrow_clockwise_16_regular"),
+        Ico::Gear => svg!("settings_16_regular"),
+        Ico::PageSize => svg!("page-size"),
+        Ico::Properties => svg!("database_settings_16_regular"),
+        Ico::Info => svg!("info"),
+        Ico::Problems => svg!("warning"),
+        Ico::Bell => svg!("alert_16_regular"),
+        Ico::Lock => svg!("lock_closed_16_regular"),
+        Ico::Services => svg!("table_bottom_row_16_regular"),
+        Ico::Structure => svg!("list_bar_tree_16_regular"),
+        Ico::List => svg!("list"),
+        Ico::Grid => svg!("grid_16_regular"),
+        Ico::More => svg!("more_horizontal_16_regular"),
+        Ico::MoreVert => svg!("more_vertical_16_regular"),
+        Ico::Close if small => svg!("dismiss_12_regular"),
+        Ico::Close => svg!("dismiss_16_regular"),
     }
 }
 
-fn arc(painter: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, stroke: Stroke) {
-    let n = 24;
-    let pts: Vec<Pos2> = (0..=n)
-        .map(|i| {
-            let a = a0 + (a1 - a0) * i as f32 / n as f32;
-            c + vec2(a.cos(), a.sin()) * r
-        })
-        .collect();
-    painter.add(Shape::line(pts, stroke));
+/// Objects have a color of their own; actions take the one of their button.
+pub fn own_color(ico: Ico, p: &Palette) -> Option<Color32> {
+    Some(match ico {
+        Ico::Driver(driver) => driver_color(driver, p),
+        Ico::Database => p.db_icon,
+        Ico::Schema => p.schema_icon,
+        Ico::Folder => p.folder_icon,
+        Ico::Table => p.table_icon,
+        Ico::View => p.view_icon,
+        Ico::Column => p.column_icon,
+        Ico::Key => p.key_icon,
+        Ico::Procedure | Ico::Function => p.routine_icon,
+        Ico::Play | Ico::PlayAll => p.run,
+        Ico::Stop => p.stop,
+        _ => return None,
+    })
 }
 
-/// Cylinder (database icon): `top` is the y of the center of the top ellipse.
-fn cylinder(painter: &Painter, cx: f32, top: f32, rx: f32, ry: f32, h: f32, c: Color32) {
-    let stroke = Stroke::new(W, c);
-    let ellipse = |cy: f32, from: f32, to: f32| -> Vec<Pos2> {
-        let n = 24;
-        (0..=n)
-            .map(|i| {
-                let a = from + (to - from) * i as f32 / n as f32;
-                pos2(cx + a.cos() * rx, cy + a.sin() * ry)
-            })
-            .collect()
+/// The side to draw an icon at: whole sizes the drawings are made for, whatever room is left
+/// for it, so lines stay on the pixel grid at 100 % scale.
+fn side(room: f32, ico: Ico) -> f32 {
+    let small = matches!(
+        ico,
+        Ico::ChevronLeft | Ico::ChevronRight | Ico::ChevronDown | Ico::Close
+    );
+    match room {
+        r if r < 12.5 => 12.0,
+        r if r < 15.5 && small => 12.0,
+        r if r < 20.0 => 16.0,
+        r => r,
+    }
+}
+
+/// Paints `ico` centered in `rect`. `color` is for actions, and for anything disabled.
+pub fn paint(painter: &Painter, rect: Rect, ico: Ico, color: Color32, p: &Palette, enabled: bool) {
+    let side = side(rect.width(), ico);
+    let ppp = painter.pixels_per_point();
+    let pixels = (side * ppp).round().max(1.0) as u32;
+    let (name, svg) = source(ico, side <= 12.0);
+    let Some(texture) = texture(painter.ctx(), name, svg, pixels) else {
+        return;
     };
-    let bottom = top + h - 2.0 * ry;
-    painter.add(Shape::closed_line(ellipse(top, 0.0, TAU), stroke));
-    painter.add(Shape::line(
-        ellipse(top + (bottom - top) / 2.0, 0.0, PI),
-        stroke,
-    ));
-    painter.add(Shape::line(ellipse(bottom, 0.0, PI), stroke));
-    painter.line_segment([pos2(cx - rx, top), pos2(cx - rx, bottom)], stroke);
-    painter.line_segment([pos2(cx + rx, top), pos2(cx + rx, bottom)], stroke);
+    let size = Vec2::splat(pixels as f32 / ppp);
+    let min = (rect.center() - size / 2.0).round_to_pixels(ppp);
+    let color = own_color(ico, p).filter(|_| enabled).unwrap_or(color);
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    painter.image(texture.id(), Rect::from_min_size(min, size), uv, color);
+}
+
+/// The icon in white at an exact size in pixels, kept for as long as the window lives.
+fn texture(
+    ctx: &egui::Context,
+    name: &'static str,
+    svg: &[u8],
+    pixels: u32,
+) -> Option<TextureHandle> {
+    type Cache = HashMap<(&'static str, u32), TextureHandle>;
+    let id = egui::Id::new("icon-textures");
+    let key = (name, pixels);
+    let cached = ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(id).get(&key).cloned());
+    if cached.is_some() {
+        return cached;
+    }
+    let image = render(svg, pixels)?;
+    let texture = ctx.load_texture(name, image, TextureOptions::LINEAR);
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Cache>(id)
+            .insert(key, texture.clone())
+    });
+    Some(texture)
+}
+
+/// Only the coverage is used: the color comes when it is painted.
+fn render(svg: &[u8], pixels: u32) -> Option<egui::ColorImage> {
+    let tree = resvg::usvg::Tree::from_data(svg, &Default::default(), &Default::default()).ok()?;
+    let mut map = resvg::tiny_skia::Pixmap::new(pixels, pixels)?;
+    let scale = pixels as f32 / tree.size().width();
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
+    resvg::render(&tree, transform, &mut map.as_mut());
+    let white = map
+        .pixels()
+        .iter()
+        .map(|c| Color32::from_white_alpha(c.alpha()))
+        .collect();
+    Some(egui::ColorImage::new([pixels as usize; 2], white))
 }
 
 pub fn driver_color(driver: Driver, p: &Palette) -> Color32 {
@@ -705,5 +304,129 @@ pub fn driver_color(driver: Driver, p: &Palette) -> Color32 {
         // SAP blue.
         Driver::Hana => Color32::from_rgb(0x00, 0x8F, 0xD3),
         Driver::Odbc => Color32::from_rgb(0x7A, 0x86, 0x99),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: &[Ico] = &[
+        Ico::ChevronLeft,
+        Ico::ChevronRight,
+        Ico::ChevronDown,
+        Ico::First,
+        Ico::Last,
+        Ico::Database,
+        Ico::Schema,
+        Ico::Folder,
+        Ico::Table,
+        Ico::View,
+        Ico::Column,
+        Ico::Record,
+        Ico::Index,
+        Ico::Key,
+        Ico::ForeignKey,
+        Ico::FollowKey,
+        Ico::Procedure,
+        Ico::Function,
+        Ico::User,
+        Ico::Dashboard,
+        Ico::Backup,
+        Ico::Play,
+        Ico::PlayAll,
+        Ico::Stop,
+        Ico::Disconnect,
+        Ico::Plan,
+        Ico::History,
+        Ico::Console,
+        Ico::NewConsole,
+        Ico::JumpToConsole,
+        Ico::Output,
+        Ico::Snippets,
+        Ico::Parameters,
+        Ico::WordWrap,
+        Ico::Search,
+        Ico::Save,
+        Ico::Plus,
+        Ico::Minus,
+        Ico::Group,
+        Ico::Edit,
+        Ico::EditCell,
+        Ico::EditData,
+        Ico::Undo,
+        Ico::Revert,
+        Ico::Submit,
+        Ico::Apply,
+        Ico::Filter,
+        Ico::ClearFilter,
+        Ico::Eye,
+        Ico::Sort,
+        Ico::SortAsc,
+        Ico::SortDesc,
+        Ico::MoveUp,
+        Ico::MoveDown,
+        Ico::Ddl,
+        Ico::Export,
+        Ico::Copy,
+        Ico::Comment,
+        Ico::Refresh,
+        Ico::Gear,
+        Ico::PageSize,
+        Ico::Properties,
+        Ico::Info,
+        Ico::Problems,
+        Ico::Bell,
+        Ico::Lock,
+        Ico::Services,
+        Ico::Structure,
+        Ico::List,
+        Ico::Grid,
+        Ico::More,
+        Ico::MoreVert,
+        Ico::Close,
+    ];
+
+    #[test]
+    fn every_icon_draws_on_the_same_grid() {
+        for &ico in ALL {
+            for (small, grid) in [(false, 16), (true, 16), (true, 12)] {
+                let (name, svg) = source(ico, small);
+                if name.contains("_12_") != (grid == 12) {
+                    continue;
+                }
+                let size =
+                    resvg::usvg::Tree::from_data(svg, &Default::default(), &Default::default())
+                        .unwrap()
+                        .size();
+                assert_eq!((size.width(), size.height()), (grid as f32, grid as f32));
+                let image = render(svg, grid).unwrap();
+                let inked = image.pixels.iter().filter(|c| c.a() > 100).count();
+                assert!(inked >= 3, "{name} is empty");
+                let solid = image.pixels.iter().all(|c| c.a() > 0);
+                assert!(!solid, "{name} fills its square");
+            }
+        }
+    }
+
+    #[test]
+    fn no_two_icons_look_the_same() {
+        let mut seen: HashMap<Vec<u8>, Ico> = HashMap::new();
+        for &ico in ALL {
+            let image = render(source(ico, false).1, 16).unwrap();
+            let shape = image.pixels.iter().map(|c| c.a()).collect();
+            if let Some(other) = seen.insert(shape, ico) {
+                panic!("{ico:?} and {other:?} share a drawing");
+            }
+        }
+    }
+
+    #[test]
+    fn icons_keep_whole_sizes() {
+        assert_eq!(side(10.0, Ico::Table), 12.0);
+        assert_eq!(side(14.0, Ico::Table), 16.0);
+        assert_eq!(side(14.0, Ico::ChevronDown), 12.0);
+        assert_eq!(side(16.0, Ico::ChevronLeft), 16.0);
+        assert_eq!(side(32.0, Ico::Table), 32.0);
     }
 }

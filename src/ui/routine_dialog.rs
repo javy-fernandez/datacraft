@@ -671,14 +671,14 @@ impl RoutineDialog {
                                 }
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
-                                    if theme::icon_button(ui, Ico::SortAsc, i > 0, tr("Move up"))
+                                    if theme::icon_button(ui, Ico::MoveUp, i > 0, tr("Move up"))
                                         .clicked()
                                     {
                                         swap = Some((i - 1, i));
                                     }
                                     if theme::icon_button(
                                         ui,
-                                        Ico::SortDesc,
+                                        Ico::MoveDown,
                                         i + 1 < n,
                                         tr("Move down"),
                                     )

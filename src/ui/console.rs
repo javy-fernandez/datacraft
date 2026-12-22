@@ -648,10 +648,12 @@ impl Console {
             }
             theme::toolbar_separator(ui);
             if let Some(editor) = &mut self.routine {
-                if theme::icon_tab(ui, Ico::Structure, tr("Parameters"), editor.outline).clicked() {
+                if theme::icon_tab(ui, Ico::Parameters, tr("Parameters"), editor.outline).clicked()
+                {
                     editor.outline = !editor.outline;
                 }
-                if theme::icon_tab(ui, Ico::Code, tr("SQL Snippets"), editor.snippets).clicked() {
+                if theme::icon_tab(ui, Ico::Snippets, tr("SQL Snippets"), editor.snippets).clicked()
+                {
                     editor.snippets = !editor.snippets;
                 }
             }
@@ -663,7 +665,7 @@ impl Console {
         if let Some(editor) = &mut self.routine {
             ui.horizontal(|ui| {
                 for (page, icon, label) in [
-                    (RoutinePage::Definition, Ico::Code, tr("Definition")),
+                    (RoutinePage::Definition, Ico::Ddl, tr("Definition")),
                     (RoutinePage::Comment, Ico::Comment, tr("Comment")),
                     (RoutinePage::Preview, Ico::Eye, tr("SQL Preview")),
                 ] {
@@ -753,7 +755,7 @@ impl Console {
                         }
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for (label, snippet) in snippets {
-                                if theme::flat_button(ui, Some(Ico::Code), label, FontId::proportional(crate::ui::theme::ui_px(12.0)), false, !busy).on_hover_text(snippet).clicked() {
+                                if theme::flat_button(ui, Some(Ico::Snippets), label, FontId::proportional(crate::ui::theme::ui_px(12.0)), false, !busy).on_hover_text(snippet).clicked() {
                                     self.insert_text(ui.ctx(), snippet);
                                 }
                                 ui.separator();
@@ -1700,7 +1702,7 @@ impl Console {
         let aborted = self.tx.is_some_and(|t| t.aborted);
         if theme::flat_button(
             ui,
-            Some(Ico::Submit),
+            Some(Ico::Apply),
             tr("Commit"),
             font.clone(),
             false,
@@ -1856,7 +1858,7 @@ impl Console {
                     }
                     if theme::icon_button(
                         ui,
-                        Ico::Structure,
+                        Ico::Plan,
                         !busy,
                         &crate::shortcuts::format(tr(
                             "Explain plan of the current statement (⇧⌘E)",
@@ -1973,8 +1975,13 @@ impl Console {
                             theme::toolbar_separator(ui);
                         }
                         let was_open = t.view.cell_editor;
-                        if theme::tool_button(ui, Ico::Edit, tr("Cell Editor"), t.view.cell_editor)
-                            .clicked()
+                        if theme::tool_button(
+                            ui,
+                            Ico::EditCell,
+                            tr("Cell Editor"),
+                            t.view.cell_editor,
+                        )
+                        .clicked()
                         {
                             t.view.cell_editor = !t.view.cell_editor;
                         }
@@ -2159,7 +2166,8 @@ impl Console {
                         t.page_input = page.to_string();
                     }
                     // The parent lays out this group from right to left.
-                    let settings = theme::icon_button(ui, Ico::Gear, !busy && sql, tr("Page size"));
+                    let settings =
+                        theme::icon_button(ui, Ico::PageSize, !busy && sql, tr("Page size"));
                     egui::Popup::menu(&settings).show(|ui| {
                         crate::ui::theme::menu(ui);
                         for size in [100, 500, 1000, 5000] {
@@ -2547,7 +2555,7 @@ impl Console {
                             ui.horizontal_centered(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 let out_err = self.log.last().is_some_and(|e| e.is_error);
-                                let out_ico = if out_err { Ico::Problems } else { Ico::Console };
+                                let out_ico = if out_err { Ico::Problems } else { Ico::Output };
                                 let has_results = !self.results.is_empty();
                                 let (out, _) = theme::tab(
                                     ui,

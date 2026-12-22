@@ -5217,7 +5217,7 @@ impl DataCraftApp {
         }
         if stripe_button(
             &mut bottom,
-            Ico::Terminal,
+            Ico::NewConsole,
             false,
             &crate::shortcuts::format(tr("New console (⇧⌘N)")),
         )
