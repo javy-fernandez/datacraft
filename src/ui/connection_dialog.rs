@@ -912,11 +912,11 @@ impl ConnectionDialog {
                 }
                 if selected < jumps {
                     ui.add_space(8.0);
-                    if ui.add_enabled(selected > 0, egui::Button::new("←")).on_hover_text(tr("Earlier")).clicked() {
+                    if theme::icon_button(ui, Ico::ChevronLeft, selected > 0, tr("Earlier")).clicked() {
                         s.jumps.swap(selected, selected - 1);
                         self.ssh_hop = selected - 1;
                     }
-                    if ui.add_enabled(selected + 1 < jumps, egui::Button::new("→")).on_hover_text(tr("Later")).clicked() {
+                    if theme::icon_button(ui, Ico::ChevronRight, selected + 1 < jumps, tr("Later")).clicked() {
                         s.jumps.swap(selected, selected + 1);
                         self.ssh_hop = selected + 1;
                     }

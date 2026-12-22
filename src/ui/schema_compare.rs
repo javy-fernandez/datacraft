@@ -360,10 +360,10 @@ impl CompareDialog {
                     }
                 });
                 if stale {
-                    ui.label(RichText::new("⚠").color(p.warn));
+                    theme::warning_icon(ui);
                     ui.label(RichText::new(tr("The source or target changed: compare again to update the result.")).small().color(p.warn));
                 } else if target_read_only {
-                    ui.label(RichText::new("⚠").color(p.warn));
+                    theme::warning_icon(ui);
                     ui.label(RichText::new(tr("The target connection is read-only: the script can be reviewed, not run.")).small().color(p.warn));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -254,6 +254,11 @@ impl From<Node> for FilterRow {
     }
 }
 
+/// A row's button, no taller than its fields.
+fn small_button(ui: &mut egui::Ui, icon: Ico, enabled: bool, tip: &str) -> egui::Response {
+    theme::icon_button_sized(ui, icon, enabled, tip, 20.0)
+}
+
 impl Group {
     fn sql(&self, driver: Driver, columns: &[ColumnInfo]) -> Result<Option<String>, &'static str> {
         let mut clauses = Vec::new();
@@ -307,10 +312,7 @@ impl Group {
                     ui.horizontal(|ui| {
                         ui.strong(")");
                         row.connector.show(ui, index + 1 < len);
-                        if ui
-                            .add(egui::Button::new("×").small().frame(false))
-                            .clicked()
-                        {
+                        if small_button(ui, Ico::Close, true, tr("Remove")).clicked() {
                             remove = Some(index);
                         }
                     });
@@ -356,10 +358,7 @@ impl Group {
                             ui.add(egui::TextEdit::singleline(&mut c.second).desired_width(140.0));
                         }
                         row.connector.show(ui, index + 1 < len);
-                        if ui
-                            .add(egui::Button::new("×").small().frame(false))
-                            .clicked()
-                        {
+                        if small_button(ui, Ico::Close, true, tr("Remove")).clicked() {
                             remove = Some(index);
                         }
                     });
@@ -556,26 +555,22 @@ impl FilterSort {
                                                     tr("Descending"),
                                                 );
                                             });
-                                        if ui
-                                            .add_enabled(
-                                                index > 0,
-                                                egui::Button::new("↑").frame(false),
-                                            )
+                                        if small_button(ui, Ico::MoveUp, index > 0, tr("Move up"))
                                             .clicked()
                                         {
                                             swap = Some((index, index - 1));
                                         }
-                                        if ui
-                                            .add_enabled(
-                                                index + 1 < len,
-                                                egui::Button::new("↓").frame(false),
-                                            )
-                                            .clicked()
+                                        if small_button(
+                                            ui,
+                                            Ico::MoveDown,
+                                            index + 1 < len,
+                                            tr("Move down"),
+                                        )
+                                        .clicked()
                                         {
                                             swap = Some((index, index + 1));
                                         }
-                                        if ui
-                                            .add(egui::Button::new("×").small().frame(false))
+                                        if small_button(ui, Ico::Close, true, tr("Remove"))
                                             .clicked()
                                         {
                                             remove = Some(index);
@@ -905,7 +900,7 @@ mod tests {
         assert!(h.query_by_label("All (AND)").is_none());
         assert!(h.query_by_label("Any (OR)").is_none());
         let connector = h.get_all_by_label("AND").nth(2).unwrap();
-        let remove = h.get_all_by_label("×").nth(2).unwrap();
+        let remove = h.get_all_by_label("Remove").nth(2).unwrap();
         assert!(connector.rect().right() <= remove.rect().left());
         assert!((connector.rect().center().y - remove.rect().center().y).abs() < 2.0);
         connector.click();

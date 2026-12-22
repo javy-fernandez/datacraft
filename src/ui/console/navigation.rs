@@ -1778,7 +1778,7 @@ mod tests {
         fn run_icons(shape: &egui::Shape) -> usize {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().map(run_icons).sum(),
-                egui::Shape::Text(t) => usize::from(t.galley.text() == "▶"),
+                egui::Shape::Mesh(_) => 1,
                 _ => 0,
             }
         }

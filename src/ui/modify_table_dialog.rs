@@ -188,7 +188,7 @@ impl ModifyTableDialog {
                         Some(Ok(plan)) => {
                             for w in &plan.warnings {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new("⚠").color(p.warn));
+                                    theme::warning_icon(ui);
                                     ui.add(egui::Label::new(RichText::new(w).color(p.warn)).wrap());
                                 });
                             }

@@ -776,6 +776,13 @@ pub fn icon_button_sized(
     }
 }
 
+/// The sign in front of a warning.
+pub fn warning_icon(ui: &mut Ui) {
+    let p = pal(ui);
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+    icons::paint(ui.painter(), rect, Ico::Problems, p.warn, &p, true);
+}
+
 /// Flat text button (with optional chevron) in the MainToolbar.Dropdown style.
 pub fn flat_button(
     ui: &mut Ui,

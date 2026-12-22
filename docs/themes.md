@@ -25,6 +25,7 @@ data folder. Importing a theme with the same name replaces it. **Remove** delete
   language defaults.
 
 A color the theme does not set is derived from its background and text. Text that would be hard
-to read, such as dark text on a strong selection, has its background softened. Icons, fonts,
-sizes, background images and the colors of states (errors, new or deleted rows) are not taken
-from the theme. JetBrains Fleet themes use another format and are not supported.
+to read, such as dark text on a strong selection, has its background softened. DataCraft keeps
+its own icons, drawn in the color the theme gives to actions. Fonts, sizes, background images and
+the colors of states (errors, new or deleted rows) are not taken from the theme. JetBrains Fleet
+themes use another format and are not supported.

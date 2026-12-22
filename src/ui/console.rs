@@ -1253,28 +1253,22 @@ impl Console {
             }
             changed = resp.changed();
             let has_matches = !matches.is_empty();
-            if theme::flat_button(
+            if theme::icon_button(
                 ui,
-                None,
-                "↑",
-                FontId::proportional(crate::ui::theme::ui_px(14.0)),
-                false,
+                Ico::MoveUp,
                 has_matches,
+                &crate::shortcuts::format(tr("Previous match (⇧⌘G)")),
             )
-            .on_hover_text(crate::shortcuts::format(tr("Previous match (⇧⌘G)")))
             .clicked()
             {
                 cmds.push(EditCmd::FindPrev);
             }
-            if theme::flat_button(
+            if theme::icon_button(
                 ui,
-                None,
-                "↓",
-                FontId::proportional(crate::ui::theme::ui_px(14.0)),
-                false,
+                Ico::MoveDown,
                 has_matches,
+                &crate::shortcuts::format(tr("Next match (⌘G)")),
             )
-            .on_hover_text(crate::shortcuts::format(tr("Next match (⌘G)")))
             .clicked()
             {
                 cmds.push(EditCmd::FindNext);
@@ -2973,7 +2967,7 @@ impl Console {
                                     let r = Rect::from_min_size(pos2(gutter_rect.left() + 5.0, y), vec2(17.0, row.height()));
                                     let response = ui.interact(r, editor_id.with(("run_statement", idx)), Sense::click()).on_hover_text(tr("Execute this statement"));
                                     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,!busy,trf("Execute statement {n}",&[("n",&(idx+1))])));
-                                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "▶", FontId::proportional(crate::ui::theme::ui_px(11.0)), green);
+                                    icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(12.0, 12.0)), Ico::Play, green, &pal, !busy);
                                     if response.clicked() && !busy { gutter_run = Some(idx); }
                                 }
                                 if bookmark_lines.contains(&line) {
