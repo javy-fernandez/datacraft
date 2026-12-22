@@ -364,10 +364,19 @@ pub const SEGOE_UI: &str = "Segoe UI";
 /// The interface's base text size, in points; [`ui_px`] scales the others with it.
 pub const DEFAULT_UI_FONT_SIZE: f32 = 13.0;
 
-/// The interface text size when none is picked: 12 pt on Windows, where grayscale text looks
-/// crisper smaller, as in Windows' own apps (#83); 13 pt elsewhere.
+/// Whether text uses the color stripes of the screen's pixels, as ClearType does.
+pub use egui::epaint::text::subpixel_rendering;
+
+/// Turns [`subpixel_rendering`] on or off; the fonts must be installed again and [`apply`] run.
+/// Only for a device where `egui_wgpu::supports_subpixel_text` holds.
+pub fn set_subpixel_rendering(on: bool) {
+    egui::epaint::text::set_subpixel_rendering(on);
+}
+
+/// The interface text size when none is picked: 12 pt on Windows in grayscale, where text looks
+/// crisper smaller, as in Windows' own apps (#83); 13 pt otherwise.
 pub fn default_ui_font_size() -> f32 {
-    if cfg!(windows) {
+    if cfg!(windows) && !subpixel_rendering() {
         12.0
     } else {
         DEFAULT_UI_FONT_SIZE
@@ -401,18 +410,20 @@ pub fn ui_px(size: f32) -> f32 {
     size * f32::from_bits(UI_SCALE.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// On Windows, grid-fit stems horizontally too (egui's default keeps them where the outline
+/// With subpixel rendering, letters keep their shape: only their height is fitted to the grid.
+/// Otherwise, on Windows, grid-fit stems horizontally too (egui's default keeps them where the outline
 /// puts them), so text stays crisp at 100 % scale (#83). macOS and Linux keep egui's
 /// default rendering, which looks better there. The editor font has cells of whole pixels
 /// (see [`mono`]), so its glyphs need no positions between pixels, which blur them.
 fn tweaked(data: FontData, mono: bool) -> FontData {
-    if !cfg!(windows) {
+    let subpixels = subpixel_rendering();
+    if !cfg!(windows) && !subpixels {
         return data;
     }
     data.tweak(egui::epaint::text::FontTweak {
         hinting_target: egui::epaint::text::HintingTarget::Smooth(
             egui::epaint::text::SmoothHinting {
-                light: false,
+                light: subpixels,
                 symmetric_rendering: false,
                 preserve_linear_metrics: false,
             },
@@ -564,11 +575,19 @@ pub fn install_fonts_with(ctx: &egui::Context, choice: &FontChoice) {
 
 // ------------------------------------------------------------------ visuals
 
-/// How glyph coverage turns into opacity. Windows has no ClearType in egui, so dark text on a
+/// How glyph coverage turns into opacity. Subpixel text is close to the weight of native apps as
+/// it is. In grayscale, Windows text would be paler than theirs, so dark text on a
 /// light background gets its edges strengthened, closer to native apps (#83). In dark mode
 /// egui's default does that so much that text looks bold, so Windows uses a lighter curve.
-fn text_contrast(dark: bool, windows: bool) -> egui::epaint::FontColorTransferFunction {
+fn text_contrast(
+    dark: bool,
+    windows: bool,
+    subpixels: bool,
+) -> egui::epaint::FontColorTransferFunction {
     use egui::epaint::FontColorTransferFunction as F;
+    if subpixels {
+        return F::Gamma(if dark { 0.9 } else { 0.8 });
+    }
     match (dark, windows) {
         (true, true) => F::Gamma(0.8),
         (true, false) => F::DARK_MODE_DEFAULT,
@@ -616,7 +635,8 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.collapsing_header_frame = false;
     v.indent_has_left_vline = false;
     v.handle_shape = egui::style::HandleShape::Circle;
-    v.text_options.color_transfer_function = text_contrast(dark, cfg!(windows));
+    v.text_options.color_transfer_function =
+        text_contrast(dark, cfg!(windows), subpixel_rendering());
 
     let hovered_border = match custom(dark) {
         Some((p, _)) => blend(p.control_border, p.text.gamma_multiply(0.25)),

@@ -84,6 +84,9 @@ mod views;
 #[cfg(all(test, target_os = "windows"))]
 mod readme_screenshots;
 
+/// Windows draws its own text this way; macOS stopped, and Linux desktops differ.
+const SUBPIXEL_TEXT_DEFAULT: bool = cfg!(windows);
+
 const STORAGE_KEY: &str = "datacraft_ui_state";
 const DEFAULT_FONT_SIZE: f32 = 13.0;
 /// Range of the interface text size in Settings: fixed row heights clip text beyond it.
@@ -328,6 +331,8 @@ struct Persisted {
     fonts: theme::FontChoice,
     /// Interface text size, in points (`None` = the system's default).
     interface_font_size: Option<f32>,
+    /// Text drawn with the screen's color stripes (`None` = the system's default).
+    subpixel_text: Option<bool>,
     /// The size 0.22.0–0.22.2 stored, 13 when untouched; only read, to keep a picked size.
     #[serde(rename = "ui_font_size", skip_serializing)]
     legacy_ui_font_size: Option<f32>,
@@ -383,6 +388,7 @@ impl Default for Persisted {
             font_size: DEFAULT_FONT_SIZE,
             fonts: Default::default(),
             interface_font_size: None,
+            subpixel_text: None,
             legacy_ui_font_size: None,
             max_rows: 1000,
             auto_complete: true,
@@ -498,7 +504,11 @@ pub struct DataCraftApp {
     fonts: theme::FontChoice,
     ui_font_size: f32,
     /// The fonts and size last installed, to reinstall them when they change.
-    applied_fonts: Option<(theme::FontChoice, f32)>,
+    applied_fonts: Option<(theme::FontChoice, f32, bool)>,
+    /// Text drawn with the screen's color stripes, as ClearType does.
+    subpixel_text: bool,
+    /// Whether this computer's graphics can do that.
+    subpixel_supported: bool,
     max_rows: usize,
     auto_complete: bool,
     status_msg: Option<(String, bool)>,
@@ -560,6 +570,11 @@ impl DataCraftApp {
         };
         let last_conn_id = conns.iter().map(|c| c.cfg.id).max().unwrap_or(0);
 
+        let subpixel_supported = cc.wgpu_render_state.as_ref().is_some_and(|render| {
+            egui_wgpu::supports_subpixel_text(&render.device, render.target_format)
+        });
+        let subpixel_text = persisted.subpixel_text.unwrap_or(SUBPIXEL_TEXT_DEFAULT);
+        theme::set_subpixel_rendering(subpixel_text && subpixel_supported);
         let ui_font_size = persisted.ui_font_size();
         theme::set_ui_font_size(ui_font_size);
         theme::install_fonts_with(&cc.egui_ctx, &persisted.fonts);
@@ -642,6 +657,8 @@ impl DataCraftApp {
             fonts: persisted.fonts.clone(),
             ui_font_size,
             applied_fonts: None,
+            subpixel_text,
+            subpixel_supported,
             max_rows: persisted.max_rows.max(1),
             auto_complete: persisted.auto_complete,
             status_msg: None,
@@ -682,7 +699,7 @@ impl DataCraftApp {
         }
         theme::apply(&cc.egui_ctx, app.dark);
         app.applied_dark = Some(app.dark);
-        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size));
+        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size, app.subpixel_text));
         app.perf.apply_style(&cc.egui_ctx);
         // Keyboard zoom is handled by the app (⌘= / ⌘- / ⌘0) so it is not applied twice.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -4891,6 +4908,21 @@ impl DataCraftApp {
                 );
                 ui.end_row();
             });
+        if self.subpixel_supported
+            && ui
+                .checkbox(&mut self.subpixel_text, tr("Subpixel text smoothing"))
+                .on_hover_text(tr(
+                    "Sharper text on screens at 100 % scale, like ClearType on Windows",
+                ))
+                .changed()
+        {
+            // The default size goes with it; a picked one stays.
+            let default = self.ui_font_size == theme::default_ui_font_size();
+            theme::set_subpixel_rendering(self.subpixel_text);
+            if default {
+                self.ui_font_size = theme::default_ui_font_size();
+            }
+        }
         self.ui_font_size = self.ui_font_size.round();
         self.font_size = self.font_size.round();
         if families.is_none() {
@@ -7437,7 +7469,7 @@ impl eframe::App for DataCraftApp {
             ctx.set_zoom_factor(self.zoom);
             self.applied_zoom = Some(self.zoom);
         }
-        let fonts = (self.fonts.clone(), self.ui_font_size);
+        let fonts = (self.fonts.clone(), self.ui_font_size, self.subpixel_text);
         let fonts_changed = self.applied_fonts.as_ref() != Some(&fonts);
         if fonts_changed {
             theme::set_ui_font_size(self.ui_font_size);
@@ -7574,6 +7606,8 @@ impl eframe::App for DataCraftApp {
             fonts: self.fonts.clone(),
             interface_font_size: (self.ui_font_size != theme::default_ui_font_size())
                 .then_some(self.ui_font_size),
+            subpixel_text: (self.subpixel_text != SUBPIXEL_TEXT_DEFAULT)
+                .then_some(self.subpixel_text),
             legacy_ui_font_size: None,
             max_rows: self.max_rows,
             auto_complete: self.auto_complete,
@@ -7750,6 +7784,8 @@ mod tests {
             fonts: Default::default(),
             ui_font_size: theme::default_ui_font_size(),
             applied_fonts: None,
+            subpixel_text: false,
+            subpixel_supported: false,
             max_rows: 1000,
             auto_complete: true,
             status_msg: None,

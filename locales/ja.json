@@ -195,6 +195,8 @@
     "Interface:": "インターフェイス:",
     "Editor:": "エディター:",
     "{font} (default)": "{font}（デフォルト）",
+    "Subpixel text smoothing": "サブピクセルでテキストを滑らかにする",
+    "Sharper text on screens at 100 % scale, like ClearType on Windows": "拡大率 100 % の画面で文字がよりくっきり表示されます（Windows の ClearType と同様）",
     "Reading the installed fonts…": "インストール済みのフォントを読み込んでいます…"
   },
   "console": {

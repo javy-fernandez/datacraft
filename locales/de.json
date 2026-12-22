@@ -195,6 +195,8 @@
     "Interface:": "Oberfläche:",
     "Editor:": "Editor:",
     "{font} (default)": "{font} (Standard)",
+    "Subpixel text smoothing": "Subpixel-Textglättung",
+    "Sharper text on screens at 100 % scale, like ClearType on Windows": "Schärferer Text auf Bildschirmen mit 100 % Skalierung, wie ClearType unter Windows",
     "Reading the installed fonts…": "Installierte Schriftarten werden gelesen…"
   },
   "console": {

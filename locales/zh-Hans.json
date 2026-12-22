@@ -195,6 +195,8 @@
     "Interface:": "界面：",
     "Editor:": "编辑器：",
     "{font} (default)": "{font}（默认）",
+    "Subpixel text smoothing": "子像素文本平滑",
+    "Sharper text on screens at 100 % scale, like ClearType on Windows": "在 100 % 缩放的屏幕上文字更清晰，类似 Windows 的 ClearType",
     "Reading the installed fonts…": "正在读取已安装的字体…"
   },
   "console": {
