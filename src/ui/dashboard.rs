@@ -169,14 +169,14 @@ pub struct Dashboards {
     png_wanted: Option<(u64, u64, u64)>,
     /// The store changed and must be written.
     dirty: bool,
-    /// Written to `dashboards.json` (not in demo mode or tests).
-    persist: bool,
+    /// The workspace's `dashboards.json` (none in demo mode or tests).
+    file: Option<std::path::PathBuf>,
 }
 
 impl Dashboards {
     /// The saved dashboards, with the tabs that were open.
-    pub fn load(open: Vec<u64>, active: Option<u64>) -> Self {
-        let store = dashboard::load();
+    pub fn load(file: std::path::PathBuf, open: Vec<u64>, active: Option<u64>) -> Self {
+        let store = dashboard::load(&file);
         let open: Vec<u64> = open
             .into_iter()
             .filter(|id| store.get(*id).is_some())
@@ -185,17 +185,16 @@ impl Dashboards {
             active: active.filter(|id| open.contains(id)),
             open,
             store,
-            persist: true,
+            file: Some(file),
             ..Default::default()
         }
     }
 
     /// Writes `dashboards.json` if something changed; returns the error to show, if any.
     pub fn save_if_dirty(&mut self) -> Option<String> {
-        if !std::mem::take(&mut self.dirty) || !self.persist {
-            return None;
-        }
-        dashboard::save(&self.store).err().map(|e| {
+        let dirty = std::mem::take(&mut self.dirty);
+        let file = self.file.as_ref().filter(|_| dirty)?;
+        dashboard::save(file, &self.store).err().map(|e| {
             trf(
                 "Could not save the dashboards: {error}",
                 &[("error", &format!("{e:#}"))],
@@ -646,7 +645,7 @@ impl Dashboards {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
             ui.add_space(10.0);
-            ui.label(RichText::new(&name).font(theme::bold(14.0)).color(p.text));
+            ui.label(RichText::new(&name).font(theme::title(14.0)).color(p.text));
             ui.add_space(10.0);
             if theme::add_button(ui, Ico::Plus, tr("Add Widget")).clicked() {
                 self.open_editor(id, None, cx);
@@ -999,7 +998,7 @@ impl Dashboards {
             widget.title.clone()
         };
         let title_resp = child.add(
-            egui::Label::new(RichText::new(&title).font(theme::bold(13.0)).color(p.text))
+            egui::Label::new(RichText::new(&title).font(theme::title(13.0)).color(p.text))
                 .truncate()
                 .selectable(false)
                 .sense(Sense::hover()),

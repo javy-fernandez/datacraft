@@ -38,6 +38,10 @@ exactly one supported object. Connection state and read-only mode gate writes.
 **Show DDL** reads catalog definitions for supported live SQL tables. Cached column
 metadata remains available for unsupported/offline readers and catalog failures;
 fallback scripts and the status message identify that cached columns were used.
+The definition opens in a tab of its own, one per object, that can be read, searched and
+copied but not edited; showing it again reuses the tab. **Refresh** (Ctrl+R) reads it from
+the server again, and **Open in console** makes a copy to edit and run.
+
 **Empty Table** uses DELETE; **Truncate** uses the engine's operation. SQLite uses
 DELETE and preserves its sequence. Destructive actions preview their SQL. Save or
 discard pending edits in the affected table's data editor before changing it.

@@ -502,7 +502,7 @@ impl UserDialog {
             });
         if pg {
             ui.add_space(12.0);
-            ui.label(RichText::new(tr("Attributes")).font(theme::bold(13.0)));
+            ui.label(RichText::new(tr("Attributes")).font(theme::title(13.0)));
             ui.add_space(6.0);
             egui::Grid::new("role_attrs")
                 .num_columns(4)
@@ -604,7 +604,7 @@ impl UserDialog {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{} {}", kind(&t), t.label()))
-                            .font(theme::bold(13.0)),
+                            .font(theme::title(13.0)),
                     );
                     if ui.small_button(tr("Remove")).clicked() {
                         remove = Some(t.clone());

@@ -154,6 +154,14 @@ pub enum Request {
         schema: Option<String>,
         request_id: u64,
     },
+    /// What the editor shows about a table under the pointer.
+    HoverInfo {
+        conn: ConnId,
+        db: String,
+        schema: String,
+        table: String,
+        request_id: u64,
+    },
     /// The real definition of a view (for "Edit View…" and "Generate DDL").
     ViewDefinition {
         conn: ConnId,
@@ -285,6 +293,24 @@ pub struct StatementExecution {
     pub results: std::ops::Range<usize>,
     pub elapsed: std::time::Duration,
     pub failed: bool,
+    /// What the server said; `None` if the user cancelled it.
+    pub error: Option<StatementError>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StatementError {
+    pub message: String,
+    pub at: Option<crate::sql::error_position::At>,
+}
+
+impl StatementError {
+    fn of<T>(result: &anyhow::Result<T>, cancelled: bool) -> Option<Self> {
+        let error = result.as_ref().err().filter(|_| !cancelled)?;
+        Some(Self {
+            message: format!("{error:#}"),
+            at: (error.downcast_ref::<crate::db::SqlError>()).map(|e| e.at),
+        })
+    }
 }
 
 pub enum Response {
@@ -390,6 +416,12 @@ pub enum Response {
         conn: ConnId,
         db: String,
         result: Result<Vec<SchemaInfo>, String>,
+    },
+    /// `None` where the engine or the user's rights don't give it.
+    HoverInfo {
+        request_id: u64,
+        details: Option<Box<crate::db::alter::TableDetails>>,
+        info: Option<Box<crate::db::object_info::ObjectInfo>>,
     },
     ObjectInfo {
         conn: ConnId,
@@ -1027,6 +1059,46 @@ async fn fetch_object_info(
         state.forget_meta(conn, &session).await;
     }
     result
+}
+
+type HoverInfo = (
+    Option<crate::db::alter::TableDetails>,
+    Option<crate::db::object_info::ObjectInfo>,
+);
+
+/// Columns and statistics of a table on the metadata session, each if it can be read.
+async fn hover_info(
+    state: &State,
+    conn: ConnId,
+    db: &str,
+    schema: &str,
+    table: &str,
+) -> Option<HoverInfo> {
+    let driver = state.live.lock().await.get(&conn).map(|l| l.cfg.driver)?;
+    let (session, target) = state.meta_session_for(conn, db).await.ok()?;
+    let mut s = session.lock().await;
+    let cancel = s.cancel_handle();
+    let query = async {
+        s.use_database(&target).await.ok()?;
+        let info = s.object_info(driver, schema, table, false).await.ok();
+        let details = crate::db::alter::load_details(&mut s, driver, schema, table)
+            .await
+            .ok();
+        Some((details, info))
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(15), query).await;
+    let broken = match result {
+        Ok(_) => s.is_closed(),
+        Err(_) => match cancel {
+            Some(h) => h.cancel().await.is_err(),
+            None => true,
+        },
+    };
+    drop(s);
+    if broken {
+        state.forget_meta(conn, &session).await;
+    }
+    result.ok().flatten()
 }
 
 fn table_objects(
@@ -2014,6 +2086,22 @@ async fn handle(req: Request, epoch: u64, state: &State) -> Vec<Response> {
                 result,
             }]
         }
+        Request::HoverInfo {
+            conn,
+            db,
+            schema,
+            table,
+            request_id,
+        } => {
+            let (details, info) = Box::pin(hover_info(state, conn, &db, &schema, &table))
+                .await
+                .unwrap_or_default();
+            vec![Response::HoverInfo {
+                request_id,
+                details: details.map(Box::new),
+                info: info.map(Box::new),
+            }]
+        }
         Request::ObjectCatalog {
             conn,
             db,
@@ -2379,6 +2467,10 @@ async fn handle(req: Request, epoch: u64, state: &State) -> Vec<Response> {
                         results: results.len()..end,
                         elapsed: began.elapsed(),
                         failed: result.is_err(),
+                        error: StatementError::of(
+                            &result,
+                            abandoned || running.cancelled.load(SeqCst),
+                        ),
                     });
                     match result {
                         Ok(rs) => results.extend(rs),
@@ -2542,6 +2634,7 @@ async fn execute_manual(
                 results: results.len()..end,
                 elapsed: began.elapsed(),
                 failed: result.is_err(),
+                error: StatementError::of(&result, abandoned || running.cancelled.load(SeqCst)),
             });
         }
         let failed = match result {
@@ -2811,14 +2904,20 @@ fn redact(message: String, password: &str) -> String {
 
 fn open_table_report(path: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     let path = report_path(path)?;
+    open_outside(&path)?;
+    Ok(path)
+}
+
+/// Opens a file or a folder with the program the system has for it.
+pub fn open_outside(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     let mut command = std::process::Command::new("explorer.exe");
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let mut command = std::process::Command::new("xdg-open");
-    command.arg(&path).spawn()?;
-    Ok(path)
+    command.arg(path).spawn()?;
+    Ok(())
 }
 
 async fn connect_and_load(
@@ -4091,6 +4190,9 @@ mod tests {
                 vec![0..2, 2..3, 3..3]
             );
             assert!(!executions[0].failed && !executions[1].failed && executions[2].failed);
+            assert!(executions[0].error.is_none());
+            let failure = executions[2].error.as_ref().unwrap();
+            assert_eq!(Some(&failure.message), error.as_ref());
             assert!(executions.iter().all(|e| !e.elapsed.is_zero()));
             assert!(executions.iter().map(|e| e.elapsed).sum::<Duration>() <= elapsed);
             assert!(

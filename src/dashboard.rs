@@ -8,7 +8,7 @@ use crate::db::{Cell, Driver};
 use crate::i18n::{tr, trf};
 use crate::worker::ConnId;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Width of the grid, in cells.
 pub const COLUMNS: u32 = 12;
@@ -407,13 +407,8 @@ impl Store {
     }
 }
 
-fn store_file() -> PathBuf {
-    crate::config::data_dir().join("dashboards.json")
-}
-
-pub fn load() -> Store {
-    let file = store_file();
-    let Ok(json) = std::fs::read_to_string(&file) else {
+pub fn load(file: &Path) -> Store {
+    let Ok(json) = std::fs::read_to_string(file) else {
         return Store::default();
     };
     let mut store: Store = match serde_json::from_str(&json) {
@@ -421,7 +416,7 @@ pub fn load() -> Store {
         Err(e) => {
             // Don't lose the dashboards: set the unreadable file aside before it gets overwritten.
             let backup = file.with_extension("json.bak");
-            let _ = std::fs::copy(&file, &backup);
+            let _ = std::fs::copy(file, &backup);
             eprintln!(
                 "unreadable dashboards.json ({e}); copy at {}",
                 backup.display()
@@ -436,13 +431,14 @@ pub fn load() -> Store {
     store
 }
 
-pub fn save(store: &Store) -> anyhow::Result<()> {
-    std::fs::create_dir_all(crate::config::data_dir())?;
+pub fn save(file: &Path, store: &Store) -> anyhow::Result<()> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
     // Atomic write: quitting halfway doesn't leave a truncated file.
-    let file = store_file();
     let tmp = file.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(store)?)?;
-    std::fs::rename(&tmp, &file)?;
+    std::fs::rename(&tmp, file)?;
     Ok(())
 }
 

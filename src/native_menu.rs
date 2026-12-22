@@ -39,10 +39,16 @@ pub enum MenuCommand {
     NewConnection,
     NewConsole,
     NewDashboard,
+    NewWorkspace,
+    ManageWorkspaces,
+    Commit,
+    OpenFolder,
     OpenSql,
     SaveSqlAs,
     ImportDataGripConsoles,
     CloseTab,
+    ReopenTab,
+    Search,
     // Edit (handled by `poll`; only `Find` reaches the app)
     Undo,
     Redo,
@@ -73,7 +79,7 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 34] = [
+    const ALL: [MenuCommand; 40] = [
         Self::About,
         Self::CheckUpdates,
         Self::Settings,
@@ -81,10 +87,16 @@ impl MenuCommand {
         Self::NewConnection,
         Self::NewConsole,
         Self::NewDashboard,
+        Self::NewWorkspace,
+        Self::ManageWorkspaces,
+        Self::Commit,
+        Self::OpenFolder,
         Self::OpenSql,
         Self::SaveSqlAs,
         Self::ImportDataGripConsoles,
         Self::CloseTab,
+        Self::ReopenTab,
+        Self::Search,
         Self::Undo,
         Self::Redo,
         Self::Cut,
@@ -148,7 +160,7 @@ pub struct NativeMenu {
     /// returns its text in the active language; used by [`NativeMenu::relabel`].
     labels: Vec<Labeled>,
     /// Last synced state (dark, explorer, results) so AppKit isn't touched every frame.
-    synced: Cell<Option<(bool, bool, bool)>>,
+    synced: Cell<Option<(Option<bool>, bool, bool)>>,
 }
 
 /// Menu entry whose text can be changed after creation.
@@ -236,13 +248,13 @@ impl NativeMenu {
     }
 
     /// Syncs the checks with the app state (cheap: only touches AppKit when it changes).
-    pub fn sync(&self, dark: bool, explorer_visible: bool, results_visible: bool) {
+    pub fn sync(&self, dark: Option<bool>, explorer_visible: bool, results_visible: bool) {
         let state = (dark, explorer_visible, results_visible);
         if self.synced.get() == Some(state) {
             return;
         }
-        self.theme_light.set_checked(!dark);
-        self.theme_dark.set_checked(dark);
+        self.theme_light.set_checked(dark == Some(false));
+        self.theme_dark.set_checked(dark == Some(true));
         self.explorer.set_checked(explorer_visible);
         self.results.set_checked(results_visible);
         self.synced.set(Some(state));
@@ -374,6 +386,14 @@ fn build() -> muda::Result<Built> {
                 acc(cmd | Modifiers::SHIFT, Code::KeyN),
             ),
             &item(MenuCommand::NewDashboard, || tr("New Dashboard…"), None),
+            &item(MenuCommand::OpenFolder, || tr("Open Folder…"), None),
+            &item(MenuCommand::NewWorkspace, || tr("New Workspace…"), None),
+            &item(
+                MenuCommand::ManageWorkspaces,
+                || tr("Manage Workspaces…"),
+                None,
+            ),
+            &item(MenuCommand::Commit, || tr("Commit…"), None),
             &item(
                 MenuCommand::OpenSql,
                 || tr("Open SQL script…"),
@@ -394,6 +414,11 @@ fn build() -> muda::Result<Built> {
                 MenuCommand::CloseTab,
                 || tr("Close tab"),
                 acc(cmd, Code::KeyW),
+            ),
+            &item(
+                MenuCommand::ReopenTab,
+                || tr("Reopen closed tab"),
+                acc(cmd | Modifiers::SHIFT, Code::KeyT),
             ),
         ],
     )?;
@@ -418,6 +443,7 @@ fn build() -> muda::Result<Built> {
             ),
             &sep(),
             &item(MenuCommand::Find, || tr("Find…"), acc(cmd, Code::KeyF)),
+            &item(MenuCommand::Search, || tr("Search everywhere…"), None),
         ],
     )?;
 

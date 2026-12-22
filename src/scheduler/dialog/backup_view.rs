@@ -3,7 +3,8 @@
 use super::{Action, Dialog};
 use crate::db::{ConnectionConfig, Driver, backup::BackupRequest};
 use crate::i18n::tr;
-use crate::ui::theme::Palette;
+use crate::ui::icons::Ico;
+use crate::ui::theme::{self, Palette};
 use egui::{Align, Layout, RichText, Ui, vec2};
 
 impl Dialog {
@@ -57,10 +58,13 @@ impl Dialog {
                         });
                 },
             );
-            if ui
-                .add_enabled(self.catalog_receiver.is_none(), egui::Button::new("↻"))
-                .on_hover_text(tr("Load databases"))
-                .clicked()
+            if theme::icon_button(
+                ui,
+                Ico::Refresh,
+                self.catalog_receiver.is_none(),
+                tr("Load databases"),
+            )
+            .clicked()
             {
                 self.load_catalog(ui.ctx(), connection, true);
             }
