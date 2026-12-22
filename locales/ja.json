@@ -144,7 +144,6 @@
     "Version {version}": "バージョン {version}",
     "Lightweight database client for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, Redis, MongoDB, InfluxDB and Kusto.": "PostgreSQL、MySQL、MariaDB、SQL Server、Oracle、SQLite、Snowflake、ClickHouse、Redis、MongoDB、InfluxDB、Kusto 用の軽量データベースクライアント。",
     "Made with Rust, egui and tokio": "Rust、egui、tokio で作成",
-    "Max rows per query:": "クエリあたりの最大行数:",
     "Rendering": "レンダリング",
     "software (CPU)": "ソフトウェア (CPU)",
     "Remote Desktop session": "リモート デスクトップ セッション",
@@ -192,8 +191,6 @@
     "Remove Jump Host": "踏み台を削除",
     "Local": "ローカル",
     "Fonts": "フォント",
-    "Interface:": "インターフェイス:",
-    "Editor:": "エディター:",
     "{font} (default)": "{font}（デフォルト）",
     "Reading the installed fonts…": "インストール済みのフォントを読み込んでいます…"
   },

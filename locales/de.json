@@ -144,7 +144,6 @@
     "Version {version}": "Version {version}",
     "Lightweight database client for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, Redis, MongoDB, InfluxDB and Kusto.": "Schlanker Datenbank-Client für PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, Redis, MongoDB, InfluxDB und Kusto.",
     "Made with Rust, egui and tokio": "Entwickelt mit Rust, egui und tokio",
-    "Max rows per query:": "Max. Zeilen pro Abfrage:",
     "Rendering": "Darstellung",
     "software (CPU)": "Software (CPU)",
     "Remote Desktop session": "Remotedesktop-Sitzung",
@@ -192,8 +191,6 @@
     "Remove Jump Host": "Jump-Host entfernen",
     "Local": "Lokal",
     "Fonts": "Schriftarten",
-    "Interface:": "Oberfläche:",
-    "Editor:": "Editor:",
     "{font} (default)": "{font} (Standard)",
     "Reading the installed fonts…": "Installierte Schriftarten werden gelesen…"
   },

@@ -144,7 +144,6 @@
     "Version {version}": "版本 {version}",
     "Lightweight database client for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, Redis, MongoDB, InfluxDB and Kusto.": "适用于 PostgreSQL、MySQL、MariaDB、SQL Server、Oracle、SQLite、Snowflake、ClickHouse、Redis、MongoDB、InfluxDB 和 Kusto 的轻量级数据库客户端。",
     "Made with Rust, egui and tokio": "使用 Rust、egui 和 tokio 构建",
-    "Max rows per query:": "每次查询的最大行数：",
     "Rendering": "渲染",
     "software (CPU)": "软件 (CPU)",
     "Remote Desktop session": "远程桌面会话",
@@ -192,8 +191,6 @@
     "Remove Jump Host": "移除跳板机",
     "Local": "本地",
     "Fonts": "字体",
-    "Interface:": "界面：",
-    "Editor:": "编辑器：",
     "{font} (default)": "{font}（默认）",
     "Reading the installed fonts…": "正在读取已安装的字体…"
   },
