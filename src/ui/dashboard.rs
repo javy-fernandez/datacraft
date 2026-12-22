@@ -646,7 +646,7 @@ impl Dashboards {
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
             ui.add_space(10.0);
-            ui.label(RichText::new(&name).font(theme::bold(14.0)).color(p.text));
+            ui.label(RichText::new(&name).font(theme::title(14.0)).color(p.text));
             ui.add_space(10.0);
             if theme::add_button(ui, Ico::Plus, tr("Add Widget")).clicked() {
                 self.open_editor(id, None, cx);
@@ -999,7 +999,7 @@ impl Dashboards {
             widget.title.clone()
         };
         let title_resp = child.add(
-            egui::Label::new(RichText::new(&title).font(theme::bold(13.0)).color(p.text))
+            egui::Label::new(RichText::new(&title).font(theme::title(13.0)).color(p.text))
                 .truncate()
                 .selectable(false)
                 .sense(Sense::hover()),

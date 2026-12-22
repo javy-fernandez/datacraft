@@ -195,6 +195,8 @@
     "Interface:": "Interface:",
     "Editor:": "Editor:",
     "{font} (default)": "{font} (padrão)",
+    "Subpixel text smoothing": "Suavização de texto por subpixels",
+    "Sharper text on screens at 100 % scale, like ClearType on Windows": "Texto mais nítido em telas com escala de 100 %, como o ClearType no Windows",
     "Reading the installed fonts…": "Lendo as fontes instaladas…"
   },
   "console": {
@@ -255,6 +257,10 @@
     "1 row affected": "1 linha afetada",
     "{n} rows affected": "{n} linhas afetadas",
     "Export to {format}": "Exportar para {format}",
+    "Filter History": "Histórico de filtros",
+    "Clear history": "Limpar histórico",
+    "No filters used on this table yet": "Nenhum filtro usado nesta tabela ainda",
+    "Filter by": "Filtrar por",
     "Filter by values": "Filtrar por valores",
     "{name}\nClick to sort": "{name}\nClique para ordenar",
     "Read-only cell": "Célula somente leitura",
@@ -2023,5 +2029,17 @@
     "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "Este painel foi importado: confira as consultas dos widgets (Editar widget…) antes de executá-las.",
     "Run Queries": "Executar consultas",
     "The widget is not on screen": "O widget não está na tela"
+  },
+  "themes": {
+    "Import JetBrains theme…": "Importar tema do JetBrains…",
+    "Import JetBrains Theme": "Importar tema do JetBrains",
+    "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes": "Plugins de temas (.jar, .zip), temas .theme.json e esquemas de editor .icls",
+    "Remove “{name}”": "Remover “{name}”",
+    "Could not remove the theme: {error}": "Não foi possível remover o tema: {error}",
+    "Could not import the theme: {error}": "Não foi possível importar o tema: {error}",
+    "Theme “{name}” imported": "Tema “{name}” importado",
+    "{count} themes imported": "{count} temas importados",
+    "There is no JetBrains theme in this file": "Não há nenhum tema do JetBrains neste arquivo",
+    "The file is too large": "O arquivo é grande demais"
   }
 }

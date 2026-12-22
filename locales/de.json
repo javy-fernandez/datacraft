@@ -195,6 +195,8 @@
     "Interface:": "Oberfläche:",
     "Editor:": "Editor:",
     "{font} (default)": "{font} (Standard)",
+    "Subpixel text smoothing": "Subpixel-Textglättung",
+    "Sharper text on screens at 100 % scale, like ClearType on Windows": "Schärferer Text auf Bildschirmen mit 100 % Skalierung, wie ClearType unter Windows",
     "Reading the installed fonts…": "Installierte Schriftarten werden gelesen…"
   },
   "console": {
@@ -255,6 +257,10 @@
     "1 row affected": "1 Zeile betroffen",
     "{n} rows affected": "{n} Zeilen betroffen",
     "Export to {format}": "Nach {format} exportieren",
+    "Filter History": "Filterverlauf",
+    "Clear history": "Verlauf löschen",
+    "No filters used on this table yet": "Für diese Tabelle wurden noch keine Filter verwendet",
+    "Filter by": "Filtern nach",
     "Filter by values": "Nach Werten filtern",
     "{name}\nClick to sort": "{name}\nZum Sortieren klicken",
     "Read-only cell": "Schreibgeschützte Zelle",
@@ -2023,5 +2029,17 @@
     "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "Dieses Dashboard wurde importiert: Prüfen Sie die Abfragen der Widgets (Widget bearbeiten…), bevor Sie sie ausführen.",
     "Run Queries": "Abfragen ausführen",
     "The widget is not on screen": "Das Widget ist nicht auf dem Bildschirm"
+  },
+  "themes": {
+    "Import JetBrains theme…": "JetBrains-Theme importieren…",
+    "Import JetBrains Theme": "JetBrains-Theme importieren",
+    "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes": "Theme-Plugins (.jar, .zip), .theme.json-Themes und .icls-Editorschemata",
+    "Remove “{name}”": "„{name}“ entfernen",
+    "Could not remove the theme: {error}": "Theme konnte nicht entfernt werden: {error}",
+    "Could not import the theme: {error}": "Theme konnte nicht importiert werden: {error}",
+    "Theme “{name}” imported": "Theme „{name}“ importiert",
+    "{count} themes imported": "{count} Themes importiert",
+    "There is no JetBrains theme in this file": "Diese Datei enthält kein JetBrains-Theme",
+    "The file is too large": "Die Datei ist zu groß"
   }
 }

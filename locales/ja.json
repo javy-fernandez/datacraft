@@ -195,6 +195,8 @@
     "Interface:": "インターフェイス:",
     "Editor:": "エディター:",
     "{font} (default)": "{font}（デフォルト）",
+    "Subpixel text smoothing": "サブピクセルでテキストを滑らかにする",
+    "Sharper text on screens at 100 % scale, like ClearType on Windows": "拡大率 100 % の画面で文字がよりくっきり表示されます（Windows の ClearType と同様）",
     "Reading the installed fonts…": "インストール済みのフォントを読み込んでいます…"
   },
   "console": {
@@ -255,6 +257,10 @@
     "1 row affected": "1 行が影響を受けました",
     "{n} rows affected": "{n} 行が影響を受けました",
     "Export to {format}": "{format} にエクスポート",
+    "Filter History": "フィルター履歴",
+    "Clear history": "履歴を消去",
+    "No filters used on this table yet": "このテーブルではまだフィルターが使われていません",
+    "Filter by": "この値で絞り込む",
     "Filter by values": "値で絞り込む",
     "{name}\nClick to sort": "{name}\nクリックしてソート",
     "Read-only cell": "読み取り専用のセル",
@@ -2023,5 +2029,17 @@
     "This dashboard was imported: check its widgets' queries (Edit Widget…) before running them.": "このダッシュボードはインポートされたものです。実行する前にウィジェットのクエリを確認してください（ウィジェットを編集…）。",
     "Run Queries": "クエリを実行",
     "The widget is not on screen": "ウィジェットが画面に表示されていません"
+  },
+  "themes": {
+    "Import JetBrains theme…": "JetBrains テーマをインポート…",
+    "Import JetBrains Theme": "JetBrains テーマをインポート",
+    "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes": "テーマプラグイン (.jar、.zip)、.theme.json テーマ、.icls エディター配色",
+    "Remove “{name}”": "「{name}」を削除",
+    "Could not remove the theme: {error}": "テーマを削除できませんでした: {error}",
+    "Could not import the theme: {error}": "テーマをインポートできませんでした: {error}",
+    "Theme “{name}” imported": "テーマ「{name}」をインポートしました",
+    "{count} themes imported": "{count} 個のテーマをインポートしました",
+    "There is no JetBrains theme in this file": "このファイルに JetBrains テーマはありません",
+    "The file is too large": "ファイルが大きすぎます"
   }
 }

@@ -148,7 +148,7 @@ pub struct NativeMenu {
     /// returns its text in the active language; used by [`NativeMenu::relabel`].
     labels: Vec<Labeled>,
     /// Last synced state (dark, explorer, results) so AppKit isn't touched every frame.
-    synced: Cell<Option<(bool, bool, bool)>>,
+    synced: Cell<Option<(Option<bool>, bool, bool)>>,
 }
 
 /// Menu entry whose text can be changed after creation.
@@ -236,13 +236,13 @@ impl NativeMenu {
     }
 
     /// Syncs the checks with the app state (cheap: only touches AppKit when it changes).
-    pub fn sync(&self, dark: bool, explorer_visible: bool, results_visible: bool) {
+    pub fn sync(&self, dark: Option<bool>, explorer_visible: bool, results_visible: bool) {
         let state = (dark, explorer_visible, results_visible);
         if self.synced.get() == Some(state) {
             return;
         }
-        self.theme_light.set_checked(!dark);
-        self.theme_dark.set_checked(dark);
+        self.theme_light.set_checked(dark == Some(false));
+        self.theme_dark.set_checked(dark == Some(true));
         self.explorer.set_checked(explorer_visible);
         self.results.set_checked(results_visible);
         self.synced.set(Some(state));

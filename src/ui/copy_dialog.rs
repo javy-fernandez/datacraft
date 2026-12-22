@@ -480,7 +480,7 @@ impl CopyDialog {
 
     fn columns_ui(&mut self, ui: &mut egui::Ui, target: &Target, to: Driver, p: &theme::Palette) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Columns")).font(theme::bold(13.0)));
+            ui.label(RichText::new(tr("Columns")).font(theme::title(13.0)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(tr("Suggest masking")).clicked() {
                     self.suggest_masks();
