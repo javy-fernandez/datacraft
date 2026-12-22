@@ -116,7 +116,6 @@
     "Data source of the active tab": "当前标签页的数据源",
     "Settings": "设置",
     "Max rows:": "最大行数：",
-    "Search tables": "搜索表",
     "More tool windows": "更多工具窗口",
     "Problems": "问题",
     "New console (⇧⌘N)": "新建控制台（⇧⌘N）",
@@ -2072,6 +2071,14 @@
     "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "在 100 % 缩放的屏幕上，次像素文字更清晰，类似 Windows 的 ClearType",
     "Pin tab": "固定标签页",
     "Unpin tab": "取消固定标签页",
-    "Reopen closed tab": "重新打开已关闭的标签页"
+    "Reopen closed tab": "重新打开已关闭的标签页",
+    "Search everywhere": "全局搜索",
+    "Search everywhere…": "全局搜索…",
+    "Routines": "例程",
+    "Search tables, columns, routines, consoles and actions": "搜索表、列、例程、控制台和操作",
+    "Type to search": "输入以搜索",
+    "Nothing found": "未找到任何内容",
+    "First {count} results": "前 {count} 个结果",
+    "Only databases already opened in the explorer are searched": "仅搜索已在资源管理器中打开的数据库"
   }
 }

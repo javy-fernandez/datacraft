@@ -6,7 +6,8 @@ fn format_for(text: &str, mac: bool) -> String {
     if mac {
         return text.to_owned();
     }
-    text.replace('⌘', "Ctrl+")
+    text.replace("⇧⇧", "Shift+Shift")
+        .replace('⌘', "Ctrl+")
         .replace('⌥', "Alt+")
         .replace('⇧', "Shift+")
         .replace('↩', "Enter")
@@ -22,6 +23,7 @@ mod tests {
             "Run (Shift+Ctrl+Enter)"
         );
         assert_eq!(super::format_for("⌥⌘L", false), "Alt+Ctrl+L");
+        assert_eq!(super::format_for("⇧⇧", false), "Shift+Shift");
         assert_eq!(super::format_for("⇧⌘↩", true), "⇧⌘↩");
     }
 }

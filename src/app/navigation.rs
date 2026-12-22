@@ -196,6 +196,20 @@ impl DataCraftApp {
         }
     }
 
+    /// Tabs by last use, the latest first.
+    pub(super) fn recent_tabs(&self) -> Vec<u64> {
+        (self.navigation.recent.iter())
+            .filter_map(|t| match t {
+                Target::Tab(id) => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn show_tab(&mut self, ctx: &egui::Context, id: u64) {
+        self.activate_navigation(ctx, Target::Tab(id), None);
+    }
+
     fn activate_navigation(
         &mut self,
         ctx: &egui::Context,
@@ -728,7 +742,12 @@ impl DataCraftApp {
         unique
     }
 
-    fn open_definition(&mut self, ctx: &egui::Context, definition: Definition, ddl: bool) {
+    pub(super) fn open_definition(
+        &mut self,
+        ctx: &egui::Context,
+        definition: Definition,
+        ddl: bool,
+    ) {
         match definition {
             Definition::Table(t, col) => {
                 if ddl {

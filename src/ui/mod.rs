@@ -22,6 +22,7 @@ pub mod import_dialog;
 pub mod inspector;
 pub mod mask_export_dialog;
 pub mod modify_table_dialog;
+pub mod name_match;
 pub mod object_browser;
 pub mod object_organization;
 pub mod performance;

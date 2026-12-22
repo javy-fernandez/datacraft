@@ -538,6 +538,18 @@ impl Console {
         c
     }
 
+    /// What the tab is.
+    pub fn icon(&self) -> Ico {
+        use crate::db::routines::RoutineKind;
+        match &self.routine {
+            Some(editor) if editor.reference.kind == RoutineKind::Function => Ico::Function,
+            Some(_) => Ico::Procedure,
+            None if self.table.is_some() => Ico::Table,
+            None if self.ddl.is_some() => Ico::Ddl,
+            None => Ico::Console,
+        }
+    }
+
     /// A Manual transaction is open, or may be: the first run is still on its way (its reply
     /// says whether it began one).
     pub fn may_hold_tx(&self) -> bool {

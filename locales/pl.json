@@ -116,7 +116,6 @@
     "Data source of the active tab": "Źródło danych aktywnej karty",
     "Settings": "Ustawienia",
     "Max rows:": "Maks. wierszy:",
-    "Search tables": "Szukaj tabel",
     "More tool windows": "Więcej okien narzędzi",
     "Problems": "Problemy",
     "New console (⇧⌘N)": "Nowa konsola (⇧⌘N)",
@@ -2072,6 +2071,14 @@
     "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Tekst subpikselowy jest ostrzejszy na ekranach w skali 100 %, jak ClearType w Windows",
     "Pin tab": "Przypnij kartę",
     "Unpin tab": "Odepnij kartę",
-    "Reopen closed tab": "Otwórz ponownie zamkniętą kartę"
+    "Reopen closed tab": "Otwórz ponownie zamkniętą kartę",
+    "Search everywhere": "Szukaj wszędzie",
+    "Search everywhere…": "Szukaj wszędzie…",
+    "Routines": "Procedury i funkcje",
+    "Search tables, columns, routines, consoles and actions": "Szukaj tabel, kolumn, procedur, konsoli i akcji",
+    "Type to search": "Pisz, aby wyszukać",
+    "Nothing found": "Nic nie znaleziono",
+    "First {count} results": "Pierwsze {count} wyników",
+    "Only databases already opened in the explorer are searched": "Przeszukiwane są tylko bazy już otwarte w eksploratorze"
   }
 }

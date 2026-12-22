@@ -73,6 +73,7 @@ mod navigation;
 mod routines;
 mod safety;
 mod schema_compare;
+mod search_everywhere;
 mod session_monitor;
 mod settings;
 mod tab_order;
@@ -478,6 +479,8 @@ impl Persisted {
 
 pub struct DataCraftApp {
     closed_tabs: tab_order::ClosedTabs,
+    search: Option<search_everywhere::Search>,
+    shift_taps: search_everywhere::ShiftTaps,
     navigation: navigation::State,
     worker: Worker,
     conns: Vec<ConnState>,
@@ -642,6 +645,8 @@ impl DataCraftApp {
         theme::install_fonts_with(&cc.egui_ctx, &persisted.fonts);
         let mut app = Self {
             closed_tabs: Default::default(),
+            search: None,
+            shift_taps: Default::default(),
             navigation: navigation::State::new(persisted.navigation_settings()),
             worker: Worker::start(cc.egui_ctx.clone()),
             conns,
@@ -4497,7 +4502,7 @@ impl DataCraftApp {
     // ---------------------------------------------------------------- UI
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.navigation_shortcuts(ctx) {
+        if self.search_shortcut(ctx) || self.navigation_shortcuts(ctx) {
             return;
         }
         // IDE zoom (⌘= / ⌘+ / ⌘- / ⌘0) and editor font (⌥⌘= / ⌥⌘-). The ⌥ variants go
@@ -4645,6 +4650,7 @@ impl DataCraftApp {
             || self.tx_prompt.is_some()
             || self.modify.is_some()
             || self.navigation.is_open()
+            || self.search.is_some()
             || (!self.object_browser.active
                 && self
                     .consoles
@@ -4700,77 +4706,11 @@ impl DataCraftApp {
     /// Native macOS menu commands. The menu takes their accelerators (⌘↩, ⌘S, ⌘=...), so the
     /// equivalent shortcuts in `shortcuts` only act if the menu was not installed.
     fn menu_commands(&mut self, ctx: &egui::Context) {
-        use crate::native_menu::MenuCommand as M;
         let Some(menu) = self.native_menu.as_ref() else {
             return;
         };
-        let cmds = menu.poll();
-        for cmd in cmds {
-            let modal = self.modal_open();
-            match cmd {
-                M::About => self.show_about = true,
-                M::CheckUpdates => self.check_for_updates(ctx),
-                M::Settings => self.open_settings(settings::Page::default()),
-                M::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                M::NewConnection if !modal => self.open_new_connection_dialog(),
-                M::NewConsole if !modal => self.new_console_here(),
-                M::OpenSql if !modal => self.open_sql_file(),
-                M::NewDashboard if !modal => self.dashboards.new_dashboard(),
-                M::SaveSqlAs if !modal && self.console_shown() => self.save_console_as(),
-                M::ImportDataGripConsoles if !modal => self.import_datagrip_consoles(),
-                M::CloseTab if !modal => self.close_active_tab(),
-                M::ReopenTab if !modal => self.reopen_closed_tab(),
-                // In a console: find in the editor; elsewhere: filter the explorer.
-                M::Find if !modal => {
-                    if self.object_browser.active {
-                        ctx.memory_mut(|m| m.request_focus(egui::Id::new("object_search")));
-                    } else if let Some(c) = self
-                        .consoles
-                        .get_mut(self.active)
-                        .filter(|_| self.dashboards.active.is_none())
-                    {
-                        c.open_find(false);
-                    } else {
-                        self.show_explorer = true;
-                        self.explorer.show_filter = true;
-                    }
-                }
-                M::ToggleExplorer => self.show_explorer = !self.show_explorer,
-                M::Navigate(cmd) if !modal => self.navigation_command(ctx, cmd),
-                M::ToggleResults => self.show_results = !self.show_results,
-                M::ThemeLight => self.pick_theme(false, None),
-                M::ThemeDark => self.pick_theme(true, None),
-                M::ZoomIn => self.zoom = zoom_in(self.zoom),
-                M::ZoomOut => self.zoom = zoom_out(self.zoom),
-                M::ZoomReset => self.zoom = 1.0,
-                M::FontBigger => self.font_size = (self.font_size + 1.0).min(32.0),
-                M::FontSmaller => self.font_size = (self.font_size - 1.0).max(8.0),
-                M::FontReset => self.font_size = DEFAULT_FONT_SIZE,
-                M::Run if !modal && self.console_shown() => self.run_console(self.active, false),
-                M::RunAll if !modal && self.console_shown() => self.run_console(self.active, true),
-                M::SaveChanges if !modal && self.console_shown() => self.save_active_changes(),
-                M::Reload if self.dashboards.active.is_some() => {}
-                // ⌘R: reload in the data editor, replace in a console (like DataGrip).
-                M::Reload if !modal => {
-                    if self.object_browser.active {
-                        if let Some(scope) = &self.object_browser.scope {
-                            self.load_database(scope.conn, scope.db.clone());
-                        }
-                    } else if let Some(c) = self
-                        .consoles
-                        .get_mut(self.active)
-                        .filter(|c| c.table.is_none())
-                    {
-                        c.open_find(true);
-                    } else {
-                        self.reload_active();
-                    }
-                }
-                // No help website: shows the app info window.
-                M::Help => self.show_about = true,
-                M::Shortcuts => self.open_settings(settings::Page::Keymap),
-                _ => {}
-            }
+        for cmd in menu.poll() {
+            self.menu_command(ctx, cmd);
         }
         if let Some(menu) = self.native_menu.as_ref() {
             menu.sync(
@@ -4778,6 +4718,76 @@ impl DataCraftApp {
                 self.show_explorer,
                 self.show_results,
             );
+        }
+    }
+
+    fn menu_command(&mut self, ctx: &egui::Context, cmd: crate::native_menu::MenuCommand) {
+        use crate::native_menu::MenuCommand as M;
+        let modal = self.modal_open();
+        match cmd {
+            M::About => self.show_about = true,
+            M::CheckUpdates => self.check_for_updates(ctx),
+            M::Settings => self.open_settings(settings::Page::default()),
+            M::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            M::NewConnection if !modal => self.open_new_connection_dialog(),
+            M::NewConsole if !modal => self.new_console_here(),
+            M::OpenSql if !modal => self.open_sql_file(),
+            M::NewDashboard if !modal => self.dashboards.new_dashboard(),
+            M::SaveSqlAs if !modal && self.console_shown() => self.save_console_as(),
+            M::ImportDataGripConsoles if !modal => self.import_datagrip_consoles(),
+            M::CloseTab if !modal => self.close_active_tab(),
+            M::ReopenTab if !modal => self.reopen_closed_tab(),
+            M::Search if !modal => self.open_search(ctx),
+            // In a console: find in the editor; elsewhere: filter the explorer.
+            M::Find if !modal => {
+                if self.object_browser.active {
+                    ctx.memory_mut(|m| m.request_focus(egui::Id::new("object_search")));
+                } else if let Some(c) = self
+                    .consoles
+                    .get_mut(self.active)
+                    .filter(|_| self.dashboards.active.is_none())
+                {
+                    c.open_find(false);
+                } else {
+                    self.show_explorer = true;
+                    self.explorer.show_filter = true;
+                }
+            }
+            M::ToggleExplorer => self.show_explorer = !self.show_explorer,
+            M::Navigate(cmd) if !modal => self.navigation_command(ctx, cmd),
+            M::ToggleResults => self.show_results = !self.show_results,
+            M::ThemeLight => self.pick_theme(false, None),
+            M::ThemeDark => self.pick_theme(true, None),
+            M::ZoomIn => self.zoom = zoom_in(self.zoom),
+            M::ZoomOut => self.zoom = zoom_out(self.zoom),
+            M::ZoomReset => self.zoom = 1.0,
+            M::FontBigger => self.font_size = (self.font_size + 1.0).min(32.0),
+            M::FontSmaller => self.font_size = (self.font_size - 1.0).max(8.0),
+            M::FontReset => self.font_size = DEFAULT_FONT_SIZE,
+            M::Run if !modal && self.console_shown() => self.run_console(self.active, false),
+            M::RunAll if !modal && self.console_shown() => self.run_console(self.active, true),
+            M::SaveChanges if !modal && self.console_shown() => self.save_active_changes(),
+            M::Reload if self.dashboards.active.is_some() => {}
+            // ⌘R: reload in the data editor, replace in a console (like DataGrip).
+            M::Reload if !modal => {
+                if self.object_browser.active {
+                    if let Some(scope) = &self.object_browser.scope {
+                        self.load_database(scope.conn, scope.db.clone());
+                    }
+                } else if let Some(c) = self
+                    .consoles
+                    .get_mut(self.active)
+                    .filter(|c| c.table.is_none())
+                {
+                    c.open_find(true);
+                } else {
+                    self.reload_active();
+                }
+            }
+            // No help website: shows the app info window.
+            M::Help => self.show_about = true,
+            M::Shortcuts => self.open_settings(settings::Page::Keymap),
+            _ => {}
         }
     }
 
@@ -4865,6 +4875,13 @@ impl DataCraftApp {
         ui.menu_button(tr("View"), |ui| self.view_menu(ui));
         ui.menu_button(tr("Navigate"), |ui| {
             crate::ui::theme::menu(ui);
+            let item = egui::Button::new(tr("Search everywhere…"))
+                .shortcut_text(crate::shortcuts::format("⇧⇧"));
+            if ui.add(item).clicked() {
+                self.open_search(ui.ctx());
+                ui.close();
+            }
+            ui.separator();
             for &(cmd, label, key) in console::navigation::ACTIONS {
                 if ui
                     .add(egui::Button::new(tr(label)).shortcut_text(crate::shortcuts::format(key)))
@@ -5261,11 +5278,10 @@ impl DataCraftApp {
                             ui.close();
                         }
                     });
-                    if theme::icon_button_sized(ui, Ico::Search, true, tr("Search tables"), 30.0)
-                        .clicked()
-                    {
-                        self.show_explorer = true;
-                        self.explorer.show_filter = !self.explorer.show_filter;
+                    let keys = crate::shortcuts::format("⇧⇧");
+                    let hint = format!("{} ({keys})", tr("Search everywhere"));
+                    if theme::icon_button_sized(ui, Ico::Search, true, &hint, 30.0).clicked() {
+                        self.open_search(ui.ctx());
                     }
                     drag_right = ui.min_rect().left();
                 }
@@ -5805,21 +5821,7 @@ impl DataCraftApp {
                                             }
                                             continue;
                                         }
-                                        let ico = if let Some(editor) = &c.routine {
-                                            if editor.reference.kind
-                                                == crate::db::routines::RoutineKind::Function
-                                            {
-                                                Ico::Function
-                                            } else {
-                                                Ico::Procedure
-                                            }
-                                        } else if c.table.is_some() {
-                                            Ico::Table
-                                        } else if c.ddl.is_some() {
-                                            Ico::Ddl
-                                        } else {
-                                            Ico::Console
-                                        };
+                                        let ico = c.icon();
                                         let busy = c.is_busy();
                                         let title = if busy {
                                             format!("{} …", c.title)
@@ -7643,6 +7645,7 @@ impl eframe::App for DataCraftApp {
             });
         self.dialogs(&ctx);
         self.navigation_ui(&ctx);
+        self.search_ui(&ctx);
         self.observe_navigation();
         if self.navigation.reveal_tab.is_some() {
             ctx.request_repaint();
@@ -7787,6 +7790,8 @@ mod tests {
     pub(super) fn tabs_app() -> DataCraftApp {
         DataCraftApp {
             closed_tabs: Default::default(),
+            search: None,
+            shift_taps: Default::default(),
             navigation: Default::default(),
             worker: Worker::start(egui::Context::default()),
             conns: Vec::new(),

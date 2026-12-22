@@ -44,6 +44,7 @@ pub enum MenuCommand {
     ImportDataGripConsoles,
     CloseTab,
     ReopenTab,
+    Search,
     // Edit (handled by `poll`; only `Find` reaches the app)
     Undo,
     Redo,
@@ -74,7 +75,7 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 35] = [
+    const ALL: [MenuCommand; 36] = [
         Self::About,
         Self::CheckUpdates,
         Self::Settings,
@@ -87,6 +88,7 @@ impl MenuCommand {
         Self::ImportDataGripConsoles,
         Self::CloseTab,
         Self::ReopenTab,
+        Self::Search,
         Self::Undo,
         Self::Redo,
         Self::Cut,
@@ -425,6 +427,7 @@ fn build() -> muda::Result<Built> {
             ),
             &sep(),
             &item(MenuCommand::Find, || tr("Find…"), acc(cmd, Code::KeyF)),
+            &item(MenuCommand::Search, || tr("Search everywhere…"), None),
         ],
     )?;
 

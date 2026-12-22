@@ -116,7 +116,6 @@
     "Data source of the active tab": "アクティブなタブのデータソース",
     "Settings": "設定",
     "Max rows:": "最大行数:",
-    "Search tables": "テーブルを検索",
     "More tool windows": "その他のツールウィンドウ",
     "Problems": "問題",
     "New console (⇧⌘N)": "新規コンソール (⇧⌘N)",
@@ -2072,6 +2071,14 @@
     "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "サブピクセルの文字は、Windows の ClearType のように、倍率 100 % の画面でより鮮明です",
     "Pin tab": "タブを固定",
     "Unpin tab": "タブの固定を解除",
-    "Reopen closed tab": "閉じたタブを再度開く"
+    "Reopen closed tab": "閉じたタブを再度開く",
+    "Search everywhere": "すべてを検索",
+    "Search everywhere…": "すべてを検索…",
+    "Routines": "ルーチン",
+    "Search tables, columns, routines, consoles and actions": "テーブル、列、ルーチン、コンソール、アクションを検索",
+    "Type to search": "入力して検索",
+    "Nothing found": "見つかりません",
+    "First {count} results": "最初の {count} 件",
+    "Only databases already opened in the explorer are searched": "エクスプローラーで開いたデータベースのみ検索されます"
   }
 }

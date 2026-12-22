@@ -116,7 +116,6 @@
     "Data source of the active tab": "Fonte de dados da aba ativa",
     "Settings": "Configurações",
     "Max rows:": "Máx. linhas:",
-    "Search tables": "Pesquisar tabelas",
     "More tool windows": "Mais janelas de ferramentas",
     "Problems": "Problemas",
     "New console (⇧⌘N)": "Novo console (⇧⌘N)",
@@ -2072,6 +2071,14 @@
     "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "O texto subpixel é mais nítido em telas com escala de 100 %, como o ClearType no Windows",
     "Pin tab": "Fixar aba",
     "Unpin tab": "Desafixar aba",
-    "Reopen closed tab": "Reabrir aba fechada"
+    "Reopen closed tab": "Reabrir aba fechada",
+    "Search everywhere": "Pesquisar em tudo",
+    "Search everywhere…": "Pesquisar em tudo…",
+    "Routines": "Rotinas",
+    "Search tables, columns, routines, consoles and actions": "Pesquisar tabelas, colunas, rotinas, consoles e ações",
+    "Type to search": "Digite para pesquisar",
+    "Nothing found": "Nada encontrado",
+    "First {count} results": "Primeiros {count} resultados",
+    "Only databases already opened in the explorer are searched": "Só são pesquisados os bancos de dados já abertos no explorador"
   }
 }

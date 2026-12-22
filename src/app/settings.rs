@@ -24,7 +24,7 @@ impl Page {
         Self::Keymap,
     ];
 
-    fn title(self) -> &'static str {
+    pub(super) fn title(self) -> &'static str {
         match self {
             Self::Appearance => tr("Appearance"),
             Self::Editor => tr("Editor"),
@@ -88,6 +88,14 @@ impl Page {
     }
 }
 
+/// Every option and its page; the shortcuts are found as actions.
+pub(super) fn all_options() -> Vec<(Page, &'static str)> {
+    (Page::ALL.into_iter())
+        .filter(|page| *page != Page::Keymap)
+        .flat_map(|page| page.options().into_iter().map(move |name| (page, name)))
+        .collect()
+}
+
 #[derive(Default)]
 pub(super) struct Window {
     pub page: Page,
@@ -145,6 +153,7 @@ fn shortcut_sections() -> Vec<Section> {
         (
             tr("General"),
             vec![
+                (tr("Search everywhere"), "⇧⇧"),
                 (tr("New console"), "⇧⌘N"),
                 (tr("Reopen closed tab"), "⇧⌘T"),
                 (tr("Settings…"), "⌥⌘S"),
@@ -227,7 +236,7 @@ fn shortcut_sections() -> Vec<Section> {
         ),
     ];
     if !cfg!(target_os = "macos") {
-        sections[0].1.insert(1, (tr("Close tab"), "⌘F4"));
+        sections[0].1.insert(2, (tr("Close tab"), "⌘F4"));
     }
     let navigation = console::navigation::ACTIONS
         .iter()
@@ -256,6 +265,12 @@ impl DataCraftApp {
             query: String::new(),
         };
         self.show_settings = true;
+    }
+
+    /// Settings with an option found.
+    pub(super) fn open_setting(&mut self, page: Page, name: &str) {
+        self.open_settings(page);
+        self.settings.query = name.to_string();
     }
 
     pub(super) fn settings_window(&mut self, ctx: &egui::Context, frame: egui::Frame) {

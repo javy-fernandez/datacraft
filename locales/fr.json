@@ -116,7 +116,6 @@
     "Data source of the active tab": "Source de données de l’onglet actif",
     "Settings": "Réglages",
     "Max rows:": "Lignes max. :",
-    "Search tables": "Rechercher des tables",
     "More tool windows": "Autres fenêtres d’outils",
     "Problems": "Problèmes",
     "New console (⇧⌘N)": "Nouvelle console (⇧⌘N)",
@@ -2072,6 +2071,14 @@
     "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Le texte sous-pixel est plus net sur les écrans à 100 % d'échelle, comme ClearType sous Windows",
     "Pin tab": "Épingler l'onglet",
     "Unpin tab": "Détacher l'onglet",
-    "Reopen closed tab": "Rouvrir l'onglet fermé"
+    "Reopen closed tab": "Rouvrir l'onglet fermé",
+    "Search everywhere": "Rechercher partout",
+    "Search everywhere…": "Rechercher partout…",
+    "Routines": "Routines",
+    "Search tables, columns, routines, consoles and actions": "Rechercher des tables, colonnes, routines, consoles et actions",
+    "Type to search": "Tapez pour rechercher",
+    "Nothing found": "Aucun résultat",
+    "First {count} results": "{count} premiers résultats",
+    "Only databases already opened in the explorer are searched": "Seules les bases déjà ouvertes dans l’explorateur sont parcourues"
   }
 }

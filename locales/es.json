@@ -116,7 +116,6 @@
     "Data source of the active tab": "Data source de la pestaña activa",
     "Settings": "Ajustes",
     "Max rows:": "Máx. filas:",
-    "Search tables": "Buscar tablas",
     "More tool windows": "Más tool windows",
     "Problems": "Problemas",
     "New console (⇧⌘N)": "Nueva consola (⇧⌘N)",
@@ -2072,6 +2071,14 @@
     "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "El texto subpíxel es más nítido en pantallas al 100 % de escala, como ClearType en Windows",
     "Pin tab": "Fijar pestaña",
     "Unpin tab": "Desfijar pestaña",
-    "Reopen closed tab": "Reabrir pestaña cerrada"
+    "Reopen closed tab": "Reabrir pestaña cerrada",
+    "Search everywhere": "Buscar en todas partes",
+    "Search everywhere…": "Buscar en todas partes…",
+    "Routines": "Rutinas",
+    "Search tables, columns, routines, consoles and actions": "Buscar tablas, columnas, rutinas, consolas y acciones",
+    "Type to search": "Escriba para buscar",
+    "Nothing found": "No se encontró nada",
+    "First {count} results": "Primeros {count} resultados",
+    "Only databases already opened in the explorer are searched": "Solo se busca en las bases de datos ya abiertas en el explorador"
   }
 }
