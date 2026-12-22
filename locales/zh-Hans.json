@@ -154,6 +154,7 @@
     "Show frame statistics": "显示帧统计",
     "Show completions while typing": "输入时显示补全建议",
     "Copy SQL": "复制 SQL",
+    "Open in console": "在控制台中打开",
     "Saving…": "正在保存…",
     "Table “{name}” created": "表“{name}”已创建",
     "{n} rows imported into “{table}”": "已将 {n} 行导入“{table}”",

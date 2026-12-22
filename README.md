@@ -154,7 +154,7 @@ A table's context menu has the same actions in the explorer tree and in **Object
 
 | Action | What it does |
 | --- | --- |
-| **Show DDL** | Reads the table's definition from the catalog. A middle click on a table, view, procedure or function does the same without opening the menu. When the catalog can't be read, the script is built from cached columns, and the status message says so. |
+| **Show DDL** | Reads the table's definition from the catalog and shows it in a read-only tab; **Open in console** makes a copy to edit. A middle click on a table, view, procedure or function does the same without opening the menu. When the catalog can't be read, the script is built from cached columns, and the status message says so. |
 | **Duplicate Table** | Copies the structure, or the structure and data, to a new name in the same schema. An existing table is never overwritten. Tables the engine can't copy faithfully, such as those with triggers, are refused. |
 | **Export Table…** | Writes the complete table as CSV, TSV or JSON on its own connection, ignoring the grid's page and filters. An existing file is replaced only if you allow it, and only after the export succeeds. |
 | **Dump SQL File** | Writes structure and data, structure only, or data only as SQL, with full binary and long values. |

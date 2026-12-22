@@ -16,7 +16,7 @@ also finds routines.
 | New Procedure… / New Function… | database, schema, folder or routine menu | Opens the routine dialog with a template for the engine |
 | Edit… | routine menu, or double-click | Reads the definition from the server into the dialog |
 | Execute… | routine menu | Asks for argument values and runs the call in a new console |
-| Generate DDL | routine menu | Opens the server's own `CREATE` statement in a console |
+| Generate DDL | routine menu | Opens the server's own `CREATE` statement in a read-only tab |
 | Drop… | routine menu | Confirms and drops it; PostgreSQL and Snowflake name the overload by its argument types |
 
 ## Routine dialog

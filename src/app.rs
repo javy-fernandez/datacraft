@@ -66,6 +66,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 mod dashboards;
+mod ddl_tab;
 mod fk_nav;
 mod navigation;
 mod routines;
@@ -294,6 +295,8 @@ struct PersistedConsole {
     routine_comment: Option<crate::ui::routine_dialog::RoutineComment>,
     #[serde(default)]
     routine: Option<(crate::db::routines::RoutineRef, String, bool)>,
+    #[serde(default)]
+    ddl: Option<console::DdlSource>,
     title: String,
     text: String,
     conn: Option<u64>,
@@ -314,6 +317,7 @@ impl PersistedConsole {
     /// Its text is nowhere else: neither saved to a file nor on a server.
     fn only_copy(&self) -> bool {
         self.table.is_none()
+            && self.ddl.is_none()
             && match &self.file {
                 Some((path, _)) => !path.exists() && !self.text.trim().is_empty(),
                 None => !self.text.trim().is_empty(),
@@ -767,6 +771,7 @@ impl DataCraftApp {
                     self.consoles.push(console);
                 }
                 (Some(_), None) => {}
+                (None, None) if pc.ddl.is_some() => {}
                 (None, _) => {
                     let mut file = None;
                     let mut text = pc.text;
@@ -789,6 +794,7 @@ impl DataCraftApp {
                     }
                     let mut c = Console::new(id, pc.title, text, conn);
                     c.file = file;
+                    c.ddl = pc.ddl;
                     c.navigation.saved = pc.editor_navigation;
                     c.navigation.saved.apply_settings(&self.navigation.settings);
                     c.db = pc.db.filter(|_| conn.is_some());
@@ -2170,6 +2176,9 @@ impl DataCraftApp {
     // ---------------------------------------------------------------- execution
 
     fn run_console(&mut self, idx: usize, all: bool) {
+        if self.consoles.get(idx).is_some_and(|c| c.ddl.is_some()) {
+            return;
+        }
         if let Some(reference) = self
             .consoles
             .get(idx)
@@ -2208,6 +2217,9 @@ impl DataCraftApp {
     }
 
     fn run_selected_statements(&mut self, index: usize, statements: Vec<String>) {
+        if self.consoles.get(index).is_some_and(|c| c.ddl.is_some()) {
+            return;
+        }
         if let Some(reference) = self
             .consoles
             .get(index)
@@ -2647,6 +2659,10 @@ impl DataCraftApp {
             Generate::Select => format!("SELECT {}\nFROM {table};", cols.join(", ")),
             Generate::Ddl => ddl(driver, &table, columns),
         };
+        if kind == Generate::Ddl {
+            self.open_ddl(console::DdlSource::Table(t.clone()), text);
+            return;
+        }
         let default_db = c.default_db().map(str::to_string);
         let target = self
             .consoles
@@ -2654,14 +2670,14 @@ impl DataCraftApp {
             .filter(|c| {
                 c.conn == Some(t.conn)
                     && c.table.is_none()
+                    && c.ddl.is_none()
                     && c.db.as_ref().or(default_db.as_ref()) == Some(&t.db)
             })
             .map(|_| self.active);
         match target {
             Some(i) => self.consoles[i].append_text(ctx, &text),
             None => {
-                let title = (kind == Generate::Ddl).then(|| format!("{}.sql", t.table));
-                let i = self.new_console(Some(t.conn), title, text);
+                let i = self.new_console(Some(t.conn), None, text);
                 self.consoles[i].db = Some(t.db.clone());
             }
         }
@@ -4054,7 +4070,7 @@ impl DataCraftApp {
         // That connection's data editors no longer make sense.
         let active_id = self.consoles.get(self.active).map(|c| c.id);
         self.consoles
-            .retain(|c| !(c.table.is_some() && c.conn.is_none()));
+            .retain(|c| c.conn.is_some() || (c.table.is_none() && c.ddl.is_none()));
         self.active = active_id
             .and_then(|id| self.consoles.iter().position(|c| c.id == id))
             .unwrap_or(0)
@@ -4103,7 +4119,9 @@ impl DataCraftApp {
     }
 
     fn save_console_as(&mut self) {
-        let Some(console) = self.consoles.get(self.active).filter(|c| c.table.is_none()) else {
+        let Some(console) =
+            (self.consoles.get(self.active)).filter(|c| c.table.is_none() && c.ddl.is_none())
+        else {
             return;
         };
         let Some(path) = rfd::FileDialog::new()
@@ -4197,7 +4215,7 @@ impl DataCraftApp {
         let mut wrote = false;
         let mut error = None;
         for c in &mut self.consoles {
-            if c.table.is_some() || c.routine.is_some() {
+            if c.table.is_some() || c.routine.is_some() || c.ddl.is_some() {
                 continue;
             }
             let before = c.file.as_ref().map(|f| f.saved);
@@ -4386,7 +4404,7 @@ impl DataCraftApp {
     fn remove_console(&mut self, idx: usize, keep: bool) {
         if idx < self.consoles.len() {
             let mut c = self.consoles.remove(idx);
-            if keep && c.table.is_none() && c.routine.is_none() {
+            if keep && c.table.is_none() && c.routine.is_none() && c.ddl.is_none() {
                 let result = save_console_file(&mut c);
                 if let Some(file) = c.file.as_ref().filter(|f| f.managed)
                     && c.text.trim().is_empty()
@@ -4472,6 +4490,10 @@ impl DataCraftApp {
                 .consoles
                 .get(self.active)
                 .is_some_and(|c| c.table.is_some());
+        if self.ddl_shown() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::R)) {
+            self.refresh_ddl(ctx, self.active);
+            return;
+        }
         let unfocused = ctx.memory(|m| m.focused().is_none());
         let (back, forward) = ctx.input_mut(|i| {
             (
@@ -4592,6 +4614,7 @@ impl DataCraftApp {
         // A console: save it to its file now (it is also saved while typing).
         if let Some(c) = self.consoles.get_mut(self.active)
             && c.table.is_none()
+            && c.ddl.is_none()
         {
             match save_console_file(c) {
                 Ok(_) => {
@@ -4754,7 +4777,7 @@ impl DataCraftApp {
                 && self
                     .consoles
                     .get(self.active)
-                    .is_some_and(|c| c.table.is_none());
+                    .is_some_and(|c| c.table.is_none() && c.ddl.is_none());
             if ui
                 .add_enabled(can_save, egui::Button::new(tr("Save console as .sql…")))
                 .clicked()
@@ -5095,7 +5118,10 @@ impl DataCraftApp {
                     };
                     let busy = self.object_browser.active
                         || self.consoles.get(self.active).is_some_and(|c| {
-                            c.is_busy() || c.table.is_some() || c.routine.is_some()
+                            c.is_busy()
+                                || c.table.is_some()
+                                || c.routine.is_some()
+                                || c.ddl.is_some()
                         });
                     let resp = theme::flat_button(
                         ui,
@@ -5212,7 +5238,8 @@ impl DataCraftApp {
             .conn(id)
             .is_some_and(|c| matches!(c.status, ConnStatus::Disconnected | ConnStatus::Error(_)));
         if let Some(c) = self.consoles.get_mut(self.active) {
-            if c.is_busy() || c.table.is_some() || c.routine.is_some() || c.conn == Some(id) {
+            let fixed = c.table.is_some() || c.routine.is_some() || c.ddl.is_some();
+            if c.is_busy() || fixed || c.conn == Some(id) {
                 return;
             }
             // A Manual console releases its own session first (asking if a transaction is open).
@@ -5415,7 +5442,13 @@ impl DataCraftApp {
                                     t.table.clone(),
                                 ));
                             }
-                            None => crumbs.push((Some(Ico::Console), c.title.clone())),
+                            None => {
+                                let icon = match &c.ddl {
+                                    Some(_) => Ico::Ddl,
+                                    None => Ico::Console,
+                                };
+                                crumbs.push((Some(icon), c.title.clone()))
+                            }
                         }
                     }
                     let n = crumbs.len();
@@ -5713,6 +5746,8 @@ impl DataCraftApp {
                                             }
                                         } else if c.table.is_some() {
                                             Ico::Table
+                                        } else if c.ddl.is_some() {
+                                            Ico::Ddl
                                         } else {
                                             Ico::Console
                                         };
@@ -5754,7 +5789,8 @@ impl DataCraftApp {
                                         } else if resp.clicked() {
                                             activate = Some(i);
                                         }
-                                        if resp.double_clicked() && c.table.is_none() {
+                                        let can_rename = c.table.is_none() && c.ddl.is_none();
+                                        if resp.double_clicked() && can_rename {
                                             start_rename = Some((c.id, c.title.clone()));
                                         }
                                         if resp.middle_clicked() {
@@ -5764,7 +5800,7 @@ impl DataCraftApp {
                                             crate::ui::theme::menu(ui);
                                             if ui
                                                 .add_enabled(
-                                                    c.table.is_none(),
+                                                    can_rename,
                                                     egui::Button::new(tr("Rename")),
                                                 )
                                                 .clicked()
@@ -5967,7 +6003,7 @@ impl DataCraftApp {
         let is_console = self
             .consoles
             .get(self.active)
-            .is_some_and(|c| c.table.is_none() && c.routine.is_none());
+            .is_some_and(|c| c.table.is_none() && c.routine.is_none() && c.ddl.is_none());
         let mut actions = Vec::new();
         let conn_list = self.conn_list();
 
@@ -6065,6 +6101,8 @@ impl DataCraftApp {
             }
             let out = if console.routine.is_some() {
                 console.show_routine(ui, &cx)
+            } else if console.ddl.is_some() {
+                console.show_ddl(ui, &cx)
             } else if console.table.is_some() {
                 console.show_table(ui, &cx)
             } else {
@@ -6170,6 +6208,8 @@ impl DataCraftApp {
                         self.reload_table(idx);
                     }
                 }
+                ConsoleAction::RefreshDdl => self.refresh_ddl(ui.ctx(), idx),
+                ConsoleAction::DdlToConsole => self.ddl_to_console(idx),
                 ConsoleAction::Ddl => {
                     if let Some(c) = self.consoles.get(idx)
                         && let (Some(conn), Some(t)) = (c.conn, c.table.as_ref())
@@ -7538,6 +7578,7 @@ impl eframe::App for DataCraftApp {
                         .routine
                         .as_ref()
                         .map(|r| (r.reference.clone(), r.saved.clone(), r.transaction)),
+                    ddl: c.ddl.clone(),
                     title: c.title.clone(),
                     text: c.text.clone(),
                     conn: c.conn,
@@ -7897,6 +7938,7 @@ mod tests {
         let app = h.state_mut();
         app.restore_tabs(
             vec![PersistedConsole {
+                ddl: None,
                 editor_navigation: Default::default(),
                 routine_comment: None,
                 routine: None,

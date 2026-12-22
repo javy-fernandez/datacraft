@@ -154,6 +154,7 @@
     "Show frame statistics": "Afficher les statistiques d’images",
     "Show completions while typing": "Afficher les suggestions pendant la saisie",
     "Copy SQL": "Copier le SQL",
+    "Open in console": "Ouvrir dans une console",
     "Saving…": "Enregistrement…",
     "Table “{name}” created": "Table « {name} » créée",
     "{n} rows imported into “{table}”": "{n} lignes importées dans « {table} »",

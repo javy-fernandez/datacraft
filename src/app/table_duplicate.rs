@@ -344,8 +344,7 @@ impl DataCraftApp {
                 }
                 _ => return,
             };
-            let index = self.new_console(Some(conn), Some(format!("{}.sql", table.table)), text);
-            self.consoles[index].db = Some(table.db);
+            self.open_ddl(console::DdlSource::Table(table), text);
             return;
         }
         let Some(dialog) = self

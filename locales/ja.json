@@ -154,6 +154,7 @@
     "Show frame statistics": "フレーム統計を表示",
     "Show completions while typing": "入力中に補完候補を表示",
     "Copy SQL": "SQL をコピー",
+    "Open in console": "コンソールで開く",
     "Saving…": "保存中…",
     "Table “{name}” created": "テーブル「{name}」を作成しました",
     "{n} rows imported into “{table}”": "「{table}」に {n} 行をインポートしました",

@@ -1768,19 +1768,19 @@ mod tests {
     }
 
     #[test]
-    fn ddl_reuses_a_matching_editor_and_local_ctes_navigate_locally() {
+    fn ddl_leaves_the_editor_alone_and_local_ctes_navigate_locally() {
         let mut app = metadata_app("SELECT * FROM public.users;");
         let ctx = egui::Context::default();
         let original = app.consoles[0].text.clone();
         app.navigate_reference(&ctx, 1, 23, true);
-        assert!(app.consoles[0].text.starts_with(&original));
+        assert_eq!(app.consoles[0].text, original);
+        assert!(app.consoles[app.active].ddl.is_some());
         assert!(
             app.consoles[app.active]
                 .text
                 .to_ascii_uppercase()
                 .contains("CREATE TABLE")
         );
-        assert_eq!(app.active, 0);
         app.active = 0;
         app.consoles[0].text = "WITH totals AS (SELECT 1) SELECT * FROM totals;".into();
         app.navigate_reference(&ctx, 1, 42, true);

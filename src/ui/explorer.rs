@@ -97,7 +97,9 @@ struct GroupDialog {
 #[derive(Clone, Copy)]
 struct ConnDrag(ConnId);
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(
+    Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub struct TableRef {
     pub conn: ConnId,
     pub db: String,

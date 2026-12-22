@@ -109,6 +109,8 @@ pub struct Console {
     pub navigation: navigation::State,
     execution: execution::State,
     pub routine: Option<crate::ui::routine_dialog::RoutineEditor>,
+    /// If Some, the tab shows this object's definition, read-only.
+    pub ddl: Option<DdlSource>,
     pub id: u64,
     pub title: String,
     pub text: String,
@@ -160,6 +162,43 @@ pub struct Console {
     pub tx_released: bool,
 }
 
+/// The object whose definition a DDL tab shows.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DdlSource {
+    Table(crate::ui::explorer::TableRef),
+    Routine(crate::db::routines::RoutineRef),
+}
+
+impl DdlSource {
+    pub fn conn(&self) -> ConnId {
+        match self {
+            Self::Table(t) => t.conn,
+            Self::Routine(r) => r.conn,
+        }
+    }
+
+    pub fn db(&self) -> &str {
+        match self {
+            Self::Table(t) => &t.db,
+            Self::Routine(r) => &r.db,
+        }
+    }
+
+    pub fn schema(&self) -> &str {
+        match self {
+            Self::Table(t) => &t.schema,
+            Self::Routine(r) => &r.schema,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Table(t) => &t.table,
+            Self::Routine(r) => &r.name,
+        }
+    }
+}
+
 /// State of the editor's find / replace bar.
 struct FindState {
     query: String,
@@ -199,6 +238,21 @@ enum EditCmd {
     ReplaceOne,
     ReplaceAll,
     CloseFind,
+}
+
+impl EditCmd {
+    /// Whether a read-only tab takes it: it neither edits the text nor runs it.
+    fn only_reads(self) -> bool {
+        matches!(
+            self,
+            Self::Navigate(_)
+                | Self::Copy
+                | Self::Find
+                | Self::FindNext
+                | Self::FindPrev
+                | Self::CloseFind
+        )
+    }
 }
 
 /// State of a table data editor.
@@ -270,6 +324,10 @@ pub enum ConsoleAction {
     Navigate(navigation::Command),
     BookmarkAssigned(String),
     SaveRoutine,
+    /// Read the definition of a DDL tab again.
+    RefreshDdl,
+    /// Open a copy of the DDL tab's text in a console.
+    DdlToConsole,
     ApplyFilter,
     /// Forget the filters used on the table.
     ClearFilterHistory,
@@ -339,6 +397,7 @@ impl Console {
             navigation: navigation::State::new(&text),
             execution: Default::default(),
             routine: None,
+            ddl: None,
             id,
             title,
             text,
@@ -588,6 +647,61 @@ impl Console {
         }
         if let Some(stmt) = self.history_popup(ui) {
             self.insert_text(&ctx, &stmt);
+        }
+        self.navigation_ui(ui, cx, &mut actions);
+        actions
+    }
+
+    pub fn set_ddl(&mut self, text: String) {
+        self.text = text;
+        self.cursor = None;
+        self.navigation.sync_text(&self.text);
+    }
+
+    /// The definition of an object: its text can be read, searched and copied.
+    pub fn show_ddl(&mut self, ui: &mut Ui, cx: &ConsoleCtx<'_>) -> Vec<ConsoleAction> {
+        let mut actions = Vec::new();
+        let mut cmds = self.shortcut_cmds(ui);
+        toolbar_row(ui, |ui| {
+            let font = FontId::proportional(crate::ui::theme::ui_px(12.5));
+            let button = |ui: &mut Ui, icon, label| {
+                theme::flat_button(ui, Some(icon), label, font.clone(), false, true).clicked()
+            };
+            if button(ui, Ico::Refresh, tr("Refresh")) {
+                actions.push(ConsoleAction::RefreshDdl);
+            }
+            if button(ui, Ico::Search, tr("Find…")) {
+                cmds.push(EditCmd::Find);
+            }
+            if button(ui, Ico::Copy, tr("Copy SQL")) {
+                ui.ctx().copy_text(self.text.clone());
+            }
+            theme::toolbar_separator(ui);
+            if button(ui, Ico::Console, tr("Open in console")) {
+                actions.push(ConsoleAction::DdlToConsole);
+            }
+            if let Some(source) = &self.ddl {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    let place = match source.schema() {
+                        "" => source.db().to_string(),
+                        schema if schema == source.db() => schema.to_string(),
+                        schema => format!("{} / {schema}", source.db()),
+                    };
+                    let text = RichText::new(format!("{place} · {}", tr("Read-only")));
+                    ui.label(text.small().color(theme::pal(ui).muted));
+                });
+            }
+        });
+        hline(ui);
+        if self.find.is_some() {
+            self.find_bar(ui, &mut cmds);
+            hline(ui);
+        }
+        self.editor(ui, cx, &mut cmds);
+        let ctx = ui.ctx().clone();
+        for cmd in cmds {
+            self.apply_cmd(&ctx, cx, cmd, &mut actions);
         }
         self.navigation_ui(ui, cx, &mut actions);
         actions
@@ -863,7 +977,7 @@ impl Console {
         self.find = Some(FindState {
             query: selected.unwrap_or(query),
             replace: repl,
-            show_replace: replace || shown,
+            show_replace: (replace || shown) && self.ddl.is_none(),
             case_sensitive,
             whole_word: false,
             focus: true,
@@ -984,6 +1098,9 @@ impl Console {
         cmd: EditCmd,
         actions: &mut Vec<ConsoleAction>,
     ) {
+        if self.ddl.is_some() && !cmd.only_reads() {
+            return;
+        }
         match cmd {
             EditCmd::Navigate(cmd) => self.navigation_command(ctx, cx.driver, cmd, actions),
             EditCmd::Format => self.reformat(ctx, cx),
@@ -1214,6 +1331,7 @@ impl Console {
         let current = self
             .cursor
             .and_then(|c| matches.iter().position(|m| *m == c));
+        let read_only = self.ddl.is_some();
         let Some(f) = self.find.as_mut() else { return };
         let mut changed = false;
         let row = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
@@ -1250,7 +1368,7 @@ impl Console {
             if theme::icon_button_sized(
                 ui,
                 chevron,
-                true,
+                !read_only,
                 &crate::shortcuts::format(tr("Show or hide replace (⌘R)")),
                 22.0,
             )
@@ -2920,6 +3038,7 @@ impl Console {
         let line_h = theme::code_line_height(&font);
         let editor_id = self.editor_id();
         let focused = ui.memory(|m| m.has_focus(editor_id));
+        let read_only = self.ddl.is_some();
         let busy = self.is_busy();
 
         // Autocompletion keys: consumed before the TextEdit sees them.
@@ -3072,7 +3191,14 @@ impl Console {
                             .flatten()
                             .and_then(|s| s.cursor.char_range())
                             .filter(|r| !r.is_empty());
-                        let mut output = egui::TextEdit::multiline(&mut self.text)
+                        let mut fixed;
+                        let buffer: &mut dyn egui::TextBuffer = if read_only {
+                            fixed = self.text.as_str();
+                            &mut fixed
+                        } else {
+                            &mut self.text
+                        };
+                        let mut output = egui::TextEdit::multiline(buffer)
                             .id(editor_id)
                             .font(font.clone())
                             .code_editor()
@@ -3155,7 +3281,7 @@ impl Console {
                                     if on_caret { pal.gutter_fg_caret } else { pal.gutter_fg },
                                 ); }
                                 let green = egui::Color32::from_rgb(65, 160, 85);
-                                if let Some(&idx) = statement_lines.get(&line) {
+                                if let Some(&idx) = statement_lines.get(&line).filter(|_| !read_only) {
                                     let r = Rect::from_min_size(pos2(gutter_rect.left() + 5.0, y), vec2(17.0, row.height()));
                                     let response = ui.interact(r, editor_id.with(("run_statement", idx)), Sense::click()).on_hover_text(tr("Execute this statement"));
                                     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,!busy,trf("Execute statement {n}",&[("n",&(idx+1))])));
@@ -3165,7 +3291,7 @@ impl Console {
                                 if bookmark_lines.contains(&line) {
                                     ui.painter().text(pos2(gutter_rect.left() + 24.0, y + text_shift), egui::Align2::LEFT_TOP, "◆", font.clone(), pal.accent);
                                 }
-                                if let Some(&problem_index) = problem_lines.get(&line) {
+                                if let Some(&problem_index) = problem_lines.get(&line).filter(|_| !read_only) {
                                     let problem = &index.issues[problem_index];
                                     let r = Rect::from_min_size(pos2(gutter_rect.right() - 3.0, y), vec2(4.0, row.height()));
                                     ui.painter().rect_filled(r, 0.0, if problem.error { pal.error } else { pal.accent });
@@ -3182,7 +3308,7 @@ impl Console {
                         }
                         let scope_clip = ui.clip_rect().intersect(output.text_clip_rect.expand(1.0));
                         let scope_painter = ui.painter().with_clip_rect(scope_clip);
-                        scope_painter.extend(self.navigation.outlines(&output.galley, output.galley_pos, pal.execution_scope_border, scope_clip));
+                        if !read_only { scope_painter.extend(self.navigation.outlines(&output.galley, output.galley_pos, pal.execution_scope_border, scope_clip)); }
                         self.execution.show(ui,&output.galley,output.galley_pos,font_size,pal.text_muted);
 
                         if let Some(range) = output.cursor_range {
@@ -3214,7 +3340,7 @@ impl Console {
                             crate::ui::theme::menu(ui);
                             ui.menu_button(tr("Navigate"), |ui| navigation::menu(ui, cmds));
                             ui.separator();
-                            editor_menu(ui, busy, crate::db::plan::explain_statement("x", driver, true).is_some(), has_selection, cmds);
+                            editor_menu(ui, busy, crate::db::plan::explain_statement("x", driver, true).is_some(), has_selection, read_only, cmds);
                         });
                         // ⌘-click or middle click: the DDL of the name under the pointer.
                         if (output.response.middle_clicked()
@@ -3272,6 +3398,9 @@ impl Console {
     }
 
     fn open_completion(&mut self, cursor: usize, cx: &ConsoleCtx<'_>, auto: bool) {
+        if self.ddl.is_some() {
+            return;
+        }
         let chars: Vec<char> = self.text.chars().collect();
         let cursor = cursor.min(chars.len());
         let mut start = cursor;
@@ -3510,6 +3639,7 @@ fn editor_menu(
     busy: bool,
     analyze: bool,
     has_selection: bool,
+    read_only: bool,
     cmds: &mut Vec<EditCmd>,
 ) {
     ui.set_min_width(250.0);
@@ -3556,6 +3686,9 @@ fn editor_menu(
         (Some(EditCmd::History), tr("Query History"), "⌥⌘E", true),
     ];
     for (cmd, label, shortcut, enabled) in items {
+        if read_only && !cmd.is_some_and(EditCmd::only_reads) {
+            continue;
+        }
         match cmd {
             None => {
                 ui.separator();
