@@ -73,6 +73,15 @@ pub fn is_sql(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("sql"))
 }
 
+/// The icon of a file, by its type.
+pub fn icon(path: &Path) -> Ico {
+    if is_sql(path) {
+        Ico::Console
+    } else {
+        Ico::Document
+    }
+}
+
 fn hidden(name: &str) -> bool {
     name.starts_with('.')
 }
@@ -371,10 +380,8 @@ impl Files {
         }
         let icon = if entry.folder {
             Ico::Folder
-        } else if is_sql(&entry.path) {
-            Ico::Console
         } else {
-            Ico::Document
+            self::icon(&entry.path)
         };
         let mark = Rect::from_min_size(pos2(x + 20.0, y - 8.0), Vec2::splat(16.0));
         icons::paint(&painter, mark, icon, p.icon, &p, true);

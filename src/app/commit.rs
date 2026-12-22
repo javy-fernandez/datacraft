@@ -377,8 +377,18 @@ impl State {
                         egui::WidgetInfo::selected(kind, true, selected, &name)
                     });
                     let painter = ui.painter_at(back);
+                    let mut left = rect.left() + indent + 24.0;
+                    if let Row::File(path, _) = r {
+                        let at = Rect::from_center_size(
+                            pos2(left + 7.0, rect.center().y),
+                            vec2(16.0, 16.0),
+                        );
+                        let icon = crate::ui::files::icon(path);
+                        icons::paint(&painter, at, icon, p.icon, &p, true);
+                        left += 21.0;
+                    }
                     let name = painter.text(
-                        pos2(rect.left() + indent + 24.0, rect.center().y),
+                        pos2(left, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         name,
                         FontId::proportional(theme::ui_px(13.0)),
