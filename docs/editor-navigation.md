@@ -30,7 +30,7 @@ Open **Navigate** in the application menu, SQL toolbar, or editor context menu f
 | Jump to a numbered bookmark | Physical Ctrl+Shift+0…9 |
 | Next/previous highlighted issue | F2 / Shift+F2 |
 | Select a referenced object in Database Explorer | Command+Alt+B on macOS; Alt+Shift+B elsewhere |
-| Open a reference's DDL or local declaration | Command+B or Command-click |
+| Open a reference's DDL or local declaration | Command+B, Command-click or middle click |
 
 The switcher scrolls only when the selected row changes, so an idle switcher stops repainting. Esc or its close button cancels and returns focus to the current editor. Losing application focus also cancels, including when the operating system misses Control release. A quick Ctrl+Tab press and release switches immediately even when both arrive in one frame.
 
@@ -38,9 +38,29 @@ Bookmarks are saved with each console. Editor navigation settings and recorded s
 
 **Navigate → Editor navigation settings** controls line numbers, word movement endpoints, stopping at line breaks, and issue priority. It also records additional shortcuts for navigation actions, including paragraph selection. The standard shortcuts remain available; Reset removes an additional assignment. Recorded shortcuts require Ctrl or Command, and known system and editing shortcuts remain reserved. Character-producing Option and AltGr input is preserved.
 
-Reference navigation uses the console's connection and database metadata. It handles tables, views, columns, schemas, routines, table aliases, and local CTE declarations. Quoted names retain their case. Ambiguous catalog matches present a choice. Explorer navigation expands the object's folders and scrolls to the selected node; Generated DDL reuses a matching active SQL console; otherwise it opens a new editable console. Connected engines use the existing server definition readers where supported; an offline table definition can be an approximation from cached columns. Local declarations can be navigated without a connection.
+Reference navigation uses the console's connection and database metadata. It handles tables, views, columns, schemas, routines, table aliases, and local CTE declarations. Quoted names retain their case. Ambiguous catalog matches present a choice. Explorer navigation expands the object's folders and scrolls to the selected node; DDL opens in a read-only tab of its own. Connected engines use the existing server definition readers where supported; an offline table definition can be an approximation from cached columns. Local declarations can be navigated without a connection.
 
-Issue navigation currently covers unmatched brackets, unfinished quoted text or block comments, and trailing whitespace. Right-click a gutter issue marker to choose all issues or the highest priority. Full SQL grammar and semantic validation continue to come from the database when a statement runs. Reference resolution is conservative and does not implement a complete SQL semantic model for nested or correlated queries.
+Resting the pointer on a name shows what it stands for: a table's columns, comment, approximate rows and engine; a column's type, default, keys and comment; a routine's parameters. What the loaded schema has shows at once and the rest follows from the catalog, read once per table until the schema is refreshed. Column comments come from MySQL, MariaDB and ClickHouse. The information offers the DDL and the table's data, and closes with a key, a click or when the pointer leaves. **Settings → Editor → Show information on hover** turns it off.
+
+Drag an editor tab to move it; Esc cancels. **Pin tab** in its context menu keeps it at the start, with a pin in place of the close button (click it to unpin). Closing others, to a side or all leaves pinned tabs open. Command+Shift+T (Ctrl+Shift+T elsewhere) reopens the last closed tab in its place, a table with its filter and order, as far back as 50 tabs since DataCraft started. Ctrl+F4 closes the active tab on Windows and Linux; on macOS it is Command+W.
+
+When the database refuses a statement, the editor underlines the text the error is about and marks its line in the gutter. Rest the pointer on either to read the message; F2 goes to it. The place comes from the server where it gives one (PostgreSQL, SQL Server's line, Oracle, ClickHouse, Snowflake, HANA, Firebird, DuckDB), otherwise from the name or text quoted in the message, as MySQL, MariaDB and SQLite do. An error about data, such as a duplicate key, marks only the line of the statement. The mark moves with edits elsewhere and goes away when its statement changes or runs again.
+
+Issue navigation covers that error, unmatched brackets, unfinished quoted text or block comments, and trailing whitespace. Right-click a gutter issue marker to choose all issues or the highest priority. Full SQL grammar and semantic validation continue to come from the database when a statement runs. Reference resolution is conservative and does not implement a complete SQL semantic model for nested or correlated queries.
+
+## Joins
+
+After `JOIN`, the completion list starts with whole joins: the table, an alias when the query uses them, and the condition. After `ON`, it offers the condition alone. They open with the space when **Show completions while typing** is on, and with Ctrl+Space. Enter or Tab inserts one.
+
+They come from the foreign keys that lead from or to the tables already in the query, the one joined last first. Where there is no key, a column named after a table with a single primary key, such as `user_id` for `users.id`, is offered marked **by name**; check those. Only the tables of the same query count: neither those of another statement nor those of a subquery.
+
+## Query history
+
+**Query history** in the console's toolbar (Option+Command+E, Ctrl+Alt+E elsewhere) lists the statements that ran on the console's connection, the latest first, with the time or the day and red for those that failed. Type to search: every word has to be in the statement. Arrows and Enter, or a click, insert a statement at the caret. **All connections** lists the others too, and **Clear history** forgets the ones of the list's connection, or all of them.
+
+The last 2000 statements are kept between sessions in `query-history.jsonl`, in DataCraft's data folder on this computer, which only its user can read (on Windows, by the folder's own permissions). Statements that set or compare a password and those over 64 KB last only until DataCraft closes. A script leaves its last 50 statements. To keep nothing, turn off **Settings > General > Keep the query history**, which also deletes the file.
+
+## Trying it
 
 To try execution scopes in a connected PostgreSQL or SQLite console, enter `SELECT 1;` and `SELECT 2;` on separate lines. Move the caret between them and check that the outline follows the current statement. Run with Command/Ctrl+Enter, or click either gutter triangle, and check that only that statement executes and receives a timing label. Open File Structure, select both statements, and execute the selection to run both in source order.
 

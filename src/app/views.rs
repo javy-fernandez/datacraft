@@ -143,8 +143,7 @@ impl DataCraftApp {
             "{};\n",
             views::create_view_sql(driver, &spec, &t.table, false)
         );
-        let i = self.new_console(Some(t.conn), Some(format!("{}.sql", t.table)), text);
-        self.consoles[i].db = Some(t.db);
+        self.open_ddl(crate::ui::console::DdlSource::Table(t), text);
     }
 
     pub(super) fn view_dialog(&mut self, ctx: &egui::Context) {

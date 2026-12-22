@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
+use crate::sql::error_position::At;
 use anyhow::anyhow;
 use futures_util::TryStreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -163,7 +164,14 @@ fn pg_error(e: tokio_postgres::Error) -> anyhow::Error {
             if let Some(hint) = db.hint() {
                 msg.push_str(&trf("\nHint: {hint}", &[("hint", &hint)]));
             }
-            anyhow!(msg)
+            match db.position() {
+                Some(tokio_postgres::error::ErrorPosition::Original(n)) => super::SqlError {
+                    message: msg,
+                    at: At::Character((*n as usize).saturating_sub(1)),
+                }
+                .into(),
+                _ => anyhow!(msg),
+            }
         }
         None => anyhow!(e.to_string()),
     }

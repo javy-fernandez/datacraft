@@ -167,7 +167,9 @@ fn run_batch(
     let mut batch = Batch::new(conn, sql);
     loop {
         let start = Instant::now();
-        let Some(mut stmt) = batch.next()? else { break };
+        let Some(mut stmt) = batch.next().map_err(|e| input_error(e, sql))? else {
+            break;
+        };
         let mut rs = ResultSet {
             statement: if parameters.is_empty() {
                 stmt.expanded_sql()
@@ -214,6 +216,34 @@ fn run_batch(
         results.push(rs);
     }
     Ok(results)
+}
+
+/// Without the statement, which rusqlite adds to the message.
+#[cfg(windows)]
+fn input_error(error: rusqlite::Error, script: &str) -> anyhow::Error {
+    match error {
+        rusqlite::Error::SqlInputError {
+            msg, sql, offset, ..
+        } => {
+            // The offset is within what was left of the script.
+            let before = script.strip_suffix(sql.as_str()).map(str::len);
+            match (before, usize::try_from(offset)) {
+                (Some(before), Ok(offset)) => super::SqlError {
+                    message: msg,
+                    at: crate::sql::error_position::At::Byte(before + offset),
+                }
+                .into(),
+                _ => anyhow!(msg),
+            }
+        }
+        other => other.into(),
+    }
+}
+
+/// The system's SQLite may be too old to give the place.
+#[cfg(not(windows))]
+fn input_error(error: rusqlite::Error, _script: &str) -> anyhow::Error {
+    error.into()
 }
 
 fn is_dml(sql: &str) -> bool {
