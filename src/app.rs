@@ -75,6 +75,7 @@ mod safety;
 mod schema_compare;
 mod session_monitor;
 mod settings;
+mod tab_order;
 mod table_duplicate;
 mod table_export;
 mod table_grants;
@@ -312,9 +313,34 @@ struct PersistedConsole {
     /// The `.sql` the console is saved to, and whether it is in DataCraft's consoles folder.
     #[serde(default)]
     file: Option<(std::path::PathBuf, bool)>,
+    #[serde(default)]
+    pinned: bool,
 }
 
 impl PersistedConsole {
+    fn of(c: &Console) -> Self {
+        Self {
+            editor_navigation: c.navigation.saved.clone(),
+            routine_comment: c.routine.as_ref().map(|r| r.comment.clone()),
+            routine: c
+                .routine
+                .as_ref()
+                .map(|r| (r.reference.clone(), r.saved.clone(), r.transaction)),
+            ddl: c.ddl.clone(),
+            title: c.title.clone(),
+            text: c.text.clone(),
+            conn: c.conn,
+            table: c
+                .table
+                .as_ref()
+                .map(|t| (t.schema.clone(), t.table.clone())),
+            table_view: c.table.as_ref().map(|t| t.view).unwrap_or_default(),
+            db: c.db.clone(),
+            file: c.file.as_ref().map(|f| (f.path.clone(), f.managed)),
+            pinned: c.pinned,
+        }
+    }
+
     /// Its text is nowhere else: neither saved to a file nor on a server.
     fn only_copy(&self) -> bool {
         self.table.is_none()
@@ -451,6 +477,7 @@ impl Persisted {
 }
 
 pub struct DataCraftApp {
+    closed_tabs: tab_order::ClosedTabs,
     navigation: navigation::State,
     worker: Worker,
     conns: Vec<ConnState>,
@@ -614,6 +641,7 @@ impl DataCraftApp {
         theme::set_ui_font_size(ui_font_size);
         theme::install_fonts_with(&cc.egui_ctx, &persisted.fonts);
         let mut app = Self {
+            closed_tabs: Default::default(),
             navigation: navigation::State::new(persisted.navigation_settings()),
             worker: Worker::start(cc.egui_ctx.clone()),
             conns,
@@ -753,92 +781,100 @@ impl DataCraftApp {
     /// Keep saved SQL accessible without selecting or creating a console at startup.
     fn restore_tabs(&mut self, consoles: Vec<PersistedConsole>, active: usize) {
         for pc in consoles {
-            if !self.reopen_tabs && !pc.only_copy() {
-                continue;
-            }
-            let conn = pc
-                .conn
-                .filter(|id| self.conns.iter().any(|c| c.cfg.id == *id));
-            let id = self.alloc_console_id();
-            match (pc.table, conn) {
-                (Some((schema, table)), Some(conn)) => {
-                    let mut console = Console::new_table(id, conn, pc.db, schema, table);
-                    console
-                        .navigation
-                        .saved
-                        .apply_settings(&self.navigation.settings);
-                    if let Some(t) = &mut console.table {
-                        t.save_on_row_change = self.save_on_row_change;
-                        t.view = pc.table_view;
-                    }
-                    self.consoles.push(console);
-                }
-                (Some(_), None) => {}
-                (None, None) if pc.ddl.is_some() => {}
-                (None, _) => {
-                    let mut file = None;
-                    let mut text = pc.text;
-                    if pc.routine.is_none()
-                        && let Some((path, managed)) = pc.file
-                    {
-                        // The file wins: it may have been edited outside DataCraft.
-                        let saved = match std::fs::read_to_string(&path) {
-                            Ok(on_disk) => {
-                                text = on_disk;
-                                crate::saved_consoles::text_hash(&text)
-                            }
-                            Err(_) => 0,
-                        };
-                        file = Some(crate::saved_consoles::ConsoleFile {
-                            path,
-                            managed,
-                            saved,
-                        });
-                    }
-                    let mut c = Console::new(id, pc.title, text, conn);
-                    c.file = file;
-                    c.ddl = pc.ddl;
-                    c.navigation.saved = pc.editor_navigation;
-                    c.navigation.saved.apply_settings(&self.navigation.settings);
-                    c.db = pc.db.filter(|_| conn.is_some());
-                    if let Some((reference, saved, transaction)) = pc.routine
-                        && let Some(driver) =
-                            conn.and_then(|id| self.conn(id)).map(|c| c.cfg.driver)
-                    {
-                        let spec = crate::db::routines::RoutineSpec {
-                            kind: reference.kind,
-                            schema: reference.schema.clone(),
-                            name: reference.name.clone(),
-                            ..Default::default()
-                        };
-                        let mut dialog = crate::ui::routine_dialog::RoutineDialog::edit_routine(
-                            reference.conn,
-                            driver,
-                            reference.db.clone(),
-                            spec,
-                            0,
-                        );
-                        dialog.loading = None;
-                        dialog.raw = Some(c.text.clone());
-                        c.routine = Some(crate::ui::routine_dialog::RoutineEditor {
-                            comment: pc.routine_comment.unwrap_or_default(),
-                            reference,
-                            dialog,
-                            saved,
-                            submitted: None,
-                            transaction,
-                            page: Default::default(),
-                            word_wrap: false,
-                            outline: true,
-                            snippets: true,
-                        });
-                    }
-                    self.consoles.push(c);
-                }
+            if self.reopen_tabs || pc.only_copy() {
+                self.restore_tab(pc);
             }
         }
         self.active = active.min(self.consoles.len().saturating_sub(1));
         self.object_browser.active = true;
+    }
+
+    /// Adds a saved tab after the others; `false` if what it shows went with its connection.
+    fn restore_tab(&mut self, pc: PersistedConsole) -> bool {
+        let pinned = pc.pinned;
+        let conn = pc
+            .conn
+            .filter(|id| self.conns.iter().any(|c| c.cfg.id == *id));
+        let id = self.alloc_console_id();
+        match (pc.table, conn) {
+            (Some((schema, table)), Some(conn)) => {
+                let mut console = Console::new_table(id, conn, pc.db, schema, table);
+                console
+                    .navigation
+                    .saved
+                    .apply_settings(&self.navigation.settings);
+                if let Some(t) = &mut console.table {
+                    t.save_on_row_change = self.save_on_row_change;
+                    t.view = pc.table_view;
+                }
+                self.consoles.push(console);
+            }
+            (Some(_), None) => return false,
+            (None, None) if pc.ddl.is_some() => return false,
+            (None, _) => {
+                let mut file = None;
+                let mut text = pc.text;
+                if pc.routine.is_none()
+                    && let Some((path, managed)) = pc.file
+                {
+                    // The file wins: it may have been edited outside DataCraft.
+                    let saved = match std::fs::read_to_string(&path) {
+                        Ok(on_disk) => {
+                            text = on_disk;
+                            crate::saved_consoles::text_hash(&text)
+                        }
+                        Err(_) => 0,
+                    };
+                    file = Some(crate::saved_consoles::ConsoleFile {
+                        path,
+                        managed,
+                        saved,
+                    });
+                }
+                let mut c = Console::new(id, pc.title, text, conn);
+                c.file = file;
+                c.ddl = pc.ddl;
+                c.navigation.saved = pc.editor_navigation;
+                c.navigation.saved.apply_settings(&self.navigation.settings);
+                c.db = pc.db.filter(|_| conn.is_some());
+                if let Some((reference, saved, transaction)) = pc.routine
+                    && let Some(driver) = conn.and_then(|id| self.conn(id)).map(|c| c.cfg.driver)
+                {
+                    let spec = crate::db::routines::RoutineSpec {
+                        kind: reference.kind,
+                        schema: reference.schema.clone(),
+                        name: reference.name.clone(),
+                        ..Default::default()
+                    };
+                    let mut dialog = crate::ui::routine_dialog::RoutineDialog::edit_routine(
+                        reference.conn,
+                        driver,
+                        reference.db.clone(),
+                        spec,
+                        0,
+                    );
+                    dialog.loading = None;
+                    dialog.raw = Some(c.text.clone());
+                    c.routine = Some(crate::ui::routine_dialog::RoutineEditor {
+                        comment: pc.routine_comment.unwrap_or_default(),
+                        reference,
+                        dialog,
+                        saved,
+                        submitted: None,
+                        transaction,
+                        page: Default::default(),
+                        word_wrap: false,
+                        outline: true,
+                        snippets: true,
+                    });
+                }
+                self.consoles.push(c);
+            }
+        }
+        if let Some(c) = self.consoles.last_mut() {
+            c.pinned = pinned;
+        }
+        true
     }
 
     /// Demo mode (`DATACRAFT_DEMO`): temporary SQLite connection, console and data editor.
@@ -2075,7 +2111,7 @@ impl DataCraftApp {
                 .into_iter()
                 .collect(),
             Discard::CloseTabs(id, which) => self.tab_close_indices(id, which),
-            Discard::CloseAll => (0..self.consoles.len()).collect(),
+            Discard::CloseAll => self.unpinned_tabs(),
             _ => Vec::new(),
         };
         if closing.iter().any(|&i| {
@@ -2091,7 +2127,7 @@ impl DataCraftApp {
                 .tab_close_indices(id, which)
                 .iter()
                 .any(|&i| self.consoles[i].has_pending_edits()),
-            Discard::CloseAll => self.consoles.iter().any(|c| c.has_pending_edits()),
+            Discard::CloseAll => (self.consoles.iter()).any(|c| !c.pinned && c.has_pending_edits()),
             Discard::Close(id)
             | Discard::Reload(id)
             | Discard::Run(id, _)
@@ -2129,11 +2165,9 @@ impl DataCraftApp {
             }
             Discard::CloseTabs(id, which) => self.close_tabs_now(id, which),
             Discard::CloseAll => {
-                for c in self.consoles.iter().filter(|c| c.manual_tx) {
-                    self.worker.send(Request::ReleaseConsole { console: c.id });
+                for i in self.unpinned_tabs().into_iter().rev() {
+                    self.close_console_now(i);
                 }
-                self.consoles.clear();
-                self.active = 0;
                 self.object_browser.scope = None;
                 self.object_browser.active = false;
             }
@@ -4071,6 +4105,7 @@ impl DataCraftApp {
         self.object_browser.organizations.retain(|o| o.conn != id);
         config::delete_secrets(id);
         self.filter_history.forget_connection(id);
+        self.closed_tabs.forget_connection(id);
         for c in self.consoles.iter_mut().filter(|c| c.conn == Some(id)) {
             c.conn = None;
             c.db = None;
@@ -4346,8 +4381,9 @@ impl DataCraftApp {
         }
         let Some(dir) = path.parent() else { return };
         let to = crate::saved_consoles::free_path(dir, name, Some(path));
-        if let Err(e) = crate::saved_consoles::rename(path, &to) {
-            self.error(trf("Could not save: {error}", &[("error", &e)]));
+        match crate::saved_consoles::rename(path, &to) {
+            Ok(()) => self.closed_tabs.rename_file(path, &to, name),
+            Err(e) => self.error(trf("Could not save: {error}", &[("error", &e)])),
         }
         self.refresh_saved_consoles();
     }
@@ -4356,6 +4392,7 @@ impl DataCraftApp {
         if let Some(i) = self.console_of_file(path) {
             self.remove_console(i, false);
         }
+        self.closed_tabs.forget_file(path);
         if let Err(e) = std::fs::remove_file(path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
@@ -4376,7 +4413,7 @@ impl DataCraftApp {
     fn tab_close_indices(&self, id: u64, which: CloseResults) -> Vec<usize> {
         // Console IDs start at 1; 0 identifies the leading Objects tab.
         if id == 0 {
-            return (0..self.consoles.len()).collect();
+            return self.unpinned_tabs();
         }
         let Some(i) = self.consoles.iter().position(|c| c.id == id) else {
             return Vec::new();
@@ -4389,6 +4426,9 @@ impl DataCraftApp {
             CloseResults::All => CloseResults::All,
         }
         .indices(self.consoles.len())
+        .into_iter()
+        .filter(|&i| matches!(which, CloseResults::One(_)) || !self.consoles[i].pinned)
+        .collect()
     }
 
     fn close_tabs_now(&mut self, id: u64, which: CloseResults) {
@@ -4425,6 +4465,9 @@ impl DataCraftApp {
                     self.error(trf("Could not save: {error}", &[("error", &e)]));
                 }
                 self.refresh_saved_consoles();
+            }
+            if keep {
+                self.closed_tabs.remember(idx, &c);
             }
             if c.manual_tx {
                 self.worker.send(Request::ReleaseConsole { console: c.id });
@@ -4513,6 +4556,21 @@ impl DataCraftApp {
         });
         if back || forward {
             self.key_history(forward);
+        }
+        let (close_tab, reopen_tab) = ctx.input_mut(|i| {
+            (
+                // The macOS menu has ⌘W, which selects words in the editor elsewhere.
+                !cfg!(target_os = "macos") && i.consume_key(Modifiers::COMMAND, Key::F4),
+                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::T),
+            )
+        });
+        if close_tab {
+            self.close_active_tab();
+            return;
+        }
+        if reopen_tab {
+            self.reopen_closed_tab();
+            return;
         }
         let (run_all, run, new_console, reload, quit, save) = ctx.input_mut(|i| {
             let run_all = !in_objects
@@ -4660,18 +4718,8 @@ impl DataCraftApp {
                 M::NewDashboard if !modal => self.dashboards.new_dashboard(),
                 M::SaveSqlAs if !modal && self.console_shown() => self.save_console_as(),
                 M::ImportDataGripConsoles if !modal => self.import_datagrip_consoles(),
-                M::CloseTab if !modal && self.dashboards.active.is_some() => {
-                    if let Some(id) = self.dashboards.active {
-                        self.close_dashboard(id);
-                    }
-                }
-                M::CloseTab if !modal && self.object_browser.active => {
-                    self.object_browser.active = false;
-                    self.object_browser.scope = None;
-                }
-                M::CloseTab if !modal && !self.consoles.is_empty() => {
-                    self.close_console(self.active)
-                }
+                M::CloseTab if !modal => self.close_active_tab(),
+                M::ReopenTab if !modal => self.reopen_closed_tab(),
                 // In a console: find in the editor; elsewhere: filter the explorer.
                 M::Find if !modal => {
                     if self.object_browser.active {
@@ -5604,6 +5652,15 @@ impl DataCraftApp {
         let mut close_tabs = None;
         let mut close_objects = false;
         let mut dashboard_tab: Option<(u64, bool)> = None;
+        let mut pin = None;
+        let mut moved = None;
+        let mut reopen = false;
+        let can_reopen = !self.closed_tabs.is_empty();
+        let reopen_item = |ui: &mut Ui| {
+            let item = egui::Button::new(tr("Reopen closed tab"))
+                .shortcut_text(crate::shortcuts::format("⇧⌘T"));
+            ui.add_enabled(can_reopen, item).clicked()
+        };
         let w = ui.available_width();
         ui.allocate_ui_with_layout(
             vec2(w, 40.0),
@@ -5707,6 +5764,7 @@ impl DataCraftApp {
                                             }
                                         });
                                     }
+                                    let mut drag = tab_order::Drag::default();
                                     for (i, c) in self.consoles.iter().enumerate() {
                                         if let Some((id, name)) = self.renaming.as_mut()
                                             && *id == c.id
@@ -5722,6 +5780,7 @@ impl DataCraftApp {
                                                     Some(egui::Align::Center),
                                                 );
                                             }
+                                            drag.tabs.push(resp.rect);
                                             resp.request_focus();
                                             let (enter, esc) = ui.input(|i| {
                                                 (
@@ -5769,13 +5828,24 @@ impl DataCraftApp {
                                         } else {
                                             c.title.clone()
                                         };
-                                        let (resp, closed) = theme::tab(
+                                        let button = if c.pinned {
+                                            theme::TabButton::Unpin
+                                        } else {
+                                            theme::TabButton::Close
+                                        };
+                                        let (resp, clicked) = theme::tab_with(
                                             ui,
                                             self.console_shown() && i == self.active,
                                             Some(ico),
                                             &title,
-                                            true,
+                                            Some(button),
+                                            Sense::click_and_drag(),
                                         );
+                                        drag.tab(i, &resp);
+                                        if clicked && c.pinned {
+                                            pin = Some((c.id, false));
+                                        }
+                                        let closed = clicked && !c.pinned;
                                         if reveal_tab == Some(c.id) {
                                             ui.scroll_to_rect(resp.rect, Some(egui::Align::Center));
                                         }
@@ -5803,7 +5873,7 @@ impl DataCraftApp {
                                         if resp.double_clicked() && can_rename {
                                             start_rename = Some((c.id, c.title.clone()));
                                         }
-                                        if resp.middle_clicked() {
+                                        if resp.middle_clicked() && !c.pinned {
                                             close = Some(i);
                                         }
                                         resp.context_menu(|ui| {
@@ -5822,25 +5892,19 @@ impl DataCraftApp {
                                                 close = Some(i);
                                                 ui.close();
                                             }
-                                            for (label, which, enabled) in [
-                                                (
-                                                    tr("Close others"),
-                                                    CloseResults::Others(i),
-                                                    self.consoles.len() > 1
-                                                        || self.object_browser.scope.is_some(),
-                                                ),
-                                                (
-                                                    tr("Close to the left"),
-                                                    CloseResults::Left(i),
-                                                    i > 0 || self.object_browser.scope.is_some(),
-                                                ),
-                                                (
-                                                    tr("Close to the right"),
-                                                    CloseResults::Right(i),
-                                                    i + 1 < self.consoles.len(),
-                                                ),
-                                                (tr("Close all"), CloseResults::All, true),
+                                            for (label, which) in [
+                                                (tr("Close others"), CloseResults::Others(i)),
+                                                (tr("Close to the left"), CloseResults::Left(i)),
+                                                (tr("Close to the right"), CloseResults::Right(i)),
+                                                (tr("Close all"), CloseResults::All),
                                             ] {
+                                                // The Objects tab is before all the others.
+                                                let objects = self.object_browser.scope.is_some()
+                                                    && !matches!(which, CloseResults::Right(_));
+                                                let enabled = objects
+                                                    || !self
+                                                        .tab_close_indices(c.id, which)
+                                                        .is_empty();
                                                 if ui
                                                     .add_enabled(enabled, egui::Button::new(label))
                                                     .clicked()
@@ -5849,8 +5913,24 @@ impl DataCraftApp {
                                                     ui.close();
                                                 }
                                             }
+                                            ui.separator();
+                                            let label = if c.pinned {
+                                                tr("Unpin tab")
+                                            } else {
+                                                tr("Pin tab")
+                                            };
+                                            if ui.button(label).clicked() {
+                                                pin = Some((c.id, !c.pinned));
+                                                ui.close();
+                                            }
+                                            if reopen_item(ui) {
+                                                reopen = true;
+                                                ui.close();
+                                            }
                                         });
                                     }
+                                    let pinned = self.pinned_tabs();
+                                    moved = drag.show(ui, pinned);
                                 });
                             });
                     },
@@ -5874,9 +5954,13 @@ impl DataCraftApp {
                             self.dashboards.new_dashboard();
                             ui.close();
                         }
+                        if reopen_item(ui) {
+                            reopen = true;
+                            ui.close();
+                        }
                         if ui
                             .add_enabled(
-                                !self.consoles.is_empty(),
+                                self.consoles.iter().any(|c| !c.pinned),
                                 egui::Button::new(tr("Close all")),
                             )
                             .clicked()
@@ -5927,7 +6011,9 @@ impl DataCraftApp {
         }
         if close_all
             && self.tx_guard(
-                self.consoles.iter().map(|c| c.id).collect(),
+                (self.consoles.iter().filter(|c| !c.pinned))
+                    .map(|c| c.id)
+                    .collect(),
                 transactions::TxThen::CloseAll,
             )
             && self.guard(Discard::CloseAll)
@@ -5947,6 +6033,15 @@ impl DataCraftApp {
             && self.guard(Discard::CloseTabs(id, which))
         {
             self.close_tabs_now(id, which);
+        }
+        if let Some((from, to)) = moved {
+            self.move_tab(from, to);
+        }
+        if let Some((id, pinned)) = pin {
+            self.pin_tab(id, pinned);
+        }
+        if reopen {
+            self.reopen_closed_tab();
         }
         if close_objects {
             self.object_browser.scope = None;
@@ -7591,29 +7686,7 @@ impl eframe::App for DataCraftApp {
             legacy_ui_font_size: None,
             max_rows: self.max_rows,
             auto_complete: self.auto_complete,
-            consoles: self
-                .consoles
-                .iter()
-                .map(|c| PersistedConsole {
-                    editor_navigation: c.navigation.saved.clone(),
-                    routine_comment: c.routine.as_ref().map(|r| r.comment.clone()),
-                    routine: c
-                        .routine
-                        .as_ref()
-                        .map(|r| (r.reference.clone(), r.saved.clone(), r.transaction)),
-                    ddl: c.ddl.clone(),
-                    title: c.title.clone(),
-                    text: c.text.clone(),
-                    conn: c.conn,
-                    table: c
-                        .table
-                        .as_ref()
-                        .map(|t| (t.schema.clone(), t.table.clone())),
-                    table_view: c.table.as_ref().map(|t| t.view).unwrap_or_default(),
-                    db: c.db.clone(),
-                    file: c.file.as_ref().map(|f| (f.path.clone(), f.managed)),
-                })
-                .collect(),
+            consoles: self.consoles.iter().map(PersistedConsole::of).collect(),
             active: self.active,
             console_counter: self.console_counter,
             show_explorer: self.show_explorer,
@@ -7713,6 +7786,7 @@ mod tests {
 
     pub(super) fn tabs_app() -> DataCraftApp {
         DataCraftApp {
+            closed_tabs: Default::default(),
             navigation: Default::default(),
             worker: Worker::start(egui::Context::default()),
             conns: Vec::new(),
@@ -7962,6 +8036,7 @@ mod tests {
         let app = h.state_mut();
         app.restore_tabs(
             vec![PersistedConsole {
+                pinned: false,
                 ddl: None,
                 editor_navigation: Default::default(),
                 routine_comment: None,

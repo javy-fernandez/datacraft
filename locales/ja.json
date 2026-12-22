@@ -2069,6 +2069,9 @@
     "Antialiasing": "アンチエイリアス",
     "Subpixel": "サブピクセル",
     "Greyscale": "グレースケール",
-    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "サブピクセルの文字は、Windows の ClearType のように、倍率 100 % の画面でより鮮明です"
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "サブピクセルの文字は、Windows の ClearType のように、倍率 100 % の画面でより鮮明です",
+    "Pin tab": "タブを固定",
+    "Unpin tab": "タブの固定を解除",
+    "Reopen closed tab": "閉じたタブを再度開く"
   }
 }

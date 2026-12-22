@@ -2069,6 +2069,9 @@
     "Antialiasing": "Wygładzanie tekstu",
     "Subpixel": "Subpikselowe",
     "Greyscale": "Skala szarości",
-    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Tekst subpikselowy jest ostrzejszy na ekranach w skali 100 %, jak ClearType w Windows"
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Tekst subpikselowy jest ostrzejszy na ekranach w skali 100 %, jak ClearType w Windows",
+    "Pin tab": "Przypnij kartę",
+    "Unpin tab": "Odepnij kartę",
+    "Reopen closed tab": "Otwórz ponownie zamkniętą kartę"
   }
 }

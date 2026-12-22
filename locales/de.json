@@ -2069,6 +2069,9 @@
     "Antialiasing": "Kantenglättung",
     "Subpixel": "Subpixel",
     "Greyscale": "Graustufen",
-    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Subpixel-Text ist auf Bildschirmen mit 100 % Skalierung schärfer, wie ClearType unter Windows"
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Subpixel-Text ist auf Bildschirmen mit 100 % Skalierung schärfer, wie ClearType unter Windows",
+    "Pin tab": "Tab anheften",
+    "Unpin tab": "Tab lösen",
+    "Reopen closed tab": "Geschlossenen Tab wieder öffnen"
   }
 }

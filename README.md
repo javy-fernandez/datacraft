@@ -67,7 +67,7 @@ Use **List** for catalog statistics or **Grid** for compact names arranged from 
 - Right-click a table in the explorer tree or in **Objects** to get the same menu in both places.
 - Open a database's **Procedures** or **Functions** in **Objects** to list them with their parameters and return types. From there you can execute, edit or generate DDL for a routine.
 - Use **Find in Schema…** to search accessible SQL tables across a selected database or schema.
-- Close tabs individually, to either side, or in bulk from their context menu.
+- Close tabs individually, to either side, or in bulk from their context menu. Drag a tab to move it, pin the ones to keep, and bring back a closed one with Command/Ctrl+Shift+T.
 
 Groups and colors are local preferences; they do not change the database. See [object browsing](docs/object-browser.md) and [navigation, search and organization](docs/navigation-search.md).
 

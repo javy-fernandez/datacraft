@@ -115,6 +115,8 @@ pub struct Console {
     pub title: String,
     pub text: String,
     pub conn: Option<ConnId>,
+    /// Its tab stays at the start and out of bulk closing.
+    pub pinned: bool,
     /// Database of the tab (`None` = the connection's default).
     pub db: Option<String>,
     pub running: bool,
@@ -464,6 +466,7 @@ impl Console {
             title,
             text,
             conn,
+            pinned: false,
             db: None,
             running: false,
             run_started: None,

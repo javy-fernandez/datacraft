@@ -146,6 +146,7 @@ fn shortcut_sections() -> Vec<Section> {
             tr("General"),
             vec![
                 (tr("New console"), "⇧⌘N"),
+                (tr("Reopen closed tab"), "⇧⌘T"),
                 (tr("Settings…"), "⌥⌘S"),
                 (tr("Quit"), "⌘Q"),
                 (tr("Zoom In"), "⌘+"),
@@ -225,6 +226,9 @@ fn shortcut_sections() -> Vec<Section> {
             ],
         ),
     ];
+    if !cfg!(target_os = "macos") {
+        sections[0].1.insert(1, (tr("Close tab"), "⌘F4"));
+    }
     let navigation = console::navigation::ACTIONS
         .iter()
         .filter(|(_, _, keys)| !keys.is_empty())

@@ -1215,13 +1215,34 @@ pub fn tab(
     text: &str,
     closable: bool,
 ) -> (Response, bool) {
+    let button = closable.then_some(TabButton::Close);
+    tab_with(ui, selected, ico, text, button, Sense::click())
+}
+
+/// What the button at the end of a tab does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TabButton {
+    Close,
+    /// Shown all the time: it also tells that the tab is pinned.
+    Unpin,
+}
+
+/// [`tab`] that can also be dragged or pinned. Returns whether its button was clicked.
+pub fn tab_with(
+    ui: &mut Ui,
+    selected: bool,
+    ico: Option<Ico>,
+    text: &str,
+    button: Option<TabButton>,
+    sense: Sense,
+) -> (Response, bool) {
     let p = pal(ui);
     let font = FontId::proportional(crate::ui::theme::ui_px(13.0));
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, p.text);
     let icon_w = if ico.is_some() { 22.0 } else { 0.0 };
-    let close_w = if closable { 22.0 } else { 0.0 };
+    let close_w = if button.is_some() { 22.0 } else { 0.0 };
     let w = 10.0 + icon_w + galley.size().x + close_w + 10.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), sense);
     // The text is painted, so screen readers (and UI tests) need it spelled out.
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, text)
@@ -1256,16 +1277,24 @@ pub fn tab(
     );
     x += galley.size().x + 4.0;
     let mut close = false;
-    if closable {
+    if let Some(button) = button {
         let cr = Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), Vec2::splat(16.0));
         let cresp = ui.interact(cr, resp.id.with("close"), Sense::click());
         if cresp.hovered() {
             ui.painter().rect_filled(cr.expand(1.0), 4.0, p.hover);
         }
-        if selected || resp.hovered() || cresp.hovered() {
+        if button == TabButton::Unpin {
+            icons::paint(ui.painter(), cr, Ico::Pin, p.muted, &p, true);
+            cresp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Unpin tab"))
+            });
+        } else if selected || resp.hovered() || cresp.hovered() {
             icons::paint(ui.painter(), cr.shrink(2.0), Ico::Close, p.muted, &p, true);
         }
         close = cresp.clicked();
+        if button == TabButton::Unpin {
+            cresp.on_hover_text(tr("Unpin tab"));
+        }
     }
     (resp, close)
 }

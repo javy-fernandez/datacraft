@@ -98,6 +98,7 @@ pub enum Ico {
     Grid,
     More,
     MoreVert,
+    Pin,
     Close,
 }
 
@@ -188,6 +189,7 @@ fn source(ico: Ico, small: bool) -> (&'static str, &'static [u8]) {
         Ico::Grid => svg!("grid_16_regular"),
         Ico::More => svg!("more_horizontal_16_regular"),
         Ico::MoreVert => svg!("more_vertical_16_regular"),
+        Ico::Pin => svg!("pin_16_regular"),
         Ico::Close if small => svg!("dismiss_12_regular"),
         Ico::Close => svg!("dismiss_16_regular"),
     }
@@ -384,6 +386,7 @@ mod tests {
         Ico::Grid,
         Ico::More,
         Ico::MoreVert,
+        Ico::Pin,
         Ico::Close,
     ];
 

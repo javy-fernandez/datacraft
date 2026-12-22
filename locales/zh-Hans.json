@@ -2069,6 +2069,9 @@
     "Antialiasing": "抗锯齿",
     "Subpixel": "次像素",
     "Greyscale": "灰度",
-    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "在 100 % 缩放的屏幕上，次像素文字更清晰，类似 Windows 的 ClearType"
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "在 100 % 缩放的屏幕上，次像素文字更清晰，类似 Windows 的 ClearType",
+    "Pin tab": "固定标签页",
+    "Unpin tab": "取消固定标签页",
+    "Reopen closed tab": "重新打开已关闭的标签页"
   }
 }

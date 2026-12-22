@@ -2069,6 +2069,9 @@
     "Antialiasing": "Lissage du texte",
     "Subpixel": "Sous-pixel",
     "Greyscale": "Niveaux de gris",
-    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Le texte sous-pixel est plus net sur les écrans à 100 % d'échelle, comme ClearType sous Windows"
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Le texte sous-pixel est plus net sur les écrans à 100 % d'échelle, comme ClearType sous Windows",
+    "Pin tab": "Épingler l'onglet",
+    "Unpin tab": "Détacher l'onglet",
+    "Reopen closed tab": "Rouvrir l'onglet fermé"
   }
 }

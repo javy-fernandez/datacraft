@@ -43,6 +43,7 @@ pub enum MenuCommand {
     SaveSqlAs,
     ImportDataGripConsoles,
     CloseTab,
+    ReopenTab,
     // Edit (handled by `poll`; only `Find` reaches the app)
     Undo,
     Redo,
@@ -73,7 +74,7 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 34] = [
+    const ALL: [MenuCommand; 35] = [
         Self::About,
         Self::CheckUpdates,
         Self::Settings,
@@ -85,6 +86,7 @@ impl MenuCommand {
         Self::SaveSqlAs,
         Self::ImportDataGripConsoles,
         Self::CloseTab,
+        Self::ReopenTab,
         Self::Undo,
         Self::Redo,
         Self::Cut,
@@ -394,6 +396,11 @@ fn build() -> muda::Result<Built> {
                 MenuCommand::CloseTab,
                 || tr("Close tab"),
                 acc(cmd, Code::KeyW),
+            ),
+            &item(
+                MenuCommand::ReopenTab,
+                || tr("Reopen closed tab"),
+                acc(cmd | Modifiers::SHIFT, Code::KeyT),
             ),
         ],
     )?;

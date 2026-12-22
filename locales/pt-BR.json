@@ -2069,6 +2069,9 @@
     "Antialiasing": "Suavização de texto",
     "Subpixel": "Subpixel",
     "Greyscale": "Escala de cinza",
-    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "O texto subpixel é mais nítido em telas com escala de 100 %, como o ClearType no Windows"
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "O texto subpixel é mais nítido em telas com escala de 100 %, como o ClearType no Windows",
+    "Pin tab": "Fixar aba",
+    "Unpin tab": "Desafixar aba",
+    "Reopen closed tab": "Reabrir aba fechada"
   }
 }
