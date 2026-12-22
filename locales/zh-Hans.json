@@ -2202,6 +2202,11 @@
     "Now on {branch}": "已切换到 {branch}",
     "The branches are up to date with the server": "分支信息已与服务器同步",
     "The project is up to date": "项目已是最新",
-    "Git could not do it": "Git 无法完成此操作"
+    "Git could not do it": "Git 无法完成此操作",
+    "Rollback…": "回滚…",
+    "Rollback": "回滚",
+    "These files go back to the last commit. What changed in them is lost.": "这些文件将恢复到上次提交，其中的更改会丢失。",
+    "The added files stay on the disk, out of Git.": "已添加的文件保留在磁盘上，但不再纳入 Git。",
+    "The files are as in the last commit": "文件已与上次提交一致"
   }
 }

@@ -2202,6 +2202,11 @@
     "Now on {branch}": "{branch} に切り替えました",
     "The branches are up to date with the server": "ブランチはサーバーと同期されています",
     "The project is up to date": "プロジェクトは最新です",
-    "Git could not do it": "Git は実行できませんでした"
+    "Git could not do it": "Git は実行できませんでした",
+    "Rollback…": "ロールバック…",
+    "Rollback": "ロールバック",
+    "These files go back to the last commit. What changed in them is lost.": "これらのファイルは直前のコミットに戻ります。変更内容は失われます。",
+    "The added files stay on the disk, out of Git.": "追加されたファイルはディスクに残り、Git からは外れます。",
+    "The files are as in the last commit": "ファイルは直前のコミットの状態です"
   }
 }

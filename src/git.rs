@@ -148,7 +148,8 @@ fn of_letters(entry: &str) -> Change {
     let mut letters = entry.chars();
     match (letters.next(), letters.next()) {
         (_, Some('D')) | (Some('D'), _) => Change::Deleted,
-        (Some('A'), _) | (_, Some('A')) => Change::Added,
+        // A copy is another file too.
+        (Some('A' | 'C'), _) | (_, Some('A' | 'C')) => Change::Added,
         _ => Change::Modified,
     }
 }
@@ -315,6 +316,33 @@ impl Repo {
             return Err(e);
         }
         self.run(&["rev-parse", "--short", "HEAD"])
+    }
+
+    /// Whether there is something in the last commit to bring a file back to.
+    pub fn can_roll_back(&self, path: &Path) -> bool {
+        let change = self.changes.get(path);
+        change.is_some_and(|c| !matches!(c, Change::Untracked | Change::Conflict))
+    }
+
+    /// Brings files back to the last commit; what changed in them is lost. New ones are only
+    /// taken out of Git, and stay on the disk.
+    pub fn roll_back(&self, paths: &[PathBuf]) -> Result<(), String> {
+        let paths = paths.iter().filter(|p| self.can_roll_back(p));
+        let (new, old): (Vec<_>, Vec<_>) =
+            paths.partition(|p| self.changes.get(*p) == Some(&Change::Added));
+        let mut names: Vec<_> = old.iter().map(|p| self.name(p)).collect();
+        // A renamed file goes back to where it was.
+        let before = old.iter().filter_map(|p| self.renamed.get(*p));
+        names.extend(before.map(|p| self.name(p)));
+        if !names.is_empty() {
+            let args = ["restore", "--source=HEAD", "--staged", "--worktree"];
+            self.with_names(&args, &names)?;
+        }
+        let names: Vec<_> = new.iter().map(|p| self.name(p)).collect();
+        if !names.is_empty() {
+            self.with_names(&["rm", "--cached", "--quiet", "--force"], &names)?;
+        }
+        Ok(())
     }
 
     /// What the last commit says.
@@ -615,6 +643,53 @@ pub mod tests {
         assert_eq!(repo.change(&at("ț.sql")), Some(Change::Deleted));
         repo.commit(&[at("ț.sql")], "gone", false).unwrap();
         assert_eq!(every().changes, left);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn files_go_back_to_the_last_commit() {
+        let dir = std::env::temp_dir().join(format!("datacraft-git-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        run(&dir, &["init", "-q", "-b", "main"]);
+        let at = |name: &str| dir.join(name);
+        let write = |name: &str, text: &str| std::fs::write(at(name), text).unwrap();
+        let text = |name: &str| std::fs::read_to_string(at(name)).ok();
+        for name in ["changed.sql", "gone.sql", "before.sql", "other.sql"] {
+            write(name, name);
+        }
+        run(&dir, &["add", "."]);
+        run(&dir, &["commit", "-q", "-m", "first"]);
+        for name in ["changed.sql", "other.sql"] {
+            write(name, "2");
+        }
+        std::fs::remove_file(at("gone.sql")).unwrap();
+        run(&dir, &["mv", "before.sql", "after.sql"]);
+        write("staged.sql", "new");
+        write("lost.sql", "new");
+        run(&dir, &["add", "staged.sql", "lost.sql", "changed.sql"]);
+        std::fs::remove_file(at("lost.sql")).unwrap();
+        write("mine.sql", "new");
+        let every = || {
+            let repo = read(std::slice::from_ref(&dir)).unwrap().remove(0);
+            repo.every_file().unwrap()
+        };
+        let repo = every();
+        let mut all: Vec<_> = repo.changes.keys().cloned().collect();
+        all.retain(|p| *p != at("other.sql"));
+        assert_eq!(all.len(), 6);
+        repo.roll_back(&all).unwrap();
+        assert_eq!(text("changed.sql").as_deref(), Some("changed.sql"));
+        assert_eq!(text("gone.sql").as_deref(), Some("gone.sql"));
+        assert_eq!(text("before.sql").as_deref(), Some("before.sql"));
+        assert_eq!(text("after.sql"), None);
+        assert_eq!(text("staged.sql").as_deref(), Some("new"));
+        assert_eq!(text("mine.sql").as_deref(), Some("new"));
+        let expected = [
+            (at("mine.sql"), Change::Untracked),
+            (at("other.sql"), Change::Modified),
+            (at("staged.sql"), Change::Untracked),
+        ];
+        assert_eq!(every().changes, BTreeMap::from(expected));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

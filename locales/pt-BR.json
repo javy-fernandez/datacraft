@@ -2202,6 +2202,11 @@
     "Now on {branch}": "Agora em {branch}",
     "The branches are up to date with the server": "Os branches estão atualizados com o servidor",
     "The project is up to date": "O projeto está atualizado",
-    "Git could not do it": "O Git não conseguiu fazer isso"
+    "Git could not do it": "O Git não conseguiu fazer isso",
+    "Rollback…": "Reverter…",
+    "Rollback": "Reverter",
+    "These files go back to the last commit. What changed in them is lost.": "Estes arquivos voltam ao último commit. As alterações neles serão perdidas.",
+    "The added files stay on the disk, out of Git.": "Os arquivos adicionados ficam no disco, fora do Git.",
+    "The files are as in the last commit": "Os arquivos estão como no último commit"
   }
 }

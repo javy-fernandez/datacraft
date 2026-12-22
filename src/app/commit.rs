@@ -43,6 +43,8 @@ pub(super) struct State {
     /// The height of what is under the files, as it was last drawn.
     under: f32,
     diff: Option<DiffTab>,
+    /// Files to bring back to the last commit, once it is confirmed.
+    rollback: Option<(Repo, Vec<PathBuf>)>,
 }
 
 /// How a commit ended, and the push after it if there was one.
@@ -67,6 +69,26 @@ struct DiffTab {
 }
 
 impl State {
+    /// Asking whether to lose the changes of some files.
+    pub fn asking(&self) -> bool {
+        self.rollback.is_some()
+    }
+
+    /// The files the button of the panel would bring back: those checked, or else the one whose
+    /// changes are in sight.
+    fn to_roll_back(&self) -> Vec<PathBuf> {
+        let Some(repo) = &self.repo else {
+            return Vec::new();
+        };
+        let mut files: Vec<_> = self.checked.iter().cloned().collect();
+        if files.is_empty() {
+            let shown = self.diff.iter().filter(|d| d.active);
+            files.extend(shown.map(|d| d.path.clone()));
+        }
+        files.retain(|path| repo.can_roll_back(path));
+        files
+    }
+
     /// The tab with the changes is the one in sight.
     pub fn diff_shown(&self) -> bool {
         self.diff.as_ref().is_some_and(|d| d.active)
@@ -250,6 +272,7 @@ impl State {
         }
         let in_diff = self.diff.as_ref().map(|d| d.path.clone());
         let mut select = None;
+        let mut rollback = None;
         let row = 24.0;
         let checked = &mut self.checked;
         let closed = &mut self.closed;
@@ -370,10 +393,26 @@ impl State {
                     );
                     if let Row::File(path, change) = r {
                         let shown = path.strip_prefix(&repo.root).unwrap_or(path);
+                        resp.context_menu(|ui| {
+                            theme::menu(ui);
+                            if ui.button(tr("Show changes…")).clicked() {
+                                select = Some(path.to_path_buf());
+                                ui.close();
+                            }
+                            let able = repo.can_roll_back(path);
+                            let label = egui::Button::new(tr("Rollback…"));
+                            if ui.add_enabled(able, label).clicked() {
+                                rollback = Some((repo.clone(), vec![path.to_path_buf()]));
+                                ui.close();
+                            }
+                        });
                         resp.on_hover_text(format!("{}\n{}", shown.display(), about(*change)));
                     }
                 }
             });
+        if rollback.is_some() {
+            self.rollback = rollback;
+        }
         if let Some(path) = select {
             self.show_diff(ui.ctx(), path);
         }
@@ -735,6 +774,68 @@ impl DataCraftApp {
         }));
     }
 
+    /// Asks before the changes of some files are lost.
+    pub(super) fn rollback_dialog(&mut self, ctx: &egui::Context, frame: egui::Frame) {
+        let Some((repo, files)) = &self.commit.rollback else {
+            return;
+        };
+        let new = |f: &PathBuf| repo.changes.get(f) == Some(&Change::Added);
+        let resp = egui::Modal::new(egui::Id::new("git_rollback"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                let p = theme::pal(ui);
+                ui.set_width(460.0);
+                ui.label(RichText::new(tr("Rollback")).font(theme::title(15.0)));
+                ui.add_space(8.0);
+                if !files.iter().all(new) {
+                    let about =
+                        tr("These files go back to the last commit. What changed in them is lost.");
+                    ui.add(egui::Label::new(about).wrap());
+                }
+                if files.iter().any(new) {
+                    let about = tr("The added files stay on the disk, out of Git.");
+                    ui.add(egui::Label::new(about).wrap());
+                }
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        for file in files {
+                            let shown = file.strip_prefix(&repo.root).unwrap_or(file);
+                            let change = repo.changes.get(file).copied();
+                            let color = change.map_or(p.text, |c| p.change(c));
+                            let text = RichText::new(shown.display().to_string()).color(color);
+                            ui.add(egui::Label::new(text).truncate());
+                        }
+                    });
+                ui.add_space(16.0);
+                let mut done = None;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if theme::primary_button(ui, tr("Rollback")).clicked() {
+                        done = Some(true);
+                    }
+                    if theme::secondary_button(ui, tr("Cancel")).clicked() {
+                        done = Some(false);
+                    }
+                });
+                done
+            });
+        let done = resp.inner.or(resp.should_close().then_some(false));
+        if done.is_none() {
+            return;
+        }
+        if let Some((repo, files)) = self.commit.rollback.take()
+            && done == Some(true)
+        {
+            self.commit.checked.retain(|f| !files.contains(f));
+            self.git_work(ctx, repo, move |repo| {
+                repo.roll_back(&files)?;
+                Ok(tr("The files are as in the last commit").to_owned())
+            });
+        }
+    }
+
     fn commit_header(&mut self, ui: &mut Ui) {
         let p = theme::pal(ui);
         ui.add_space(4.0);
@@ -754,6 +855,12 @@ impl DataCraftApp {
                         self.autosave_consoles(None, true);
                         self.take_repo(ui.ctx(), repo);
                     }
+                }
+                let files = self.commit.to_roll_back();
+                let able = !files.is_empty() && !self.git_busy();
+                if theme::icon_button(ui, Ico::Revert, able, tr("Rollback…")).clicked() {
+                    let repo = self.commit.repo.clone();
+                    self.commit.rollback = repo.map(|r| (r, files));
                 }
                 let repos = &self.files.panel.repos;
                 if repos.len() > 1
@@ -964,6 +1071,39 @@ mod tests {
         h.state_mut().set_explorer(true);
         h.run_steps(2);
         assert!(h.query_by_label("Commit and Push").is_none());
+    }
+
+    #[test]
+    fn a_file_goes_back_only_once_confirmed() {
+        let folder = Folder::new();
+        let (mut app, _, _) = app(&folder);
+        let project = project(&folder);
+        let file = project.join("prices.sql");
+        std::fs::write(&file, "SELECT 2").unwrap();
+        app.add_folder(project.clone());
+        app.show_files = false;
+        app.files.panel.repos = crate::git::read(std::slice::from_ref(&project)).unwrap();
+        let mut h = navigation::tests::harness(app);
+        let ctx = h.ctx.clone();
+        h.state_mut().commit_at(&ctx, None);
+        settle(&mut h);
+        assert!(h.state().commit.to_roll_back().is_empty());
+        let text = || std::fs::read_to_string(&file).unwrap();
+        for (button, left) in [("Cancel", "SELECT 2"), ("Rollback", "SELECT 1")] {
+            h.get_by_label("prices.sql").click_secondary();
+            h.run_steps(2);
+            // After the button of the panel, the one of the menu.
+            h.get_all_by_label("Rollback…").last().unwrap().click();
+            h.run_steps(2);
+            assert!(h.state().modal_open());
+            assert_eq!(text(), "SELECT 2", "nothing before the answer");
+            h.get_all_by_label(button).last().unwrap().click();
+            h.run_steps(1);
+            settle(&mut h);
+            assert!(!h.state().modal_open());
+            assert_eq!(text(), left);
+        }
+        assert!(h.state().commit.repo.as_ref().unwrap().changes.is_empty());
     }
 
     #[test]

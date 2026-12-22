@@ -4727,6 +4727,7 @@ impl DataCraftApp {
             || self.show_settings
             || self.new_branch.is_some()
             || self.git.problem.is_some()
+            || self.commit.asking()
             || self.preview.as_ref().is_some_and(|p| p.visible)
             || self.confirm_discard.is_some()
             || self.safety.confirm.is_some()
@@ -6934,6 +6935,7 @@ impl DataCraftApp {
         }
         self.settings_window(ctx, frame);
         self.branch_dialogs(ctx, frame);
+        self.rollback_dialog(ctx, frame);
         self.show_workspace_window(ctx, frame);
         self.open_in_dialog(ctx, frame);
         self.files_dialogs(ctx, frame);

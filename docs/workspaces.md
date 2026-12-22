@@ -68,6 +68,9 @@ on the right; the line ends are not compared. **Show changes…**, in the menu o
 - **Commit and Push** also sends the branch to its server, and links a new branch to one of the same
   name there. It never replaces what is on the server. **Push**, in the list of the branch, sends
   what is already committed.
+- **Rollback…**, in the menu of a file or, for the checked ones, at the top of the panel, brings
+  files back to the last commit. It asks first, because what changed in them is lost. Files that
+  were only added stay on the disk, out of Git.
 - Files with a merge conflict are left out; the conflict has to be solved elsewhere.
 
 ## Opening a folder
