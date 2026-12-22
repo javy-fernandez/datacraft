@@ -1899,6 +1899,34 @@ mod tests {
             h.key_press(Key::Enter);
             assert_eq!(ids(&mut h).unwrap(), [expected]);
         }
+        // Alt+Down lists the filters used, the latest first.
+        h.ctx.memory_mut(|m| m.request_focus(bar));
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::ALT, Key::ArrowDown);
+        h.run_steps(2);
+        h.get_by_label("id > 1 and note <> 'c;d'");
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert!(h.query_by_label("id > 1 and note <> 'c;d'").is_none());
+        assert!(
+            h.ctx.memory(|m| m.has_focus(bar)),
+            "Esc closed the list only"
+        );
+        h.key_press_modifiers(Modifiers::ALT, Key::ArrowDown);
+        h.run_steps(2);
+        h.key_press(Key::ArrowDown);
+        h.run_steps(1);
+        h.key_press(Key::Enter);
+        assert_eq!(ids(&mut h).unwrap(), ["2"]);
+        // The button opens it too; what was just used is now first.
+        h.get_by_label_contains("Filter History").click();
+        h.run_steps(3);
+        h.get_by_label("id = 3").click();
+        assert_eq!(ids(&mut h).unwrap(), ["3"]);
+        let recent = |h: &egui_kittest::Harness<'static, DataCraftApp>| {
+            h.state().recent_filters(index).len()
+        };
+        assert_eq!(recent(&h), 2);
         // A wrong filter shows the server's error and keeps the text to correct.
         h.ctx.memory_mut(|m| m.request_focus(bar));
         h.run_steps(2);
@@ -1912,6 +1940,12 @@ mod tests {
         assert!(c.log.last().unwrap().is_error);
         let bar = &c.table.as_ref().unwrap().filter_sort.bar;
         assert_eq!(bar.where_text, "id = 3 and nope = 1");
+        assert_eq!(recent(&h), 2, "a filter the server refused is not kept");
+        h.get_by_label_contains("Filter History").click();
+        h.run_steps(3);
+        h.get_by_label("Clear history").click();
+        h.run_steps(3);
+        assert_eq!(recent(&h), 0);
     }
 
     #[test]

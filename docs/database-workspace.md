@@ -34,8 +34,10 @@ first page; Esc restores the filter in use. The bar also shows the filter set by
 builder or by a foreign-key jump. While you type, a list completes the table's columns,
 operators and the engine's functions (Ctrl+Space opens it anywhere); Enter or Tab takes the
 marked entry. Right-click a cell and pick **Filter by** to add a condition on its value
-(`=`, `<>`, `LIKE`, `IS NULL`, `IS NOT NULL`) to the filter in the bar. Pending edits ask before the reload, and the text
-must be a single SQL expression. **Filter & Sort** still opens the visual builder.
+(`=`, `<>`, `LIKE`, `IS NULL`, `IS NOT NULL`) to the filter in the bar.
+The clock button (Alt+Down in the bar) lists the last 20 filters that worked on the table;
+they are kept between sessions, on this computer only, and **Clear history** forgets them.
+Pending edits ask before the reload, and the text must be a single SQL expression. **Filter & Sort** still opens the visual builder.
 
 The filter builder supports enabled conditions, nested AND/OR groups, ranges,
 newline-separated value lists, NULL/empty values and literal text matching.

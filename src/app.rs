@@ -357,6 +357,8 @@ struct Persisted {
     /// Open dashboard tabs and the one shown.
     open_dashboards: Vec<u64>,
     active_dashboard: Option<u64>,
+    /// Filters used on each table.
+    filter_history: crate::ui::filter_history::FilterHistory,
 }
 
 impl Persisted {
@@ -405,6 +407,7 @@ impl Default for Persisted {
             skipped_version: None,
             open_dashboards: Vec::new(),
             active_dashboard: None,
+            filter_history: Default::default(),
         }
     }
 }
@@ -438,6 +441,7 @@ pub struct DataCraftApp {
     object_browser: crate::ui::object_browser::ObjectBrowser,
     table_model: Option<table_model::Dialog>,
     save_on_row_change: bool,
+    filter_history: crate::ui::filter_history::FilterHistory,
     dialog: Option<ConnectionDialog>,
     confirm_delete: Option<ConnId>,
     /// "Explain Analyze" of a statement that writes, waiting for confirmation: (console, explain).
@@ -606,6 +610,7 @@ impl DataCraftApp {
             },
             table_model: None,
             save_on_row_change: persisted.save_on_row_change,
+            filter_history: persisted.filter_history,
             dialog: None,
             confirm_delete: None,
             confirm_analyze: None,
@@ -1319,6 +1324,9 @@ impl DataCraftApp {
                     if let Some(c) = self.console_by_id(console) {
                         c.execution_finished(&results, &executions);
                         apply_execution(c, results, error, elapsed, salt);
+                    }
+                    if succeeded {
+                        self.record_filter(console);
                     }
                     self.navigation_finished(console, succeeded);
                     self.attach_edit_targets(console);
@@ -2406,6 +2414,55 @@ impl DataCraftApp {
             table.offset = 0;
             table.page_input_reset();
             self.reload_table(index);
+        }
+    }
+
+    /// The connection and database of a tab, as the filter history keeps them.
+    fn filter_place(&self, console: &Console) -> Option<(ConnId, Option<String>)> {
+        let conn = console.conn?;
+        let db = self.conn(conn)?.resolve_db(console.db.as_deref());
+        Some((conn, db.map(str::to_owned)))
+    }
+
+    fn recent_filters(&self, index: usize) -> Vec<crate::ui::filter_history::Filter> {
+        let console = &self.consoles[index];
+        match (&console.table, self.filter_place(console)) {
+            (Some(t), Some((conn, db))) => self
+                .filter_history
+                .of(conn, db.as_deref(), (&t.schema, &t.table))
+                .to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Remembers the filter of a table that just loaded. Jumps along a key are not filters
+    /// someone wrote.
+    fn record_filter(&mut self, console: u64) {
+        let Some(console) = self.consoles.iter().find(|c| c.id == console) else {
+            return;
+        };
+        let Some((conn, db)) = self.filter_place(console) else {
+            return;
+        };
+        if let Some(t) = &console.table
+            && t.bound_filter
+                .as_ref()
+                .is_none_or(|b| b.display != t.where_clause)
+        {
+            self.filter_history.record(
+                conn,
+                db.as_deref(),
+                (&t.schema, &t.table),
+                (t.where_clause.clone(), t.order_by.clone()),
+            );
+        }
+    }
+
+    fn clear_filter_history(&mut self, index: usize) {
+        let console = &self.consoles[index];
+        if let (Some(t), Some((conn, db))) = (&console.table, self.filter_place(console)) {
+            self.filter_history
+                .clear(conn, db.as_deref(), (&t.schema, &t.table));
         }
     }
 
@@ -3953,6 +4010,7 @@ impl DataCraftApp {
         self.conns.retain(|c| c.cfg.id != id);
         self.object_browser.organizations.retain(|o| o.conn != id);
         config::delete_secrets(id);
+        self.filter_history.forget_connection(id);
         for c in self.consoles.iter_mut().filter(|c| c.conn == Some(id)) {
             c.conn = None;
             c.db = None;
@@ -6015,6 +6073,7 @@ impl DataCraftApp {
                 auto_complete: self.auto_complete,
             };
             let history = self.key_history_flags();
+            let recent_filters = self.recent_filters(idx);
             let console = &mut self.consoles[idx];
             console
                 .navigation
@@ -6022,6 +6081,7 @@ impl DataCraftApp {
                 .apply_settings(&self.navigation.settings);
             if let Some(t) = console.table.as_mut() {
                 t.history = history;
+                t.recent_filters = recent_filters;
             }
             let out = if console.routine.is_some() {
                 console.show_routine(ui, &cx)
@@ -6066,6 +6126,7 @@ impl DataCraftApp {
                         self.apply_filter_now(idx);
                     }
                 }
+                ConsoleAction::ClearFilterHistory => self.clear_filter_history(idx),
                 ConsoleAction::Page(page) => {
                     if let Some(id) = self.consoles.get(idx).map(|c| c.id)
                         && self.guard(Discard::Page(id, page))
@@ -7649,6 +7710,7 @@ impl eframe::App for DataCraftApp {
             skipped_version: self.skipped_version.clone(),
             open_dashboards: self.dashboards.open.clone(),
             active_dashboard: self.dashboards.active,
+            filter_history: self.filter_history.clone(),
         };
         eframe::set_value(storage, STORAGE_KEY, &state);
         if let Some(e) = self.dashboards.save_if_dirty() {
@@ -7748,6 +7810,7 @@ mod tests {
             object_browser: crate::ui::object_browser::ObjectBrowser::default(),
             table_model: None,
             save_on_row_change: false,
+            filter_history: Default::default(),
             dialog: None,
             confirm_delete: None,
             confirm_analyze: None,

@@ -4,6 +4,7 @@
 use crate::db::{ColumnInfo, Driver, ObjectKind, SchemaInfo};
 use crate::i18n::{tr, trf};
 use crate::sql;
+use crate::ui::filter_history;
 use crate::ui::icons::{self, Ico};
 use crate::ui::results::{self, OutputEntry, ResultView};
 use crate::ui::theme::{self, pal, palette};
@@ -226,6 +227,9 @@ pub struct TableTab {
     pub save_on_row_change: bool,
     /// Foreign-key navigation history can go back / forward (set by the app).
     pub history: [bool; 2],
+    /// Filters used lately on this table, the latest first (set by the app).
+    pub recent_filters: Vec<filter_history::Filter>,
+    filter_popup: Option<filter_history::Popup>,
 }
 
 impl TableTab {
@@ -267,6 +271,8 @@ pub enum ConsoleAction {
     BookmarkAssigned(String),
     SaveRoutine,
     ApplyFilter,
+    /// Forget the filters used on the table.
+    ClearFilterHistory,
     Page(PageMove),
     Inspect(bool),
     Run,
@@ -397,6 +403,8 @@ impl Console {
             pending_column: None,
             save_on_row_change: false,
             history: [false; 2],
+            recent_filters: Vec::new(),
+            filter_popup: None,
         });
         c
     }
@@ -2500,6 +2508,23 @@ impl Console {
             auto: cx.auto_complete,
         };
         use bar_completion::Field;
+        // The list of recent filters: Alt+Down opens it, then the keys are its own.
+        let fields = [("where", id), ("order", id)].map(egui::Id::new);
+        let focused = fields
+            .into_iter()
+            .find(|field| ui.memory(|m| m.has_focus(*field)));
+        let mut picked = None;
+        if sql && !running && focused.is_some() {
+            if ui.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowDown)) {
+                t.filter_popup = Some(Default::default());
+            } else if let Some(popup) = &mut t.filter_popup
+                && let Some(done) = popup.keys(ui, &t.recent_filters)
+            {
+                t.filter_popup = None;
+                picked = done;
+            }
+        }
+        let mut typed = false;
         for (r, ico, hint, text, salt, field) in [
             (
                 left,
@@ -2519,7 +2544,7 @@ impl Console {
             ),
         ] {
             let field_id = egui::Id::new((salt, id));
-            if sql && !running {
+            if sql && !running && t.filter_popup.is_none() {
                 self.bar_completion.keys(ui, field_id, field, text, &source);
             }
             icons::paint(
@@ -2535,7 +2560,14 @@ impl Console {
             );
             let edit_rect = Rect::from_min_max(
                 pos2(r.left() + 34.0, r.top() + 4.0),
-                pos2(r.right() - 8.0, r.bottom() - 4.0),
+                pos2(
+                    if sql && field == Field::Where {
+                        filter_history::button_rect(r).left() - 4.0
+                    } else {
+                        r.right() - 8.0
+                    },
+                    r.bottom() - 4.0,
+                ),
             );
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
@@ -2584,6 +2616,7 @@ impl Console {
                 self.bar_completion.show(ui, &output, field, text, &source);
             }
             let resp = &output.response;
+            typed |= resp.changed();
             if resp.has_focus() {
                 ui.painter()
                     .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, p.accent));
@@ -2594,8 +2627,70 @@ impl Console {
                 revert |= sql && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             }
         }
+        if sql {
+            let popup_id = filter_history::Popup::id(id);
+            let button = filter_history::button_rect(left);
+            let mut place = ui.new_child(egui::UiBuilder::new().max_rect(button));
+            let tip = format!("{} (Alt+↓)", tr("Filter History"));
+            let clicked =
+                theme::icon_button_sized(&mut place, Ico::History, !running, &tip, 22.0).clicked();
+            let over = ui
+                .input(|i| i.pointer.hover_pos())
+                .and_then(|pos| ui.ctx().layer_id_at(pos))
+                .is_some_and(|layer| layer.id == popup_id);
+            let has_focus = fields.iter().any(|f| ui.memory(|m| m.has_focus(*f)));
+            if clicked {
+                t.filter_popup = match t.filter_popup {
+                    Some(_) => None,
+                    None => Some(Default::default()),
+                };
+                ui.memory_mut(|m| m.request_focus(fields[0]));
+            } else if typed || running || (!has_focus && !over) {
+                t.filter_popup = None;
+            }
+            if let Some(popup) = &mut t.filter_popup {
+                // Esc is the list's while it is open.
+                if let Some(field) = focused {
+                    ui.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            field,
+                            egui::EventFilter {
+                                tab: false,
+                                escape: true,
+                                horizontal_arrows: true,
+                                vertical_arrows: true,
+                            },
+                        );
+                    });
+                }
+                let anchor = rect.left_bottom() + vec2(8.0, 2.0);
+                let row = popup.show(
+                    ui,
+                    popup_id,
+                    anchor,
+                    &t.recent_filters,
+                    &source.columns,
+                    driver,
+                );
+                if row.is_some() {
+                    t.filter_popup = None;
+                    picked = row;
+                }
+            }
+        }
         if revert {
             t.filter_sort.revert_bar();
+        }
+        match picked {
+            Some(filter_history::Picked::Filter((condition, order))) => {
+                t.filter_sort.bar.where_text = condition;
+                t.filter_sort.bar.order_text = order;
+                submit = true;
+            }
+            Some(filter_history::Picked::Clear) => {
+                actions.push(ConsoleAction::ClearFilterHistory);
+            }
+            None => {}
         }
         if !sql {
             if submit {
