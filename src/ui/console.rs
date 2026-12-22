@@ -4,11 +4,11 @@
 use crate::db::{ColumnInfo, Driver, ObjectKind, SchemaInfo};
 use crate::i18n::{tr, trf};
 use crate::sql;
-use crate::ui::filter_history;
 use crate::ui::icons::{self, Ico};
 use crate::ui::results::{self, OutputEntry, ResultView};
 use crate::ui::theme::{self, pal, palette};
 use crate::ui::{ConnStatusKind, ConnSummary, byte_to_char, char_to_byte, quote_ident};
+use crate::ui::{filter_history, hover_card};
 use crate::worker::ConnId;
 use egui::emath::GuiRounding as _;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
@@ -132,6 +132,13 @@ pub struct Console {
     centered: Option<(Arc<egui::Galley>, Arc<egui::Galley>)>,
     completion: Option<Completion>,
     bar_completion: bar_completion::BarCompletion,
+    hover: Option<Hover>,
+    /// The user went on without the information of `hover`.
+    hover_dismissed: bool,
+    hover_request: Option<usize>,
+    hover_click: Option<hover_card::Click>,
+    /// What the name under the pointer stands for (set by the app).
+    pub hover_cards: Vec<hover_card::Card>,
     /// If Some, the tab is a table data editor instead of a console.
     pub table: Option<TableTab>,
     /// After saving changes: the next run replaces only this result.
@@ -160,6 +167,57 @@ pub struct Console {
     /// Its Manual session was released while a run or end was in flight: their replies about
     /// the transaction are stale.
     pub tx_released: bool,
+}
+
+/// How long the pointer rests on a name before its information shows.
+const HOVER_DELAY: f32 = 0.45;
+
+/// The name under the pointer.
+struct Hover {
+    /// Its characters in the text.
+    word: std::ops::Range<usize>,
+    /// Its information was asked for.
+    asked: bool,
+    /// The space its cards took on the last frame.
+    cards: Option<Rect>,
+}
+
+/// The laid out text of the editor, for the information about its names.
+struct HoverText {
+    /// The name under the pointer.
+    word: Option<std::ops::Range<usize>>,
+    galley: Arc<egui::Galley>,
+    origin: egui::Pos2,
+    clip: Rect,
+}
+
+/// The characters of the name at `at` in the laid out text.
+fn word_at(galley: &egui::Galley, at: egui::Vec2) -> Option<std::ops::Range<usize>> {
+    let caret = galley.cursor_from_pos(at).index.0;
+    let right_of = |c: usize| galley.pos_from_cursor(CCursor::new(c)).left();
+    // The caret goes to the nearest gap between two characters.
+    let at_char = if caret > 0 && at.x < right_of(caret) {
+        caret - 1
+    } else {
+        caret
+    };
+    let chars: Vec<char> = galley.job.text.chars().collect();
+    let name = |c: usize| chars.get(c).is_some_and(|c| is_ident_char(*c));
+    if !name(at_char) {
+        return None;
+    }
+    let place = galley.pos_from_cursor(CCursor::new(at_char));
+    if at.y < place.top() || at.y > place.bottom() {
+        return None;
+    }
+    let mut word = at_char..at_char + 1;
+    while word.start > 0 && name(word.start - 1) {
+        word.start -= 1;
+    }
+    while name(word.end) {
+        word.end += 1;
+    }
+    Some(word)
 }
 
 /// The object whose definition a DDL tab shows.
@@ -324,6 +382,10 @@ pub enum ConsoleAction {
     Navigate(navigation::Command),
     BookmarkAssigned(String),
     SaveRoutine,
+    /// The pointer rests on the name at this character.
+    Hover(usize),
+    OpenTable(crate::ui::explorer::TableRef),
+    ShowDdl(DdlSource),
     /// Read the definition of a DDL tab again.
     RefreshDdl,
     /// Open a copy of the DDL tab's text in a console.
@@ -415,6 +477,11 @@ impl Console {
             centered: None,
             completion: None,
             bar_completion: Default::default(),
+            hover: None,
+            hover_dismissed: false,
+            hover_request: None,
+            hover_click: None,
+            hover_cards: Vec::new(),
             table: None,
             replace_view: None,
             export_format: results::ExportFormat::Csv,
@@ -649,6 +716,7 @@ impl Console {
             self.insert_text(&ctx, &stmt);
         }
         self.navigation_ui(ui, cx, &mut actions);
+        self.hover_actions(&mut actions);
         actions
     }
 
@@ -704,6 +772,7 @@ impl Console {
             self.apply_cmd(&ctx, cx, cmd, &mut actions);
         }
         self.navigation_ui(ui, cx, &mut actions);
+        self.hover_actions(&mut actions);
         actions
     }
 
@@ -950,6 +1019,7 @@ impl Console {
             self.apply_cmd(&ctx, cx, cmd, &mut actions);
         }
         self.navigation_ui(ui, cx, &mut actions);
+        self.hover_actions(&mut actions);
         actions
     }
 
@@ -3170,6 +3240,7 @@ impl Console {
         let mut new_cursor = None;
         let scroll_target = self.scroll_to.take();
         let mut popup_anchor = None;
+        let mut hovered = None;
 
         egui::Frame::NONE.fill(pal.editor_bg).show(ui, |ui| {
             let avail = ui.available_size();
@@ -3335,6 +3406,17 @@ impl Console {
                             let r = output.galley.pos_from_cursor(CCursor::new(c)).translate(output.galley_pos.to_vec2());
                             ui.scroll_to_rect(r.expand2(vec2(40.0, row_h)), Some(egui::Align::Center));
                         }
+                        if self.navigation.saved.hover && !driver.is_nosql() {
+                            hovered = Some(HoverText {
+                                word: (output.response.hovered())
+                                    .then(|| ui.input(|i| i.pointer.hover_pos()))
+                                    .flatten()
+                                    .and_then(|p| word_at(&output.galley, p - output.galley_pos)),
+                                galley: output.galley.clone(),
+                                origin: output.galley_pos,
+                                clip: scope_clip,
+                            });
+                        }
                         let has_selection = output.cursor_range.is_some_and(|r| !r.is_empty());
                         output.response.context_menu(|ui| {
                             crate::ui::theme::menu(ui);
@@ -3358,6 +3440,7 @@ impl Console {
         if let Some((a, b, _)) = new_cursor {
             self.cursor = Some((a, b));
         }
+        self.show_hover(ui, hovered);
         if let Some(idx) = gutter_run {
             self.navigation
                 .queue_gutter(idx, self.conn, &self.db, driver);
@@ -3394,6 +3477,97 @@ impl Console {
             .is_some_and(|l| l.id == popup_id);
         if !ui.memory(|m| m.has_focus(editor_id)) && !over_popup {
             self.completion = None;
+        }
+    }
+
+    /// Shows the information of the name the pointer rests on, until the pointer leaves both the
+    /// name and the information, or a key, a click or scrolling says the user went on.
+    fn show_hover(&mut self, ui: &Ui, text: Option<HoverText>) {
+        let Some(text) = text else {
+            self.hover = None;
+            return;
+        };
+        let cards = self.hover.as_ref().and_then(|h| h.cards);
+        let (pointer, rested, dismissed) = ui.input(|i| {
+            let pointer = i.pointer.hover_pos();
+            let on_cards = pointer.zip(cards).is_some_and(|(p, r)| r.contains(p));
+            let typed = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Text(_) | Event::Paste(_) | Event::Key { pressed: true, .. }
+                )
+            });
+            let went_on = i.pointer.any_down() || i.smooth_scroll_delta() != egui::Vec2::ZERO;
+            (
+                pointer,
+                i.pointer.time_since_last_movement(),
+                typed || (went_on && !on_cards),
+            )
+        });
+        if dismissed || self.completion.is_some() || self.navigation.is_open() {
+            // The same name shows again only after the pointer leaves it.
+            if let Some(hover) = &mut self.hover {
+                hover.asked = true;
+                hover.cards = None;
+                self.hover_dismissed = true;
+            }
+            return;
+        }
+        let kept = (pointer.zip(cards)).is_some_and(|(p, r)| r.expand(4.0).contains(p));
+        if !kept && self.hover.as_ref().map(|h| &h.word) != text.word.as_ref() {
+            self.hover_dismissed = false;
+            self.hover = text.word.map(|word| Hover {
+                word,
+                asked: false,
+                cards: None,
+            });
+        }
+        let Some(hover) = &mut self.hover else { return };
+        if !hover.asked {
+            if rested < HOVER_DELAY {
+                let rest = std::time::Duration::from_secs_f32(HOVER_DELAY - rested);
+                ui.ctx().request_repaint_after(rest);
+            } else {
+                hover.asked = true;
+                self.hover_request = Some(hover.word.start);
+            }
+            return;
+        }
+        if self.hover_dismissed || self.hover_cards.is_empty() || self.hover_request.is_some() {
+            return;
+        }
+        let at = |c| text.galley.pos_from_cursor(CCursor::new(c));
+        let word = at(hover.word.start)
+            .union(at(hover.word.end))
+            .translate(text.origin.to_vec2())
+            .intersect(text.clip);
+        let id = egui::Id::new(("hover", self.id));
+        let (rect, click) = hover_card::show(ui, id, &self.hover_cards, word, hover.cards);
+        if hover.cards.is_none() {
+            // Now that its size is known it may go above the name.
+            ui.ctx().request_repaint();
+        }
+        hover.cards = Some(rect);
+        if let Some(click) = click {
+            self.hover = None;
+            self.hover_click = Some(click);
+        }
+    }
+
+    /// Whether the pointer is on a name whose information shows.
+    pub fn has_hover(&self) -> bool {
+        self.hover.as_ref().is_some_and(|h| h.cards.is_some())
+    }
+
+    /// What the information asks the app for.
+    fn hover_actions(&mut self, actions: &mut Vec<ConsoleAction>) {
+        if let Some(position) = self.hover_request.take() {
+            actions.push(ConsoleAction::Hover(position));
+        }
+        match self.hover_click.take() {
+            Some(hover_card::Click::Ddl(source)) => actions.push(ConsoleAction::ShowDdl(source)),
+            Some(hover_card::Click::Open(table)) => actions.push(ConsoleAction::OpenTable(table)),
+            None => {}
         }
     }
 

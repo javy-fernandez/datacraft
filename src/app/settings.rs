@@ -54,6 +54,7 @@ impl Page {
                 tr("Show completions while typing"),
                 tr("Show line numbers"),
                 tr("Wrap long lines"),
+                tr("Show information on hover"),
                 tr("Insert keywords in lowercase"),
             ],
             Self::Grid => vec![
@@ -522,6 +523,8 @@ impl DataCraftApp {
         );
         let editor = &mut self.navigation.settings;
         check(ui, query, &mut editor.word_wrap, tr("Wrap long lines"));
+        let name = tr("Show information on hover");
+        check(ui, query, &mut editor.hover, name);
         let name = tr("Insert keywords in lowercase");
         check(ui, query, &mut editor.lowercase_keywords, name);
     }
@@ -593,6 +596,7 @@ impl DataCraftApp {
                 let settings = &mut self.navigation.settings;
                 settings.line_numbers = editor.line_numbers;
                 settings.word_wrap = editor.word_wrap;
+                settings.hover = editor.hover;
                 settings.lowercase_keywords = editor.lowercase_keywords;
             }
             Page::Grid => {

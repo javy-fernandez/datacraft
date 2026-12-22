@@ -34,11 +34,18 @@ pub(super) struct State {
     forward: Vec<Place>,
     dialog: Option<Dialog>,
     next_request: u64,
+    /// Requests made for the pointer over a name: a failure is not reported.
+    quiet: std::collections::HashSet<u64>,
     pending: HashMap<u64, (String, String)>,
     popup: Option<(u64, egui::Pos2, Vec<crate::ui::fk_nav::Target>, usize)>,
 }
 
 impl State {
+    #[cfg(test)]
+    pub(super) fn last_request(&self) -> u64 {
+        self.next_request
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.dialog.is_some() || self.popup.is_some()
     }
@@ -273,6 +280,47 @@ impl DataCraftApp {
         }
     }
 
+    /// Reads the keys of a table unless they are known, for its information.
+    pub(super) fn request_keys(&mut self, table: &TableRef) {
+        let id = (
+            table.conn,
+            table.db.clone(),
+            table.schema.clone(),
+            table.table.clone(),
+        );
+        let supported = (self.conn(table.conn)).is_some_and(|c| {
+            c.status == ConnStatus::Connected && crate::db::fk_nav::supported(c.cfg.driver)
+        });
+        if !supported || self.fk_nav.cache.contains_key(&id) {
+            return;
+        }
+        self.fk_nav.next_request += 1;
+        let request_id = self.fk_nav.next_request;
+        self.fk_nav.quiet.insert(request_id);
+        self.fk_nav.cache.insert(id, Keys::Loading(request_id));
+        self.worker.send(Request::ForeignKeys {
+            conn: table.conn,
+            db: table.db.clone(),
+            schema: table.schema.clone(),
+            table: table.table.clone(),
+            request_id,
+        });
+    }
+
+    /// The table's own foreign keys, if they are read already.
+    pub(super) fn outgoing_keys(&self, table: &TableRef) -> &[ForeignKey] {
+        let id = (
+            table.conn,
+            table.db.clone(),
+            table.schema.clone(),
+            table.table.clone(),
+        );
+        match self.fk_nav.cache.get(&id) {
+            Some(Keys::Ready(keys)) => &keys.outgoing,
+            _ => &[],
+        }
+    }
+
     pub(super) fn foreign_keys_received(
         &mut self,
         conn: ConnId,
@@ -282,6 +330,7 @@ impl DataCraftApp {
         request_id: u64,
         result: Result<TableKeys, String>,
     ) {
+        let quiet = self.fk_nav.quiet.remove(&request_id);
         // Only the newest request of the table answers: a reply from before a refresh is stale.
         let Some(entry) = self
             .fk_nav
@@ -293,6 +342,7 @@ impl DataCraftApp {
         };
         match result {
             Ok(keys) => *entry = Keys::Ready(Arc::new(keys)),
+            Err(_) if quiet => *entry = Keys::Failed,
             Err(error) => {
                 *entry = Keys::Failed;
                 self.error(trf(
@@ -318,6 +368,7 @@ impl DataCraftApp {
             id.0 == conn && table.is_none_or(|(d, s, t)| id.1 == d && id.2 == s && id.3 == t)
         };
         self.fk_nav.cache.retain(|id, _| !hit(id));
+        self.forget_hover(conn, table);
         let ids: Vec<u64> = self
             .consoles
             .iter()

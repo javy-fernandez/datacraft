@@ -7,7 +7,7 @@ apply at once and are kept between sessions. **Restore defaults** resets the pag
 | Page | Options |
 |---|---|
 | Appearance | [Theme](themes.md), language, zoom, interface font and size, antialiasing, text weight, [rendering](low-power-rendering.md) |
-| Editor | Editor font and size, completions while typing, line numbers, wrapping of long lines, keywords inserted in lowercase |
+| Editor | Editor font and size, completions while typing, line numbers, wrapping of long lines, information on hover, keywords inserted in lowercase |
 | Data grid | Font size (12.5 pt by default) and row height of tables and results, striped rows, the text for NULL, rows per page, whether tables open with the Information panel, Save on row change |
 | Database Explorer | Row height, opening tables with a single click, the number of objects |
 | General | Reopening the last tabs and checking for updates at startup. Consoles whose text is not saved to a file are always reopened |

@@ -28,7 +28,7 @@ struct Switcher {
     reveal_selection: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Definition {
+pub(super) enum Definition {
     Table(TableRef, Option<String>),
     Routine(crate::db::routines::RoutineRef),
     Schema(ConnId, String, String),
@@ -609,7 +609,7 @@ impl DataCraftApp {
             self.error(tr("Connect to load database definitions"));
             return;
         };
-        let Some(schemas) = conn.schemas(Some(&db)) else {
+        if conn.schemas(Some(&db)).is_none() {
             let id = conn.cfg.id;
             if conn.status == ConnStatus::Connected {
                 self.navigation.pending_reference = Some((tab, position, ddl, c.text.clone()));
@@ -619,10 +619,37 @@ impl DataCraftApp {
             }
             return;
         };
+        let mut unique = self.resolve_reference(c, &r, &uses, ddl);
+        match unique.len() {
+            0 => self.error(tr(
+                "No matching object in loaded metadata. Refresh the database and try again.",
+            )),
+            1 => self.open_definition(ctx, unique.remove(0), ddl),
+            _ => self.navigation.definitions = Some(Definitions { items: unique, ddl }),
+        }
+    }
+
+    /// The objects in the loaded schema that a name of `console` stands for, in a statement
+    /// that uses the tables `uses`.
+    pub(super) fn resolve_reference(
+        &self,
+        console: &Console,
+        r: &source::Reference,
+        uses: &[source::TableUse],
+        ddl: bool,
+    ) -> Vec<Definition> {
+        let Some(conn) = console.conn.and_then(|id| self.conn(id)) else {
+            return Vec::new();
+        };
+        let Some(db) = conn.resolve_db(console.db.as_deref()).map(str::to_string) else {
+            return Vec::new();
+        };
+        let Some(schemas) = conn.schemas(Some(&db)) else {
+            return Vec::new();
+        };
         let mut items = Vec::new();
         let parts = &r.parts;
         let last = parts.last().unwrap();
-        debug_assert!(r.range.start <= position && position <= r.range.end);
         let matches_table = |names: &[source::Identifier], schema: &str, table: &str| {
             names.last().is_some_and(|n| n.matches(table))
                 && (names.len() < 2 || names[names.len() - 2].matches(schema))
@@ -698,13 +725,7 @@ impl DataCraftApp {
                 unique.push(item);
             }
         }
-        match unique.len() {
-            0 => self.error(tr(
-                "No matching object in loaded metadata. Refresh the database and try again.",
-            )),
-            1 => self.open_definition(ctx, unique.remove(0), ddl),
-            _ => self.navigation.definitions = Some(Definitions { items: unique, ddl }),
-        }
+        unique
     }
 
     fn open_definition(&mut self, ctx: &egui::Context, definition: Definition, ddl: bool) {
@@ -1016,7 +1037,7 @@ impl DataCraftApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
 
@@ -1238,7 +1259,7 @@ mod tests {
         assert_eq!(app.consoles[2].cursor, Some((expected, expected)));
     }
 
-    fn metadata_app(text: &str) -> DataCraftApp {
+    pub(in crate::app) fn metadata_app(text: &str) -> DataCraftApp {
         let mut app = crate::app::tests::tabs_app();
         let mut cfg = ConnectionConfig::new(7, Driver::Postgres);
         cfg.database = "shop".into();
@@ -1271,7 +1292,9 @@ mod tests {
         app
     }
 
-    fn harness(app: DataCraftApp) -> egui_kittest::Harness<'static, DataCraftApp> {
+    pub(in crate::app) fn harness(
+        app: DataCraftApp,
+    ) -> egui_kittest::Harness<'static, DataCraftApp> {
         let dark = app.dark;
         let mut first = true;
         let mut frame = eframe::Frame::_new_kittest();

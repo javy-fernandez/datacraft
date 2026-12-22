@@ -174,6 +174,8 @@ pub struct Saved {
     pub bookmarks: Vec<Bookmark>,
     pub line_numbers: bool,
     pub word_wrap: bool,
+    /// Information about the name under the pointer.
+    pub hover: bool,
     /// Completions insert keywords and functions in lowercase.
     pub lowercase_keywords: bool,
     pub word_end: bool,
@@ -188,6 +190,8 @@ pub struct Saved {
 pub struct Settings {
     pub line_numbers: bool,
     pub word_wrap: bool,
+    /// Information about the name under the pointer.
+    pub hover: bool,
     /// Completions insert keywords and functions in lowercase.
     pub lowercase_keywords: bool,
     pub word_end: bool,
@@ -202,6 +206,7 @@ impl From<&Saved> for Settings {
         Self {
             line_numbers: saved.line_numbers,
             word_wrap: saved.word_wrap,
+            hover: saved.hover,
             lowercase_keywords: saved.lowercase_keywords,
             word_end: saved.word_end,
             stop_at_line_break: saved.stop_at_line_break,
@@ -221,6 +226,7 @@ impl Saved {
     pub fn apply_settings(&mut self, settings: &Settings) {
         self.line_numbers = settings.line_numbers;
         self.word_wrap = settings.word_wrap;
+        self.hover = settings.hover;
         self.lowercase_keywords = settings.lowercase_keywords;
         self.word_end = settings.word_end;
         self.stop_at_line_break = settings.stop_at_line_break;
@@ -397,6 +403,7 @@ impl Default for Saved {
             bookmarks: Vec::new(),
             line_numbers: true,
             word_wrap: false,
+            hover: true,
             lowercase_keywords: false,
             word_end: true,
             stop_at_line_break: true,

@@ -68,6 +68,7 @@ use std::time::Instant;
 mod dashboards;
 mod ddl_tab;
 mod fk_nav;
+mod hover;
 mod navigation;
 mod routines;
 mod safety;
@@ -467,6 +468,7 @@ pub struct DataCraftApp {
     table_model: Option<table_model::Dialog>,
     save_on_row_change: bool,
     filter_history: crate::ui::filter_history::FilterHistory,
+    hover: hover::State,
     dialog: Option<ConnectionDialog>,
     confirm_delete: Option<ConnId>,
     /// "Explain Analyze" of a statement that writes, waiting for confirmation: (console, explain).
@@ -665,6 +667,7 @@ impl DataCraftApp {
             show_about: false,
             show_settings: false,
             settings: Default::default(),
+            hover: Default::default(),
             grid: persisted.grid.valid(),
             text_weight: persisted.text_weight,
             reopen_tabs: persisted.reopen_tabs,
@@ -1041,6 +1044,7 @@ impl DataCraftApp {
 
     fn disconnect(&mut self, id: ConnId) {
         self.explorer.forget_table_objects(id, None);
+        self.forget_hover(id, None);
         self.cancel_table_duplicate(id);
         self.cancel_startup_table(id);
         self.drop_transactions(id);
@@ -1305,6 +1309,7 @@ impl DataCraftApp {
                 Response::Refreshed { conn, databases } => self.refreshed(conn, databases),
                 Response::DatabaseLoaded { conn, db, result } => {
                     self.explorer.forget_table_objects(conn, Some(&db));
+                    self.forget_hover(conn, None);
                     if let Some(c) = self.conn_mut(conn) {
                         c.loading.remove(&db);
                         match result {
@@ -1604,6 +1609,11 @@ impl DataCraftApp {
                     request_id,
                     result,
                 } => self.routine_definition_received(conn, request_id, result.map(|d| *d)),
+                Response::HoverInfo {
+                    request_id,
+                    details,
+                    info,
+                } => self.hover_info_received(request_id, details.map(|d| *d), info.map(|i| *i)),
                 Response::TableDetails { request_id, result } => {
                     self.modify_loaded(request_id, result.map(|d| *d))
                 }
@@ -6090,11 +6100,13 @@ impl DataCraftApp {
             };
             let history = self.key_history_flags();
             let recent_filters = self.recent_filters(idx);
+            let hover_cards = self.hover_cards(self.consoles[idx].id);
             let console = &mut self.consoles[idx];
             console
                 .navigation
                 .saved
                 .apply_settings(&self.navigation.settings);
+            console.hover_cards = hover_cards;
             if let Some(t) = console.table.as_mut() {
                 t.history = history;
                 t.recent_filters = recent_filters;
@@ -6207,6 +6219,17 @@ impl DataCraftApp {
                         }
                         self.reload_table(idx);
                     }
+                }
+                ConsoleAction::Hover(position) => {
+                    self.hover(idx, position);
+                    ui.ctx().request_repaint();
+                }
+                ConsoleAction::OpenTable(table) => self.open_table(&table),
+                ConsoleAction::ShowDdl(console::DdlSource::Table(table)) => {
+                    self.generate(ui.ctx(), &table, Generate::Ddl)
+                }
+                ConsoleAction::ShowDdl(console::DdlSource::Routine(routine)) => {
+                    self.request_routine_ddl(routine)
                 }
                 ConsoleAction::RefreshDdl => self.refresh_ddl(ui.ctx(), idx),
                 ConsoleAction::DdlToConsole => self.ddl_to_console(idx),
@@ -7729,6 +7752,7 @@ mod tests {
             show_about: false,
             show_settings: false,
             settings: Default::default(),
+            hover: Default::default(),
             grid: Default::default(),
             text_weight: Default::default(),
             reopen_tabs: true,
