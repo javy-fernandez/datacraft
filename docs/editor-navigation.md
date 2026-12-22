@@ -48,6 +48,12 @@ When the database refuses a statement, the editor underlines the text the error 
 
 Issue navigation covers that error, unmatched brackets, unfinished quoted text or block comments, and trailing whitespace. Right-click a gutter issue marker to choose all issues or the highest priority. Full SQL grammar and semantic validation continue to come from the database when a statement runs. Reference resolution is conservative and does not implement a complete SQL semantic model for nested or correlated queries.
 
+## Joins
+
+After `JOIN`, the completion list starts with whole joins: the table, an alias when the query uses them, and the condition. After `ON`, it offers the condition alone. They open with the space when **Show completions while typing** is on, and with Ctrl+Space. Enter or Tab inserts one.
+
+They come from the foreign keys that lead from or to the tables already in the query, the one joined last first. Where there is no key, a column named after a table with a single primary key, such as `user_id` for `users.id`, is offered marked **by name**; check those. Only the tables of the same query count: neither those of another statement nor those of a subquery.
+
 ## Query history
 
 **Query history** in the console's toolbar (Option+Command+E, Ctrl+Alt+E elsewhere) lists the statements that ran on the console's connection, the latest first, with the time or the day and red for those that failed. Type to search: every word has to be in the statement. Arrows and Enter, or a click, insert a statement at the caret. **All connections** lists the others too, and **Clear history** forgets the ones of the list's connection, or all of them.

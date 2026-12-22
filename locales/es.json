@@ -2083,6 +2083,7 @@
     "Keep the query history": "Conservar el historial de consultas",
     "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "Solo en este equipo, sin las sentencias que contienen una contraseña. Si se desactiva, el archivo se elimina y el historial dura hasta cerrar DataCraft",
     "Failed after {time}": "Falló después de {time}",
-    "All connections": "Todas las conexiones"
+    "All connections": "Todas las conexiones",
+    "by name": "por nombre"
   }
 }

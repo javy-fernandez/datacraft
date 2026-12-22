@@ -6213,6 +6213,7 @@ impl DataCraftApp {
             }
             let idx = self.active.min(self.consoles.len() - 1);
             self.active = idx;
+            let join_keys = self.join_keys(idx);
             let console = &self.consoles[idx];
             let conn = console
                 .conn
@@ -6245,6 +6246,7 @@ impl DataCraftApp {
                 .saved
                 .apply_settings(&self.navigation.settings);
             console.hover_cards = hover_cards;
+            console.join_keys = join_keys;
             if console.shows_history() {
                 console.past_queries = self.query_history.entries().to_vec();
             }

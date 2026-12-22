@@ -127,7 +127,7 @@ impl BarCompletion {
         });
         let caret = output.galley.pos_from_cursor(CCursor::new(list.start));
         let anchor = output.galley_pos + caret.left_bottom().to_vec2() + vec2(-28.0, 6.0);
-        if completion_list(ui, popup, list, anchor) {
+        if completion_list(ui, popup, list, anchor, source.driver) {
             self.accept(ui, id, text, cursor, source.driver);
         }
     }
@@ -151,6 +151,7 @@ impl BarCompletion {
                 items: Vec::new(),
                 scroll_to_selected: false,
                 auto,
+                joins: None,
             },
         ));
         self.refresh(text, cursor, source);

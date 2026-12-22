@@ -307,6 +307,31 @@ impl DataCraftApp {
         });
     }
 
+    /// The keys the completion of a console asked for, as far as they are read.
+    pub(super) fn join_keys(&mut self, index: usize) -> console::join_completion::Keys {
+        let console = &self.consoles[index];
+        if console.join_tables.is_empty() {
+            return Vec::new();
+        }
+        let Some((conn, Some(db))) = self.filter_place(console) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for (schema, table) in console.join_tables.clone() {
+            self.request_keys(&TableRef {
+                conn,
+                db: db.clone(),
+                schema: schema.clone(),
+                table: table.clone(),
+            });
+            let id = (conn, db.clone(), schema.clone(), table.clone());
+            if let Some(Keys::Ready(keys)) = self.fk_nav.cache.get(&id) {
+                found.push(((schema, table), keys.clone()));
+            }
+        }
+        found
+    }
+
     /// The table's own foreign keys, if they are read already.
     pub(super) fn outgoing_keys(&self, table: &TableRef) -> &[ForeignKey] {
         let id = (
@@ -1212,6 +1237,90 @@ mod tests {
                 .is_some_and(|c| c.status == ConnStatus::Disconnected)
         });
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// JOIN typed in the window on a real server, whose columns say nothing by their names.
+    #[test]
+    #[ignore = "Requires a disposable MySQL / MariaDB server: set DATACRAFT_MY_HOST (_PORT, _USER, _PASSWORD)"]
+    fn live_mysql_joins_follow_the_keys() {
+        use egui_kittest::kittest::Queryable as _;
+        let env = |key: &str| std::env::var(format!("DATACRAFT_MY_{key}")).unwrap_or_default();
+        let mut cfg = ConnectionConfig::new(7, Driver::MariaDb);
+        cfg.host = env("HOST");
+        cfg.port = env("PORT").parse().unwrap_or(3306);
+        cfg.user = env("USER");
+        cfg.password = env("PASSWORD");
+        let run = |cfg: &ConnectionConfig, statements: &[&str]| {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async {
+                let mut session = crate::db::Session::connect(cfg).await.unwrap();
+                for sql in statements {
+                    session.execute(sql, 1).await.unwrap();
+                }
+            });
+        };
+        let admin = cfg.clone();
+        run(
+            &admin,
+            &[
+                "DROP DATABASE IF EXISTS dc_join",
+                "CREATE DATABASE dc_join",
+                "CREATE TABLE dc_join.users (id int PRIMARY KEY, name varchar(40))",
+                "CREATE TABLE dc_join.orders (id int PRIMARY KEY, buyer int, seller int, \
+                 FOREIGN KEY (buyer) REFERENCES dc_join.users (id), \
+                 FOREIGN KEY (seller) REFERENCES dc_join.users (id))",
+                "CREATE TABLE dc_join.invoices (id int PRIMARY KEY, order_id int)",
+            ],
+        );
+        cfg.database = "dc_join".into();
+        let mut app = crate::app::tests::tabs_app();
+        app.conns.push(ConnState::new(cfg));
+        app.active = 0;
+        app.consoles[0].conn = Some(7);
+        app.consoles[0].db = Some("dc_join".into());
+        app.connect(7);
+        let mut h = navigation::tests::harness(app);
+        let wait = |h: &mut egui_kittest::Harness<'_, DataCraftApp>,
+                    done: &dyn Fn(&DataCraftApp) -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !done(h.state()) {
+                assert!(std::time::Instant::now() < deadline);
+                h.step();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        wait(&mut h, &|a| a.conns[0].status == ConnStatus::Connected);
+        h.state_mut().ensure_db_loaded(7, Some("dc_join"));
+        wait(&mut h, &|a| {
+            let conn = a.conn(7).unwrap();
+            conn.schemas(Some("dc_join")).is_some() && conn.loading.is_empty()
+        });
+        let editor = h.state().consoles[0].editor_id();
+        h.ctx.memory_mut(|m| m.request_focus(editor));
+        h.step();
+        for c in "SELECT * FROM orders o JOIN".chars() {
+            h.input_mut().events.push(egui::Event::Text(c.to_string()));
+            h.step();
+        }
+        wait(&mut h, &|a| !a.consoles[0].join_keys.is_empty());
+        h.input_mut().events.push(egui::Event::Text(" ".into()));
+        h.run_steps(4);
+        for join in [
+            "users u ON u.id = o.buyer",
+            "users u ON u.id = o.seller",
+            "invoices i ON i.order_id = o.id",
+        ] {
+            h.get_by_label(join);
+        }
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert_eq!(
+            h.state().consoles[0].text,
+            "SELECT * FROM orders o JOIN users u ON u.id = o.seller"
+        );
+        run(&admin, &["DROP DATABASE dc_join"]);
     }
 }
 

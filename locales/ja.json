@@ -2083,6 +2083,7 @@
     "Keep the query history": "クエリ履歴を保持する",
     "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "このコンピューターにのみ保存し、パスワードを含むステートメントは除きます。オフにするとファイルは削除され、履歴は DataCraft を閉じるまで保持されます",
     "Failed after {time}": "{time} 後に失敗",
-    "All connections": "すべての接続"
+    "All connections": "すべての接続",
+    "by name": "名前から"
   }
 }

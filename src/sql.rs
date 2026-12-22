@@ -967,7 +967,7 @@ pub const KEYWORDS: &[&str] = &[
     "ZONE",
 ];
 
-fn is_keyword(word: &str) -> bool {
+pub(crate) fn is_keyword(word: &str) -> bool {
     if word.len() > 32 || !word.is_ascii() {
         return false;
     }

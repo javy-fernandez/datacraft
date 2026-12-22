@@ -7,7 +7,7 @@ use crate::sql;
 use crate::ui::icons::{self, Ico};
 use crate::ui::results::{self, OutputEntry, ResultView};
 use crate::ui::theme::{self, pal, palette};
-use crate::ui::{ConnStatusKind, ConnSummary, byte_to_char, char_to_byte, quote_ident};
+use crate::ui::{ConnStatusKind, ConnSummary, byte_to_char, char_to_byte};
 use crate::ui::{filter_history, hover_card, query_history};
 use crate::worker::ConnId;
 use egui::emath::GuiRounding as _;
@@ -19,6 +19,7 @@ use std::time::Instant;
 
 mod bar_completion;
 mod execution;
+pub mod join_completion;
 pub mod navigation;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -79,6 +80,8 @@ pub fn tab_after_close(tab: ResultTab, removed: &[usize], remaining: usize) -> R
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ItemKind {
+    /// A join or its condition, inserted as it is.
+    Join,
     Column,
     Table,
     View,
@@ -87,6 +90,15 @@ enum ItemKind {
     Function,
 }
 
+/// Joins found, and what they were found for: finding them again on every frame is costly.
+struct Joins {
+    text: String,
+    at: usize,
+    known: Vec<join_completion::TableName>,
+    items: Vec<CompletionItem>,
+}
+
+#[derive(Clone)]
 struct CompletionItem {
     text: String,
     kind: ItemKind,
@@ -103,6 +115,8 @@ struct Completion {
     scroll_to_selected: bool,
     /// Opened by typing (not ⌃Space or a dot): closes when only the typed word is left.
     auto: bool,
+    /// The joins for a text and its caret, with the keys read so far.
+    joins: Option<Joins>,
 }
 
 pub struct Console {
@@ -133,6 +147,9 @@ pub struct Console {
     /// The laid out text and its copy with the glyphs centered in their lines.
     centered: Option<(Arc<egui::Galley>, Arc<egui::Galley>)>,
     completion: Option<Completion>,
+    /// Tables whose foreign keys the completion needs, read by the app into `join_keys`.
+    pub join_tables: Vec<join_completion::TableName>,
+    pub join_keys: join_completion::Keys,
     bar_completion: bar_completion::BarCompletion,
     hover: Option<Hover>,
     /// The user went on without the information of `hover`.
@@ -477,6 +494,8 @@ impl Console {
             hl_cache: None,
             centered: None,
             completion: None,
+            join_tables: Vec::new(),
+            join_keys: Vec::new(),
             bar_completion: Default::default(),
             hover: None,
             hover_dismissed: false,
@@ -3128,6 +3147,7 @@ impl Console {
 
         let mut typed_dot = false;
         let mut typed_letter = false;
+        let mut typed_space = false;
         let mut new_cursor = None;
         let scroll_target = self.scroll_to.take();
         let mut popup_anchor = None;
@@ -3292,6 +3312,9 @@ impl Console {
                             typed_dot = ui.input(|i| {
                                 i.events.iter().any(|e| matches!(e, Event::Text(t) if t.ends_with('.')))
                             });
+                            typed_space = ui.input(|i| {
+                                i.events.iter().any(|e| matches!(e, Event::Text(t) if t == " "))
+                            });
                             typed_letter = ui.input(|i| {
                                 i.events.iter().any(|e| matches!(e, Event::Text(t) if t.chars().count() == 1 && t.chars().all(is_ident_char)))
                             });
@@ -3359,13 +3382,38 @@ impl Console {
             && auto_trigger(&self.text, c)
         {
             self.open_completion(c, cx, true);
+        } else if typed_space
+            && cx.auto_complete
+            && !cx.driver.is_nosql()
+            && self.completion.is_none()
+            && let Some((a, c)) = self.cursor
+            && a == c
+        {
+            let at = char_to_byte(&self.text, c);
+            if ends_with_word(self.text[..at].trim_end(), &["join", "on"])
+                && join_completion::spot(&self.text, at, at, cx.driver).is_some()
+            {
+                self.open_completion(c, cx, true);
+            }
+        }
+        if typed_letter
+            && !cx.driver.is_nosql()
+            && let Some((_, c)) = self.cursor
+        {
+            self.expect_join(cx, c);
         }
         if self.completion.is_some() {
             self.refresh_completion(cx);
         }
         if let Some(anchor) = popup_anchor
             && let Some(list) = self.completion.as_mut()
-            && completion_list(ui, egui::Id::new(("completion", self.id)), list, anchor)
+            && completion_list(
+                ui,
+                egui::Id::new(("completion", self.id)),
+                list,
+                anchor,
+                cx.driver,
+            )
         {
             self.accept_completion(ui.ctx(), cx.driver);
             ui.memory_mut(|m| m.request_focus(editor_id));
@@ -3487,6 +3535,7 @@ impl Console {
             items: Vec::new(),
             scroll_to_selected: false,
             auto,
+            joins: None,
         });
         self.refresh_completion(cx);
     }
@@ -3526,10 +3575,13 @@ impl Console {
         };
         let before: String = chars[..start].iter().collect();
         let context = sql_context(&scan(&before));
+        let at = before.len();
+        // The same alias in another statement is another table.
+        let statement = join_completion::statement_around(&self.text, at, cx.driver);
         let mut items = build_items(
             &prefix,
             qualifier.as_deref(),
-            &self.text,
+            &self.text[statement],
             cx.schemas.unwrap_or(&[]),
             context,
         );
@@ -3538,6 +3590,24 @@ impl Console {
                 item.text = item.text.to_lowercase();
             }
         }
+        let joins = if qualifier.is_none() {
+            self.join_items(cx, at, &prefix)
+        } else {
+            Vec::new()
+        };
+        let Some(comp) = self.completion.as_ref() else {
+            return;
+        };
+        // Opened by the space after JOIN or ON, only for them.
+        if comp.auto && prefix.is_empty() && joins.is_empty() {
+            self.completion = None;
+            return;
+        }
+        // A table typed in full stays first.
+        let exact = (items.iter())
+            .take_while(|i| !prefix.is_empty() && i.text.eq_ignore_ascii_case(&prefix))
+            .count();
+        items.splice(exact..exact, joins);
         let only_typed = items.len() == 1 && items[0].text.eq_ignore_ascii_case(&prefix);
         if items.is_empty() || (comp.auto && only_typed) {
             self.completion = None;
@@ -3546,6 +3616,68 @@ impl Console {
         if let Some(c) = self.completion.as_mut() {
             c.selected = c.selected.min(items.len() - 1);
             c.items = items;
+        }
+    }
+
+    /// The joins that fit where the word starting at byte `at` is.
+    fn join_items(&mut self, cx: &ConsoleCtx<'_>, at: usize, prefix: &str) -> Vec<CompletionItem> {
+        let known: Vec<_> = self
+            .join_keys
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+        if let Some(joins) = self.completion.as_ref().and_then(|c| c.joins.as_ref())
+            && (joins.at, &joins.known, &joins.text) == (at, &known, &self.text)
+        {
+            return joins.items.clone();
+        }
+        let schemas = cx.schemas.unwrap_or(&[]);
+        let spot = join_completion::spot(&self.text, at, at + prefix.len(), cx.driver);
+        let mut items = Vec::new();
+        if let Some(spot) = spot {
+            self.join_tables = spot.tables(schemas, cx.driver);
+            let on = if self.navigation.saved.lowercase_keywords {
+                "on"
+            } else {
+                "ON"
+            };
+            let joins = spot.joins(schemas, &self.join_keys, cx.driver, on, prefix);
+            items = (joins.into_iter())
+                .map(|join| CompletionItem {
+                    text: join.text,
+                    kind: ItemKind::Join,
+                    detail: if join.declared {
+                        String::new()
+                    } else {
+                        tr("by name").into()
+                    },
+                    rank: 0,
+                })
+                .collect();
+        }
+        if let Some(c) = self.completion.as_mut() {
+            c.joins = Some(Joins {
+                text: self.text.clone(),
+                at,
+                known,
+                items: items.clone(),
+            });
+        }
+        items
+    }
+
+    /// Asks for the keys of the tables around the caret while JOIN is being written, for them
+    /// to be there when it is.
+    fn expect_join(&mut self, cx: &ConsoleCtx<'_>, caret: usize) {
+        let at = char_to_byte(&self.text, caret);
+        if !ends_with_word(&self.text[..at], &["join"]) {
+            return;
+        }
+        // As it will be after the space.
+        let statement = join_completion::statement_around(&self.text, at, cx.driver);
+        let text = format!("{} ", &self.text[statement.start.min(at)..at]);
+        if let Some(spot) = join_completion::spot(&text, text.len(), text.len(), cx.driver) {
+            self.join_tables = spot.tables(cx.schemas.unwrap_or(&[]), cx.driver);
         }
     }
 
@@ -3560,16 +3692,8 @@ impl Console {
             return;
         };
         let insert = match item.kind {
-            ItemKind::Keyword => item.text.clone(),
-            _ => {
-                if item.text.chars().all(is_ident_char)
-                    && !item.text.starts_with(|c: char| c.is_ascii_digit())
-                {
-                    item.text.clone()
-                } else {
-                    quote_ident(driver, &item.text)
-                }
-            }
+            ItemKind::Keyword | ItemKind::Join => item.text.clone(),
+            _ => join_completion::name(driver, &item.text),
         };
         let s = char_to_byte(&self.text, comp.start);
         let e = char_to_byte(&self.text, cursor.max(comp.start));
@@ -3581,7 +3705,13 @@ impl Console {
 }
 
 /// Draws the completion list; returns true if an item was clicked.
-fn completion_list(ui: &Ui, id: egui::Id, comp: &mut Completion, anchor: egui::Pos2) -> bool {
+fn completion_list(
+    ui: &Ui,
+    id: egui::Id,
+    comp: &mut Completion,
+    anchor: egui::Pos2,
+    driver: Driver,
+) -> bool {
     let pal = palette(ui.visuals().dark_mode);
     let mut clicked = false;
     egui::Area::new(id)
@@ -3591,7 +3721,15 @@ fn completion_list(ui: &Ui, id: egui::Id, comp: &mut Completion, anchor: egui::P
             egui::Frame::popup(ui.style())
                 .inner_margin(4)
                 .show(ui, |ui| {
-                    ui.set_min_width(300.0);
+                    // A join is longer than a name; on hover it is whole.
+                    let longest = (comp.items.iter())
+                        .filter(|i| i.kind == ItemKind::Join)
+                        .map(|i| i.text.chars().count() + 2 * i.detail.chars().count())
+                        .max()
+                        .unwrap_or(0);
+                    let glyph = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(13.0), 'M'));
+                    let width = (longest as f32 * glyph + 44.0).clamp(300.0, 640.0);
+                    ui.set_width(width);
                     ui.spacing_mut().item_spacing.y = 0.0;
                     // Without a minimum the list shrinks to the scroll area's default 64 px.
                     let list_h = (comp.items.len() as f32 * 24.0).min(240.0);
@@ -3603,6 +3741,7 @@ fn completion_list(ui: &Ui, id: egui::Id, comp: &mut Completion, anchor: egui::P
                                 let sel = i == comp.selected;
                                 let ico = match item.kind {
                                     ItemKind::Keyword => None,
+                                    ItemKind::Join => Some(Ico::ForeignKey),
                                     ItemKind::Table => Some(Ico::Table),
                                     ItemKind::View => Some(Ico::View),
                                     ItemKind::Column => Some(Ico::Column),
@@ -3646,13 +3785,31 @@ fn completion_list(ui: &Ui, id: egui::Id, comp: &mut Completion, anchor: egui::P
                                 } else {
                                     color
                                 };
-                                ui.painter().text(
-                                    pos2(rect.left() + 28.0, cy),
-                                    egui::Align2::LEFT_CENTER,
-                                    &item.text,
-                                    font,
-                                    color,
-                                );
+                                let text = pos2(rect.left() + 28.0, cy);
+                                if item.kind == ItemKind::Join {
+                                    let job =
+                                        sql::highlight_for(&item.text, driver, pal.dark, font);
+                                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                                    let at = text - vec2(0.0, galley.size().y / 2.0);
+                                    let painter =
+                                        ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                                    painter.galley(at, galley, pal.text);
+                                } else {
+                                    ui.painter().text(
+                                        text,
+                                        egui::Align2::LEFT_CENTER,
+                                        &item.text,
+                                        font,
+                                        color,
+                                    );
+                                }
+                                resp.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        true,
+                                        &item.text,
+                                    )
+                                });
                                 if !item.detail.is_empty() {
                                     ui.painter().text(
                                         pos2(rect.right() - 8.0, cy),
@@ -4099,6 +4256,11 @@ fn delete_lines(text: &str, a: usize, b: usize) -> (String, usize, usize) {
 
 fn is_ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+fn ends_with_word(text: &str, words: &[&str]) -> bool {
+    let last = text.rsplit(|c: char| !is_ident_char(c)).next();
+    last.is_some_and(|last| words.iter().any(|w| last.eq_ignore_ascii_case(w)))
 }
 
 fn matches_prefix(candidate: &str, prefix: &str) -> bool {
@@ -5151,6 +5313,119 @@ mod tests {
             .unwrap()
             .save(dir.join(format!("column-inspector{suffix}.png")))
             .unwrap();
+    }
+
+    #[test]
+    fn joins_open_after_the_space_and_are_inserted_whole() {
+        let table = |name: &str, columns: &[&str]| TableInfo {
+            name: name.into(),
+            kind: ObjectKind::Table,
+            columns: (columns.iter())
+                .map(|c| ColumnInfo {
+                    name: (*c).into(),
+                    data_type: "int".into(),
+                    nullable: false,
+                    primary_key: *c == "id",
+                })
+                .collect(),
+        };
+        let schemas = vec![SchemaInfo {
+            name: "public".into(),
+            tables: vec![
+                table("orders", &["id", "user_id"]),
+                table("users", &["id", "name"]),
+            ],
+        }];
+        let mut first = true;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(900.0, 420.0))
+            .build_ui_state(
+                move |ui, console: &mut Console| {
+                    if first {
+                        theme::install_fonts(ui.ctx());
+                        theme::apply(ui.ctx(), true);
+                    } else {
+                        console.show_console(
+                            ui,
+                            &ConsoleCtx {
+                                connections: &[],
+                                schemas: Some(&schemas),
+                                driver: Driver::Postgres,
+                                dark: true,
+                                font_size: 14.0,
+                                columns: None,
+                                auto_complete: true,
+                            },
+                        );
+                        ui.memory_mut(|m| m.request_focus(console.editor_id()));
+                    }
+                    first = false;
+                },
+                Console::new(1, "Query 1".into(), String::new(), Some(1)),
+            );
+        h.run_steps(3);
+        let write = |h: &mut egui_kittest::Harness<'_, Console>, text: &str| {
+            for c in text.chars() {
+                h.input_mut().events.push(Event::Text(c.to_string()));
+                h.run_steps(1);
+            }
+            h.run_steps(2);
+        };
+        write(&mut h, "select * from orders o join");
+        // The keys are asked for before the space.
+        assert_eq!(h.state().join_tables, [("public".into(), "orders".into())]);
+        write(&mut h, " ");
+        let items = &h.state().completion.as_ref().expect("joins").items;
+        assert_eq!(items[0].text, "users u ON u.id = o.user_id");
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        assert_eq!(
+            h.state().text,
+            "select * from orders o join users u ON u.id = o.user_id"
+        );
+        // Another word's space opens nothing.
+        write(&mut h, " where ");
+        assert!(h.state().completion.is_none());
+    }
+
+    #[test]
+    fn an_alias_is_the_one_of_its_own_statement() {
+        let mut c = Console::new(
+            1,
+            "x".into(),
+            "SELECT * FROM users t;\nSELECT t. FROM orders t".into(),
+            None,
+        );
+        let at = c.text.find("t. FROM").unwrap() + 2;
+        c.cursor = Some((at, at));
+        let column = |name: &str| ColumnInfo {
+            name: name.into(),
+            data_type: "int".into(),
+            nullable: false,
+            primary_key: false,
+        };
+        let table = |name: &str, own: &str| TableInfo {
+            name: name.into(),
+            kind: ObjectKind::Table,
+            columns: vec![column(own)],
+        };
+        let schemas = [SchemaInfo {
+            name: "public".into(),
+            tables: vec![table("users", "email"), table("orders", "total")],
+        }];
+        let cx = ConsoleCtx {
+            connections: &[],
+            schemas: Some(&schemas),
+            driver: Driver::Postgres,
+            dark: true,
+            font_size: 14.0,
+            columns: None,
+            auto_complete: true,
+        };
+        c.open_completion(at, &cx, false);
+        let items = c.completion.unwrap().items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].text, "total");
     }
 
     #[test]
