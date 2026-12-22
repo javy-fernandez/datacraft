@@ -49,6 +49,13 @@ impl Entry {
     }
 }
 
+type Stamp = (Option<std::time::SystemTime>, u64);
+
+fn stamp(file: &Path) -> Option<Stamp> {
+    let about = std::fs::metadata(file).ok()?;
+    Some((about.modified().ok(), about.len()))
+}
+
 /// The latest last, in memory and one per line in a file. The file only grows while statements
 /// run, so that a crash loses nothing, and is written again without repeats when it gets long.
 #[derive(Default)]
@@ -56,12 +63,27 @@ pub struct QueryHistory {
     entries: Vec<Arc<Entry>>,
     /// `None`: kept only until DataCraft closes.
     file: Option<PathBuf>,
+    /// The file as it was read, to see what other windows wrote.
+    seen: Option<Stamp>,
 }
 
 impl QueryHistory {
     pub fn load(file: PathBuf) -> Self {
-        let mut history = Self::default();
-        let bytes = std::fs::read(&file).unwrap_or_default();
+        let (mut history, lines) = Self::read(&file);
+        history.file = Some(file);
+        if lines > 2 * ENTRIES {
+            history.write(&[]);
+        }
+        history
+    }
+
+    /// The entries of a file, and how many lines it has.
+    fn read(file: &Path) -> (Self, usize) {
+        let mut history = Self {
+            seen: stamp(file),
+            ..Default::default()
+        };
+        let bytes = std::fs::read(file).unwrap_or_default();
         let mut lines = 0;
         for line in bytes.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
             lines += 1;
@@ -70,18 +92,39 @@ impl QueryHistory {
                 history.add(entry);
             }
         }
-        history.file = Some(file);
-        if lines > 2 * ENTRIES {
-            history.write();
+        (history, lines)
+    }
+
+    /// Takes what other windows ran, or cleared.
+    pub fn refresh(&mut self) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        if stamp(&file) == self.seen {
+            return;
         }
-        history
+        let (mut history, _) = Self::read(&file);
+        // Those in no file are only here.
+        history.take(self.entries.iter().filter(|e| e.line().is_none()));
+        history.file = Some(file);
+        *self = history;
+    }
+
+    /// Adds entries of others, each in its place in time.
+    fn take<'a>(&mut self, others: impl Iterator<Item = &'a Arc<Entry>>) {
+        let mut all = std::mem::take(&mut self.entries);
+        all.extend(others.cloned());
+        all.sort_by_key(|e| e.at);
+        for entry in all {
+            self.add(Arc::unwrap_or_clone(entry));
+        }
     }
 
     /// Whether statements go to `file`. Without it, what was there is deleted.
     pub fn save_to(&mut self, file: PathBuf, save: bool) {
         if save {
             self.file = Some(file);
-            self.write();
+            self.write(&[]);
         } else {
             self.file = None;
             let _ = std::fs::remove_file(file);
@@ -114,6 +157,7 @@ impl QueryHistory {
         if let Some(file) = &self.file
             && !lines.is_empty()
         {
+            let _lock = crate::workspace::lock(file);
             let _ = open(file, false).and_then(|mut f| f.write_all(lines.as_bytes()));
         }
     }
@@ -131,15 +175,22 @@ impl QueryHistory {
 
     /// Forgets the statements of these connections.
     pub fn clear(&mut self, conns: &[ConnId]) {
+        self.refresh();
         self.entries.retain(|e| !conns.contains(&e.conn));
-        self.write();
+        self.write(conns);
     }
 
-    fn write(&self) {
+    /// Writes the file again, with what other windows added to it but without the statements
+    /// of the `cleared` connections.
+    fn write(&self, cleared: &[ConnId]) {
         let Some(file) = &self.file else {
             return;
         };
-        let lines: String = self.entries.iter().filter_map(|e| e.line()).collect();
+        let _lock = crate::workspace::lock(file);
+        let (mut all, _) = Self::read(file);
+        all.entries.retain(|e| !cleared.contains(&e.conn));
+        all.take(self.entries.iter());
+        let lines: String = all.entries.iter().filter_map(|e| e.line()).collect();
         // Through another file, for the history to survive a failure in the middle.
         let new = file.with_extension("new");
         let written = open(&new, true).and_then(|mut f| f.write_all(lines.as_bytes()));
@@ -537,6 +588,23 @@ mod tests {
     }
 
     #[test]
+    fn two_windows_share_the_history() {
+        let file = file("shared.jsonl");
+        let mut a = QueryHistory::load(file.clone());
+        let mut b = QueryHistory::load(file.clone());
+        let mut secret = entry("SET PASSWORD = 'x'", 1);
+        secret.secret = true;
+        a.record(vec![entry("SELECT 'a'", 1), secret]);
+        b.record(vec![entry("SELECT 'b'", 2)]);
+        a.refresh();
+        assert_eq!(a.entries.len(), 3, "with the one that is in no file");
+        a.clear(&[1]);
+        b.refresh();
+        assert_eq!(statements(&a), ["SELECT 'b'"]);
+        assert_eq!(statements(&b), ["SELECT 'b'"]);
+    }
+
+    #[test]
     fn passwords_and_huge_statements_stay_in_memory() {
         let file = file("secrets.jsonl");
         let mut history = QueryHistory::load(file.clone());
@@ -545,7 +613,7 @@ mod tests {
         let huge = format!("INSERT INTO t VALUES ('{}')", "x".repeat(SAVED_BYTES));
         history.record(vec![secret, entry(&huge, 1), entry("SELECT 1", 1)]);
         assert_eq!(history.entries.len(), 3);
-        history.write();
+        history.write(&[]);
         assert_eq!(statements(&QueryHistory::load(file.clone())), ["SELECT 1"]);
         #[cfg(unix)]
         {

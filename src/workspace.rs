@@ -4,6 +4,9 @@
 //! workspace holds only their ids, so the same one can be in several. In the data folder:
 //! `workspaces.json` lists the workspaces, `workspaces/<id>/` has the tabs (`state.json`) and
 //! the dashboards of each, and `settings.json` the settings they share.
+//!
+//! Several DataCraft windows, each a process, write the shared files: under a lock, reading what
+//! the others wrote and changing in it only what changed here.
 
 use anyhow::Context as _;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -27,13 +30,13 @@ pub struct Workspace {
     pub opened: i64,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct List {
     workspaces: Vec<Workspace>,
     /// The one used last.
     active: u64,
-    /// Those open in the window, in the order of their tabs.
+    /// Those open in the window closed last, in the order of their tabs.
     open: Vec<u64>,
     /// The highest id given.
     last_id: u64,
@@ -62,6 +65,67 @@ impl Default for Store {
             },
             written: String::new(),
             recent: String::new(),
+        }
+    }
+}
+
+impl List {
+    /// This list with what `theirs`, written by others, changed since `base`.
+    fn merged(self, base: &Self, mut theirs: Self) -> Self {
+        let was = |id: u64| base.workspaces.iter().find(|w| w.id == id);
+        let kept = |id: u64| self.workspaces.iter().any(|w| w.id == id);
+        theirs
+            .workspaces
+            .retain(|w| kept(w.id) || was(w.id).is_none());
+        for ours in &self.workspaces {
+            let base = was(ours.id);
+            match theirs.workspaces.iter_mut().find(|w| w.id == ours.id) {
+                Some(w) => w.take_changes(base, ours),
+                None if base.is_none() => theirs.workspaces.push(ours.clone()),
+                None => {} // Deleted by the others.
+            }
+        }
+        if self.active != base.active {
+            theirs.active = self.active;
+        }
+        if self.open != base.open {
+            theirs.open = self.open;
+        }
+        theirs.last_id = theirs.last_id.max(self.last_id);
+        if theirs.workspaces.is_empty() {
+            theirs.workspaces = self.workspaces;
+        }
+        theirs
+    }
+}
+
+impl Workspace {
+    /// Takes what `ours` changed since `base`.
+    fn take_changes(&mut self, base: Option<&Self>, ours: &Self) {
+        let Some(base) = base else {
+            *self = ours.clone();
+            return;
+        };
+        if ours.name != base.name {
+            self.name = ours.name.clone();
+        }
+        merge_list(&base.connections, &ours.connections, &mut self.connections);
+        merge_list(&base.folders, &ours.folders, &mut self.folders);
+        self.opened = self.opened.max(ours.opened);
+    }
+}
+
+/// Makes in `theirs` the changes from `base` to `ours`.
+fn merge_list<T: Clone + PartialEq>(base: &[T], ours: &[T], theirs: &mut Vec<T>) {
+    if theirs == base {
+        // The order is a change too.
+        *theirs = ours.to_vec();
+        return;
+    }
+    theirs.retain(|x| ours.contains(x) || !base.contains(x));
+    for new in ours.iter().filter(|x| !base.contains(x)) {
+        if !theirs.contains(new) {
+            theirs.push(new.clone());
         }
     }
 }
@@ -212,6 +276,12 @@ impl Store {
         self.list.open = ids;
     }
 
+    /// What a window that closes had open, for the next start.
+    pub fn set_last(&mut self, shown: u64, open: Vec<u64>) {
+        self.list.active = shown;
+        self.list.open = open;
+    }
+
     /// Those that were open the last time.
     pub fn open_at_start(&self) -> Vec<u64> {
         let open = self.list.open.iter().copied();
@@ -220,6 +290,7 @@ impl Store {
 
     /// The workspace of a project's folder; made, with its name, if there is none.
     pub fn of_folder(&mut self, folder: &Path) -> u64 {
+        self.refresh();
         let has = |w: &&Workspace, only_first: bool| {
             let folders = w
                 .folders
@@ -241,8 +312,12 @@ impl Store {
     }
 
     /// Adds a workspace after the others. Ids are never used twice, as for connections: what
-    /// is left of a deleted workspace must not come back in another.
+    /// is left of a deleted workspace must not come back in another. Written at once, for
+    /// another window not to give the same id.
     pub fn add(&mut self, name: &str, connections: Vec<u64>) -> u64 {
+        let file = self.dir.as_ref().map(|dir| dir.join("workspaces.json"));
+        let _lock = file.as_deref().map(lock);
+        self.refresh();
         let used = self.list.workspaces.iter().map(|w| w.id).max();
         let id = self.list.last_id.max(used.unwrap_or(FIRST)) + 1;
         self.list.last_id = id;
@@ -253,6 +328,11 @@ impl Store {
             folders: Vec::new(),
             opened: 0,
         });
+        if let Some(file) = file
+            && let Err(e) = write(&file, &self.list, &mut self.written)
+        {
+            eprintln!("{e:#}");
+        }
         id
     }
 
@@ -264,6 +344,7 @@ impl Store {
         anyhow::ensure!(self.list.workspaces.len() > 1, "the last workspace");
         let removed = self.list.workspaces.remove(at);
         if let Err(e) = self.save() {
+            let at = at.min(self.list.workspaces.len());
             self.list.workspaces.insert(at, removed);
             return Err(e);
         }
@@ -280,12 +361,35 @@ impl Store {
         }
     }
 
+    /// Takes what other windows changed in the list; `true` if something did.
+    pub fn refresh(&mut self) -> bool {
+        let Some(dir) = &self.dir else {
+            return false;
+        };
+        let Ok(json) = std::fs::read_to_string(dir.join("workspaces.json")) else {
+            return false;
+        };
+        if json == self.written {
+            return false;
+        }
+        let Ok(theirs) = serde_json::from_str::<List>(&json) else {
+            return false;
+        };
+        let base = serde_json::from_str(&self.written).unwrap_or_default();
+        self.list = std::mem::take(&mut self.list).merged(&base, theirs);
+        self.written = json;
+        true
+    }
+
     /// Writes the list if it changed.
     pub fn save(&mut self) -> anyhow::Result<()> {
-        let Some(dir) = &self.dir else {
+        let Some(dir) = self.dir.clone() else {
             return Ok(());
         };
-        write(&dir.join("workspaces.json"), &self.list, &mut self.written)?;
+        let file = dir.join("workspaces.json");
+        let _lock = lock(&file)?;
+        self.refresh();
+        write(&file, &self.list, &mut self.written)?;
         // For launchers, such as OpenIDEA Toolbox: what `datacraft <folder>` opens.
         let mut recent: Vec<Recent> = (self.list.workspaces.iter())
             .filter_map(|w| {
@@ -321,6 +425,20 @@ pub fn read<T: DeserializeOwned + Default>(file: &Path) -> T {
         set_aside(file);
         T::default()
     })
+}
+
+/// Keeps other windows from writing a shared file until this is dropped. Not to be asked for
+/// twice at once.
+pub fn lock(file: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    // Not truncated: another may hold it.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    let lock = options.open(file.with_extension("lock"))?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 /// Copies a file about to be written over, next to it.
@@ -415,6 +533,37 @@ mod tests {
         assert_eq!(store.all().len(), 1);
         assert_eq!(store.startup(None), FIRST);
         assert_ne!(store.add("Shop", Vec::new()), shop);
+    }
+
+    #[test]
+    fn two_windows_keep_the_changes_of_each_other() {
+        let folder = Folder::new();
+        let mut a = Store::open(folder.0.clone(), vec![1, 2], |_| Ok(()));
+        let shop = a.add("Shop", vec![2]);
+        a.save().unwrap();
+        let mut b = folder.open();
+        // Neither saw the other's.
+        a.get_mut(shop).unwrap().name = "Store".into();
+        a.get_mut(FIRST).unwrap().connections.push(3);
+        a.set_last(FIRST, vec![FIRST]);
+        a.save().unwrap();
+        b.get_mut(FIRST).unwrap().connections = vec![2, 4];
+        b.get_mut(shop).unwrap().folders.push("/shop".into());
+        let new = b.add("New", Vec::new());
+        b.save().unwrap();
+        assert!(a.refresh() && !a.refresh());
+        assert_eq!(a.all(), b.all());
+        assert_eq!(a.get(FIRST).unwrap().connections, [2, 3, 4]);
+        let w = a.get(shop).unwrap();
+        assert_eq!((w.name.as_str(), w.folders.len()), ("Store", 1));
+        assert_eq!(folder.open().open_at_start(), [FIRST]);
+
+        assert_ne!(a.add("Other", Vec::new()), new);
+        b.delete(shop).unwrap();
+        a.get_mut(shop).unwrap().name = "Too late".into();
+        a.save().unwrap();
+        assert!(a.get(shop).is_none() && folder.open().get(shop).is_none());
+        assert_eq!(folder.open().all().len(), 3);
     }
 
     #[test]

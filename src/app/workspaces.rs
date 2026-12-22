@@ -143,7 +143,8 @@ impl WorkspaceState {
 #[derive(Default)]
 pub(super) struct Written {
     state: String,
-    pub settings: String,
+    /// The settings as they were when last read or written, by field.
+    pub settings: serde_json::Value,
 }
 
 /// The saved workspaces. What versions without them saved goes to the first one, and stays
@@ -323,10 +324,7 @@ impl DataCraftApp {
     pub(super) fn save_workspace(&mut self) -> bool {
         let saved = self.save_state();
         let mut errors = Vec::new();
-        if let Some(file) = self.workspaces.settings_file() {
-            let settings = self.settings();
-            errors.extend(workspace::write(&file, &settings, &mut self.written.settings).err());
-        }
+        errors.extend(self.share_settings().err());
         errors.extend(self.workspaces.save().err());
         self.not_saved(errors);
         saved
@@ -483,7 +481,15 @@ impl DataCraftApp {
     }
 
     /// Adds a connection to a workspace or takes it out; says why it cannot.
-    fn set_connection(&mut self, workspace: u64, conn: ConnId, on: bool) -> Option<String> {
+    pub(super) fn set_connection(
+        &mut self,
+        workspace: u64,
+        conn: ConnId,
+        on: bool,
+    ) -> Option<String> {
+        if self.elsewhere(workspace) {
+            return Some(tr("It is open in another window: change it there").into());
+        }
         if workspace != self.workspace
             && let Some(error) = self.in_hidden(workspace, |app| {
                 // A question would be asked where nobody sees it.
@@ -541,7 +547,22 @@ impl DataCraftApp {
         workspace::write(&file, &state, &mut String::new())
     }
 
-    fn delete_workspace(&mut self, id: u64) -> anyhow::Result<()> {
+    pub(super) fn delete_workspace(&mut self, id: u64) -> anyhow::Result<()> {
+        if let Some(instance) = &mut self.instance {
+            let free = instance.claim(id);
+            anyhow::ensure!(free, tr("Close its window to delete it"));
+        }
+        let deleted = self.delete_files(id);
+        if let Some(instance) = &mut self.instance {
+            match deleted {
+                Ok(()) => instance.forget(id),
+                Err(_) => instance.release(id),
+            }
+        }
+        deleted
+    }
+
+    fn delete_files(&mut self, id: u64) -> anyhow::Result<()> {
         if let Some(file) = self.workspaces.file(id, "state.json") {
             let state: WorkspaceState = workspace::read(&file);
             rescue(state.consoles.iter())?;
@@ -567,13 +588,23 @@ impl DataCraftApp {
         egui::Popup::menu(&resp).show(|ui| {
             crate::ui::theme::menu(ui);
             ui.set_min_width(220.0);
-            let (mut chosen, mut in_tab) = (None, None);
+            let (mut chosen, mut in_tab, mut in_window) = (None, None, None);
+            let hint = if self.has_windows() {
+                tr("Middle click: in a new tab. Shift+click: in a new window")
+            } else {
+                tr("Middle click: in a new tab")
+            };
             egui::ScrollArea::vertical()
                 .max_height(400.0)
                 .show(ui, |ui| {
                     for w in self.workspaces.all() {
-                        let row = workspace_row(ui, w, w.id == self.workspace);
-                        if row.clicked() {
+                        let mut row = workspace_row(ui, w, w.id == self.workspace);
+                        if w.id != self.workspace {
+                            row = row.on_hover_text(hint);
+                        }
+                        if row.clicked() && ui.input(|i| i.modifiers.shift) {
+                            in_window = Some(w.id);
+                        } else if row.clicked() {
                             chosen = Some(w.id);
                         } else if row.middle_clicked() {
                             in_tab = Some(w.id);
@@ -599,7 +630,11 @@ impl DataCraftApp {
             }
             if let Some(id) = in_tab {
                 ui.close();
-                self.show_workspace(id, workspace_tabs::Then::Nothing);
+                self.open_workspace_in(id, workspace_tabs::OpenIn::NewTab);
+            }
+            if let Some(id) = in_window {
+                ui.close();
+                self.open_workspace_in(id, workspace_tabs::OpenIn::NewWindow);
             }
         });
     }
@@ -777,10 +812,14 @@ impl DataCraftApp {
             if theme::secondary_button(ui, tr("New Workspace…")).clicked() {
                 act = Some(Act::NewView);
             }
-            ui.add_enabled_ui(!self.tabs.ids.contains(&selected), |ui| {
+            let elsewhere = self.elsewhere(selected);
+            let here = self.tabs.ids.contains(&selected);
+            ui.add_enabled_ui(!here && !elsewhere, |ui| {
                 let button = theme::secondary_button(ui, tr("Delete…"));
                 let button = button.on_disabled_hover_text(if selected == self.workspace {
                     tr("Change to another workspace to delete it")
+                } else if elsewhere {
+                    tr("Close its window to delete it")
                 } else {
                     tr("Close its tab to delete it")
                 });

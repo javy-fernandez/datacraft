@@ -36,8 +36,8 @@ datacraft /projects/shop
 This opens the workspace that has that folder or, the first time, makes one with its name. A
 `.sql` file can be given instead: it opens in the workspace used last.
 
-Only one DataCraft runs for each data folder. If it is already open, it comes to the front and
-opens what was asked there, after the usual questions about unsaved changes.
+If DataCraft is already open, it comes to the front and opens what was asked there, after the
+usual questions about unsaved changes. If the workspace is open in another window, that one comes.
 
 ### Launchers
 
@@ -73,17 +73,33 @@ A connection can be in several workspaces. Changing it in one changes it in all.
 
 ## Several at a time
 
-Opening another workspace asks where: in **This window**, instead of the current one, or in a
-**New tab**. **Don't ask again** keeps the answer, which is also in **Settings → General → Open a
-workspace in**. A middle click in the workspace menu always opens a tab.
+Opening another workspace asks where: in **This window**, instead of the current one, in a **New
+tab** or in a **New window**. **Don't ask again** keeps the answer, which is also in **Settings →
+General → Open a workspace in**. In the workspace menu, a middle click always opens a tab and
+Shift+click a window.
 
-With several open, their tabs are under the title bar. The ones not shown go on: a long statement
+### Tabs
+
+With several open in a window, their tabs are under the title bar. The ones not shown go on: a long statement
 finishes there, and its results wait. Their tab has a dot while something runs, orange for a
 transaction still open.
 
 Closing a tab, or quitting, goes first to the workspace that has something to ask about: grid
 changes not sent, an open transaction or a statement still running. The tabs open again at the next
 start, if **Reopen the last tabs at startup** is on.
+
+The arrow on the right of a tab moves it to a new window. The workspace is closed and opened again
+there, so the same questions come first, and its connections start anew.
+
+### Windows
+
+Each window is a separate process: one that stops answering leaves the others alone. A workspace
+is open in one window only; opening it again shows that window. Settings, themes and connections
+changed in one window reach the others in a second or two. Which panels are open is up to each
+window. The next start opens what the window closed last had.
+
+Quitting closes only that window. A workspace open in another window is deleted, or gets other
+connections, only from there.
 
 A connection in two open workspaces has a session on the server in each.
 
@@ -93,8 +109,9 @@ Changing workspace in this window saves the tabs of the current one and closes i
 asks first about grid changes not sent to the server and about open transactions, and waits for
 statements that are still running.
 
-A workspace is deleted once it is not open. Deleting it deletes its tabs and dashboards. Its connections, passwords and `.sql` files
-are kept, and the text of a tab that was in no file is written to one first.
+A workspace is deleted once it is not open. Deleting it deletes its tabs and dashboards.
+Its connections, passwords and `.sql` files are kept, and the text of a tab that was in no file is
+written to one first.
 
 ## Where it is kept
 
@@ -104,7 +121,9 @@ In DataCraft's data folder:
 | --- | --- |
 | `workspaces.json` | The workspaces: name, connections and folders of each |
 | `recent-projects.json` | The folders that open a workspace, for launchers |
-| `instance.lock`, `instance.json` | Which DataCraft is running |
+| `instance.lock`, `instance.json` | Which window answers when DataCraft is started again |
+| `windows/<id>.lock`, `windows/<id>.json` | Which window has each workspace |
+| Other `.lock` files | Keep two windows from writing the same file at once |
 | `workspaces/<id>/state.json` | Its tabs, connection groups and filters |
 | `workspaces/<id>/dashboards.json` | Its dashboards |
 | `settings.json` | The shared settings |

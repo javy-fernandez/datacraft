@@ -417,6 +417,9 @@ impl DataCraftApp {
                 if self.workspaces.kept() {
                     option(ui, &query, tr("Open a workspace in"), |ui| {
                         for (open_in, name) in workspace_tabs::OpenIn::choices() {
+                            if open_in == workspace_tabs::OpenIn::NewWindow && !self.has_windows() {
+                                continue;
+                            }
                             ui.radio_value(&mut self.tabs.open_in, open_in, name);
                         }
                     });

@@ -2143,6 +2143,14 @@
     "Don't ask again": "No volver a preguntar",
     "It can be changed in Settings → General": "Se puede cambiar en Ajustes → General",
     "Open a workspace in": "Abrir un espacio de trabajo en",
-    "Close its tab to delete it": "Cierre su pestaña para eliminarlo"
+    "Close its tab to delete it": "Cierre su pestaña para eliminarlo",
+    "New window": "Nueva ventana",
+    "Move to a new window": "Mover a una ventana nueva",
+    "“{name}” is open in another window, which does not answer": "«{name}» está abierto en otra ventana, que no responde",
+    "Could not open the window: {error}": "No se pudo abrir la ventana: {error}",
+    "It is open in another window: change it there": "Está abierto en otra ventana: cámbielo allí",
+    "Close its window to delete it": "Cierre su ventana para eliminarlo",
+    "Middle click: in a new tab. Shift+click: in a new window": "Clic central: en una pestaña nueva. Mayús+clic: en una ventana nueva",
+    "Middle click: in a new tab": "Clic central: en una pestaña nueva"
   }
 }

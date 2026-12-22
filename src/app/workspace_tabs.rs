@@ -14,14 +14,16 @@ pub(super) enum OpenIn {
     Ask,
     ThisWindow,
     NewTab,
+    NewWindow,
 }
 
 impl OpenIn {
-    pub fn choices() -> [(Self, &'static str); 3] {
+    pub fn choices() -> [(Self, &'static str); 4] {
         [
             (Self::Ask, tr("Ask")),
             (Self::ThisWindow, tr("This window")),
             (Self::NewTab, tr("New tab")),
+            (Self::NewWindow, tr("New window")),
         ]
     }
 }
@@ -56,6 +58,13 @@ pub(super) struct Tabs {
     pub open_in: OpenIn,
     /// The workspace about to open, and whether the answer is for the next times too.
     asking: Option<(u64, bool)>,
+    /// The workspace that goes to a new window once it is closed here.
+    pub moving: Option<u64>,
+    /// What was asked for is in another window: this one does not come to the front.
+    pub left: bool,
+    /// Not the first window, whose place is remembered.
+    pub extra: bool,
+    pub shared_at: Option<Instant>,
 }
 
 impl Tabs {
@@ -78,13 +87,18 @@ impl DataCraftApp {
         if id == self.workspace {
             return;
         }
+        self.tabs.moving = None;
         if self.tabs.ids.contains(&id) {
             return self.show_workspace(id, Then::Nothing);
+        }
+        if self.elsewhere(id) {
+            return self.show_elsewhere(id);
         }
         match self.tabs.open_in {
             OpenIn::Ask => self.tabs.asking = Some((id, false)),
             OpenIn::ThisWindow => self.switch_workspace(id),
-            OpenIn::NewTab => self.show_workspace(id, Then::Nothing),
+            OpenIn::NewWindow if self.has_windows() => self.open_window(id),
+            OpenIn::NewTab | OpenIn::NewWindow => self.show_workspace(id, Then::Nothing),
         }
     }
 
@@ -110,6 +124,11 @@ impl DataCraftApp {
         }
         if !self.save_workspace() && !keep {
             return;
+        }
+        if let Some(instance) = &mut self.instance
+            && !instance.claim(id)
+        {
+            return self.show_elsewhere(id);
         }
         let settings = self.settings();
         let loaded = (self.tabs.hidden.iter()).position(|app| app.workspace == id);
@@ -159,9 +178,15 @@ impl DataCraftApp {
             // Its transactions were dealt with, but it may begin others.
             old.quit_confirmed = false;
             self.tabs.hidden.push(old);
+            self.workspaces.set_active(id);
+            self.save_open_workspaces();
+        } else {
+            let left = old.workspace;
+            drop(old);
+            self.workspaces.set_active(id);
+            self.save_open_workspaces();
+            self.left_workspace(left);
         }
-        self.workspaces.set_active(id);
-        self.save_open_workspaces();
         match then {
             Then::Nothing => {}
             Then::CloseFor(other) => self.switch_workspace(other),
@@ -209,6 +234,7 @@ impl DataCraftApp {
         }
         self.tabs.ids.retain(|t| *t != id);
         self.save_open_workspaces();
+        self.left_workspace(id);
     }
 
     /// Closes the tabs of the other workspaces, but those that would have to ask.
@@ -315,7 +341,7 @@ impl DataCraftApp {
         if self.tabs.ids.len() < 2 {
             return;
         }
-        let (mut show, mut close, mut others) = (None, None, None);
+        let (mut show, mut close, mut others, mut detach) = (None, None, None, None);
         egui::Panel::top("workspace_tabs")
             .exact_size(34.0)
             .resizable(false)
@@ -334,14 +360,22 @@ impl DataCraftApp {
                         ui.horizontal(|ui| {
                             ui.add_space(2.0);
                             for &id in &self.tabs.ids {
-                                let (resp, closed) = self.workspace_tab(ui, id, width);
-                                if closed || resp.middle_clicked() {
+                                let (resp, closed, detached) = self.workspace_tab(ui, id, width);
+                                if detached {
+                                    detach = Some(id);
+                                } else if closed || resp.middle_clicked() {
                                     close = Some(id);
                                 } else if resp.clicked() {
                                     show = Some(id);
                                 }
                                 resp.context_menu(|ui| {
                                     theme::menu(ui);
+                                    if self.has_windows()
+                                        && ui.button(tr("Move to a new window")).clicked()
+                                    {
+                                        detach = Some(id);
+                                        ui.close();
+                                    }
                                     if ui.button(tr("Close")).clicked() {
                                         close = Some(id);
                                         ui.close();
@@ -355,7 +389,15 @@ impl DataCraftApp {
                         });
                     });
             });
-        if let Some(id) = close {
+        if [show, close, others, detach]
+            .iter()
+            .any(|act| act.is_some())
+        {
+            self.tabs.moving = None;
+        }
+        if let Some(id) = detach {
+            self.move_to_window(id);
+        } else if let Some(id) = close {
             self.close_workspace(id);
         } else if others == Some(self.workspace) {
             self.close_other_workspaces();
@@ -366,7 +408,7 @@ impl DataCraftApp {
         }
     }
 
-    fn workspace_tab(&self, ui: &mut Ui, id: u64, width: f32) -> (egui::Response, bool) {
+    fn workspace_tab(&self, ui: &mut Ui, id: u64, width: f32) -> (egui::Response, bool, bool) {
         let p = theme::pal(ui);
         let selected = id == self.workspace;
         let name = self.workspaces.get(id).map_or("", |w| w.name.as_str());
@@ -390,7 +432,25 @@ impl DataCraftApp {
         close.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Close workspace"))
         });
-        if resp.hovered() || close.hovered() {
+        let corner = square(rect.right() - 14.0);
+        let detach = self.has_windows().then(|| {
+            let detach = ui.interact(corner, resp.id.with("window"), Sense::click());
+            detach.widget_info(|| {
+                let name = tr("Move to a new window");
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+            });
+            detach.on_hover_text(tr("Move to a new window"))
+        });
+        let on_detach = detach.as_ref().is_some_and(|d| d.hovered());
+        let hovered = resp.hovered() || close.hovered() || on_detach;
+        if hovered && detach.is_some() {
+            if on_detach {
+                ui.painter().rect_filled(corner.expand(1.0), 4.0, p.pressed);
+            }
+            let arrow = corner.shrink(1.0);
+            icons::paint(ui.painter(), arrow, Ico::NewWindow, p.muted, &p, true);
+        }
+        if hovered {
             if close.hovered() {
                 ui.painter().rect_filled(button.expand(1.0), 4.0, p.pressed);
             }
@@ -406,9 +466,8 @@ impl DataCraftApp {
             let busy = app.consoles.iter().any(|c| c.is_busy());
             busy.then_some(p.accent)
         });
-        if let Some(color) = color {
-            let center = square(rect.right() - 14.0).center();
-            ui.painter().circle_filled(center, 3.5, color);
+        if let Some(color) = color.filter(|_| !hovered || detach.is_none()) {
+            ui.painter().circle_filled(corner.center(), 3.5, color);
         }
         let color = if selected { p.text } else { p.muted };
         let text = egui::WidgetText::from(RichText::new(name).color(color)).into_galley(
@@ -419,21 +478,22 @@ impl DataCraftApp {
         );
         let at = rect.center() - text.size() / 2.0;
         ui.painter().galley(at, text, color);
-        let closed = close.clicked();
-        (resp, closed)
+        let detached = detach.is_some_and(|d| d.clicked());
+        (resp, close.clicked(), detached)
     }
 
-    /// "Open workspace in": this window or a new tab.
+    /// "Open workspace in": this window, a new tab or a new window.
     pub(super) fn open_in_dialog(&mut self, ctx: &egui::Context, frame: egui::Frame) {
         let Some((id, mut always)) = self.tabs.asking.take() else {
             return;
         };
         let name = self.workspaces.get(id).map_or("", |w| w.name.as_str());
+        let windows = self.has_windows();
         let mut chosen = None;
         let resp = egui::Modal::new(egui::Id::new("open_workspace_in"))
             .frame(frame)
             .show(ctx, |ui| {
-                ui.set_width(400.0);
+                ui.set_width(if windows { 460.0 } else { 400.0 });
                 ui.label(RichText::new(tr("Open workspace")).font(theme::bold(15.0)));
                 ui.add_space(8.0);
                 ui.label(trf(
@@ -448,6 +508,9 @@ impl DataCraftApp {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if theme::primary_button(ui, tr("New tab")).clicked() {
                         chosen = Some(OpenIn::NewTab);
+                    }
+                    if windows && theme::secondary_button(ui, tr("New window")).clicked() {
+                        chosen = Some(OpenIn::NewWindow);
                     }
                     if theme::secondary_button(ui, tr("This window")).clicked() {
                         chosen = Some(OpenIn::ThisWindow);
@@ -467,6 +530,7 @@ impl DataCraftApp {
                 }
                 match open_in {
                     OpenIn::NewTab => self.show_workspace(id, Then::Nothing),
+                    OpenIn::NewWindow => self.open_window(id),
                     _ => self.switch_workspace(id),
                 }
             }

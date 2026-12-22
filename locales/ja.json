@@ -2143,6 +2143,14 @@
     "Don't ask again": "今後は確認しない",
     "It can be changed in Settings → General": "設定 → 一般 で変更できます",
     "Open a workspace in": "ワークスペースを開く場所",
-    "Close its tab to delete it": "削除するにはタブを閉じてください"
+    "Close its tab to delete it": "削除するにはタブを閉じてください",
+    "New window": "新しいウィンドウ",
+    "Move to a new window": "新しいウィンドウに移動",
+    "“{name}” is open in another window, which does not answer": "「{name}」は別のウィンドウで開かれていますが、応答がありません",
+    "Could not open the window: {error}": "ウィンドウを開けませんでした: {error}",
+    "It is open in another window: change it there": "別のウィンドウで開かれています。そちらで変更してください",
+    "Close its window to delete it": "削除するにはそのウィンドウを閉じてください",
+    "Middle click: in a new tab. Shift+click: in a new window": "中クリック: 新しいタブ。Shift+クリック: 新しいウィンドウ",
+    "Middle click: in a new tab": "中クリック: 新しいタブ"
   }
 }

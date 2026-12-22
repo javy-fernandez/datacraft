@@ -2143,6 +2143,14 @@
     "Don't ask again": "不再询问",
     "It can be changed in Settings → General": "可在 设置 → 常规 中更改",
     "Open a workspace in": "打开工作区的位置",
-    "Close its tab to delete it": "关闭其标签页后才能删除"
+    "Close its tab to delete it": "关闭其标签页后才能删除",
+    "New window": "新窗口",
+    "Move to a new window": "移到新窗口",
+    "“{name}” is open in another window, which does not answer": "“{name}”已在另一个窗口中打开，但该窗口没有响应",
+    "Could not open the window: {error}": "无法打开窗口：{error}",
+    "It is open in another window: change it there": "它已在另一个窗口中打开：请在那里更改",
+    "Close its window to delete it": "关闭其窗口后才能删除",
+    "Middle click: in a new tab. Shift+click: in a new window": "中键单击：在新标签页中打开。Shift+单击：在新窗口中打开",
+    "Middle click: in a new tab": "中键单击：在新标签页中打开"
   }
 }

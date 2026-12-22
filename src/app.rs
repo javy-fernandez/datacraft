@@ -64,6 +64,7 @@ use egui::{FontId, Key, Margin, Modifiers, Rect, RichText, Sense, Ui, pos2, vec2
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
+pub use windows::OpenElsewhere;
 use workspaces::{Settings, WorkspaceState};
 
 mod dashboards;
@@ -88,6 +89,7 @@ mod table_shortcuts;
 mod table_structure;
 mod transactions;
 mod views;
+mod windows;
 mod workspace_tabs;
 mod workspaces;
 
@@ -456,7 +458,7 @@ pub struct DataCraftApp {
     show_files: bool,
     files: files::State,
     /// Hears the other starts of DataCraft.
-    instance: Option<crate::instance::Instance>,
+    instance: Option<Box<crate::instance::Instance>>,
     dark: bool,
     applied_dark: Option<bool>,
     /// Imported JetBrains themes, and the one in use.
@@ -515,12 +517,14 @@ pub struct DataCraftApp {
 }
 
 impl DataCraftApp {
-    /// Opens the workspace of what was asked for, or the one used last.
+    /// Opens the workspace of what was asked for, or the one used last. With `window`, one more
+    /// window for that workspace alone.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
+        window: Option<u64>,
         asked: crate::instance::Request,
-        instance: Option<crate::instance::Instance>,
-    ) -> Self {
+        mut instance: Option<Box<crate::instance::Instance>>,
+    ) -> Result<Self, OpenElsewhere> {
         use crate::instance::Request as Asked;
         let demo = std::env::var("DATACRAFT_DEMO")
             .ok()
@@ -549,7 +553,8 @@ impl DataCraftApp {
         theme::set_ui_font_size(settings.ui_font_size());
         theme::install_fonts_with(&cc.egui_ctx, &settings.fonts);
         let custom_theme = settings.custom_theme.clone();
-        let workspace = match &asked {
+        let mut workspace = match &asked {
+            _ if let Some(id) = window.filter(|id| store.get(*id).is_some()) => id,
             Asked::Path(path) if store.kept() && path.is_dir() && path.to_str().is_some() => {
                 store.of_folder(path)
             }
@@ -559,19 +564,25 @@ impl DataCraftApp {
             }
             _ => store.startup(None),
         };
-        store.set_active(workspace);
         // The others that were open, unless a project that wasn't is opened in their place.
         let mut open = store.open_at_start();
         let wanted = settings.open_workspace_in == workspace_tabs::OpenIn::NewTab;
-        if !settings.reopen_tabs || !open.contains(&workspace) && !wanted {
+        if window.is_some() || !settings.reopen_tabs || !open.contains(&workspace) && !wanted {
             open.clear();
         }
         if !open.contains(&workspace) {
             open.push(workspace);
         }
+        if let Some(instance) = &mut instance {
+            windows::claim(instance, &store, &mut workspace, &mut open, &asked)?;
+        }
+        store.set_active(workspace);
         store.set_open(open.clone());
+        let written = serde_json::to_value(&settings).unwrap_or_default();
         let mut app = Self::open(&cc.egui_ctx, settings, store, workspace, subpixel_supported);
         app.tabs.ids = open;
+        app.tabs.extra = window.is_some();
+        app.written.settings = written;
         app.perf = crate::ui::performance::Performance::new(
             cc.wgpu_render_state.as_ref(),
             app.perf.mode,
@@ -596,7 +607,7 @@ impl DataCraftApp {
             }
             app.open_asked(asked);
         }
-        if app.check_updates && demo.is_none() {
+        if app.check_updates && demo.is_none() && window.is_none() {
             app.update_check = Some((
                 crate::update::check(cc.egui_ctx.clone(), std::time::Duration::from_secs(5)),
                 false,
@@ -613,7 +624,7 @@ impl DataCraftApp {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         cc.egui_ctx.set_zoom_factor(app.zoom);
         app.applied_zoom = Some(app.zoom);
-        app
+        Ok(app)
     }
 
     /// A workspace with its tabs, for the window to show. What belongs to the window (menu,
@@ -5075,16 +5086,16 @@ impl DataCraftApp {
         crate::ui::theme::menu(ui);
         for lang in Lang::ALL {
             if ui.radio(i18n::lang() == lang, lang.native_name()).clicked() {
-                self.set_language(lang);
+                self.set_language(lang, Some(lang));
                 ui.close();
             }
         }
     }
 
     /// Changes the interface language, remembers it and relabels the native menu.
-    fn set_language(&mut self, lang: Lang) {
+    fn set_language(&mut self, lang: Lang, chosen: Option<Lang>) {
         i18n::set_lang(lang);
-        self.lang = Some(lang);
+        self.lang = chosen;
         if let Some(menu) = self.native_menu.as_ref() {
             menu.relabel();
         }
@@ -6210,6 +6221,7 @@ impl DataCraftApp {
             console.join_keys = join_keys;
             if console.shows_history() {
                 let conns: Vec<ConnId> = self.conns.iter().map(|c| c.cfg.id).collect();
+                self.query_history.refresh();
                 console.past_queries = self.query_history.of(&conns);
             }
             if let Some(t) = console.table.as_mut() {
@@ -7583,6 +7595,7 @@ impl eframe::App for DataCraftApp {
         self.change_workspace(ctx);
         self.check_open_files(ctx);
         self.run_hidden(ctx);
+        self.share();
         self.handle_responses();
         self.autosave_consoles(Some(ctx), false);
         self.guard_quit(ctx);
@@ -7712,6 +7725,15 @@ impl eframe::App for DataCraftApp {
         self.with_hidden(|app| {
             app.save_state();
         });
+    }
+
+    fn on_exit(&mut self) {
+        self.leave();
+    }
+
+    /// Where the panels were left, in the file of the window's place: one window writes it.
+    fn persist_egui_memory(&self) -> bool {
+        !self.tabs.extra
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {

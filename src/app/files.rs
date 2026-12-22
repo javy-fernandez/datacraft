@@ -290,22 +290,31 @@ impl DataCraftApp {
             .instance
             .as_ref()
             .map_or_else(Vec::new, |i| i.requests());
-        if !asked.is_empty() {
+        let new = !asked.is_empty();
+        self.files.asked.extend(asked);
+        self.tabs.left = false;
+        if !self.files.asked.is_empty() && !self.modal_open() && self.next_workspace.is_none() {
+            let asked = self.files.asked.remove(0);
+            self.open_asked(asked);
+            ctx.request_repaint();
+        }
+        // Unless it was for another window, which comes to the front instead.
+        if new && !self.tabs.left {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            self.files.asked.extend(asked);
         }
-        if self.files.asked.is_empty() || self.modal_open() || self.next_workspace.is_some() {
-            return;
-        }
-        let asked = self.files.asked.remove(0);
-        self.open_asked(asked);
-        ctx.request_repaint();
+    }
+
+    /// The table waiting for its workspace, for another window to open it.
+    pub(super) fn table_asked(&mut self) -> Option<String> {
+        let target = self.files.table.take()?;
+        crate::table_shortcut::encode(&target).ok()
     }
 
     pub(super) fn open_asked(&mut self, asked: Asked) {
         match asked {
             Asked::Show => {}
+            Asked::Workspace(id) => self.open_workspace(id),
             Asked::Path(path) if path.is_dir() => self.open_folder(path),
             Asked::Path(path) if is_sql(&path) => self.open_file(&path),
             Asked::Path(path) => self.error(trf(

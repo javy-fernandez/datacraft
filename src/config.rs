@@ -225,10 +225,7 @@ pub fn load_background_connection(id: u64) -> anyhow::Result<ConnectionConfig> {
 /// Saves these connections and deletes others, leaving the rest of the file as it is: the app
 /// only knows the connections of its workspace.
 pub fn update_connections(save: &[ConnectionConfig], delete: &[u64]) -> anyhow::Result<()> {
-    std::fs::create_dir_all(data_dir())?;
-    // Another DataCraft may be saving its own.
-    let lock = std::fs::File::create(connections_file().with_extension("lock"))?;
-    lock.lock()?;
+    let _lock = crate::workspace::lock(&connections_file())?;
     let mut list = saved_connections();
     list.retain(|c| !delete.contains(&c.id));
     for cfg in save {

@@ -29,7 +29,7 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    let asked = match asked(std::env::args_os().skip(1).collect()) {
+    let (window, asked) = match asked(std::env::args_os().skip(1).collect()) {
         Ok(asked) => asked,
         Err(error) => {
             rfd::MessageDialog::new()
@@ -43,6 +43,8 @@ fn main() -> eframe::Result {
     let demo = std::env::var("DATACRAFT_DEMO").is_ok_and(|v| !v.is_empty());
     let instance = if demo {
         None
+    } else if window.is_some() {
+        instance::window(&config::data_dir())
     } else {
         match instance::start(&config::data_dir(), &asked) {
             instance::Start::First(instance) => instance,
@@ -58,18 +60,37 @@ fn main() -> eframe::Result {
         options.persistence_path = Some(std::env::temp_dir().join("datacraft-demo-state"));
         options.persist_window = false;
     }
-    eframe::run_native(
+    // The place of the first window is remembered; one more opens where the system puts it.
+    if window.is_some() {
+        options.persist_window = false;
+    }
+    let result = eframe::run_native(
         "DataCraft",
         options,
         Box::new(move |cc| {
-            let app = app::DataCraftApp::new(cc, asked, instance);
+            let app = app::DataCraftApp::new(cc, window, asked, instance)?;
             Ok(Box::new(app))
         }),
-    )
+    );
+    match result {
+        Err(eframe::Error::AppCreation(e)) if e.is::<app::OpenElsewhere>() => Ok(()),
+        other => other,
+    }
 }
 
 /// What the command line asks for: nothing, a project's folder or a file, or a table shortcut.
-fn asked(args: Vec<std::ffi::OsString>) -> anyhow::Result<instance::Request> {
+/// `--workspace <id>`, before it, is how DataCraft opens one more window.
+fn asked(mut args: Vec<std::ffi::OsString>) -> anyhow::Result<(Option<u64>, instance::Request)> {
+    let mut window = None;
+    if args.first().is_some_and(|a| a == "--workspace") {
+        let id = args.get(1).and_then(|id| id.to_str()?.parse().ok());
+        window = Some(id.ok_or_else(|| anyhow::anyhow!("--workspace <id>"))?);
+        args.drain(..2);
+    }
+    Ok((window, request(args)?))
+}
+
+fn request(args: Vec<std::ffi::OsString>) -> anyhow::Result<instance::Request> {
     use instance::Request;
     let mut args = args.into_iter();
     let Some(first) = args.next() else {
@@ -102,7 +123,13 @@ mod tests {
     #[test]
     fn the_command_line_opens_a_folder() {
         use instance::Request;
-        let of = |args: &[&str]| asked(args.iter().map(Into::into).collect());
+        let all = |args: &[&str]| asked(args.iter().map(Into::into).collect());
+        assert_eq!(
+            all(&["--workspace", "3"]).unwrap(),
+            (Some(3), Request::Show)
+        );
+        assert!(all(&["--workspace"]).is_err() && all(&["--workspace", "x"]).is_err());
+        let of = |args: &[&str]| all(args).map(|(_, request)| request);
         assert_eq!(of(&[]).unwrap(), Request::Show);
         assert_eq!(of(&["-psn_0_1"]).unwrap(), Request::Show);
         let here = std::env::current_dir().unwrap();
