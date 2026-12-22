@@ -104,6 +104,7 @@ pub enum Ico {
     Close,
     /// A Git branch.
     Branch,
+    Commit,
     /// The main menu.
     Menu,
     /// To a window of its own.
@@ -202,6 +203,7 @@ fn source(ico: Ico, small: bool) -> (&'static str, &'static [u8]) {
         Ico::Close if small => svg!("dismiss_12_regular"),
         Ico::Close => svg!("dismiss_16_regular"),
         Ico::Branch => svg!("branch_16_regular"),
+        Ico::Commit => svg!("commit"),
         Ico::Menu => svg!("navigation_16_regular"),
         Ico::NewWindow => svg!("open_16_regular"),
     }
@@ -402,6 +404,7 @@ mod tests {
         Ico::Pin,
         Ico::Close,
         Ico::Branch,
+        Ico::Commit,
         Ico::Menu,
         Ico::NewWindow,
     ];

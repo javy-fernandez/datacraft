@@ -44,16 +44,23 @@ changed.
 DataCraft asks the `git` installed on the computer, every few seconds while its window is in use.
 Nothing is fetched. Without `git`, none of this is shown.
 
-**Commit…**, in the list of the branch, in the **File** menu and in *Search everywhere*, opens the
-window with the changed files. What a file was is on the left and what it is now on the right; the
-line ends are not compared. **Show changes…**, in the menu of a file in **Files**, opens it at that
-file.
+### Commit
+
+`Ctrl+K`, the button of the left bar, **Commit…** in the list of the branch or in the **File** menu
+open the **Commit** panel, in the place of the explorer. It has the changed files and, apart, those
+not in Git. A click on one shows its changes in a tab: what it was on the left and what it is now
+on the right; the line ends are not compared. **Show changes…**, in the menu of a file in
+**Files**, opens it at that file.
 
 - Only the checked files are committed, whole and as they are on the disk, even if others are
-  staged. Those not in Git start unchecked.
-- `Ctrl+Enter` commits. The hooks, the signature and the name are those of your `git`, and if it
-  refuses, its message is shown and nothing is committed.
-- With the window closed before the commit, the message is kept until DataCraft closes.
+  staged. None is checked at first.
+- `Ctrl+Enter` in the message commits. The hooks, the signature and the name are those of your
+  `git`, and if it refuses, its message is shown and nothing is committed.
+- **Amend the last commit** puts the checked files in the last commit, in its place. With none
+  checked it only changes the message.
+- **Commit and Push** also sends the branch to its server, and links a new branch to one of the same
+  name there. It never replaces what is on the server. **Push**, in the list of the branch, sends
+  what is already committed.
 - Files with a merge conflict are left out; the conflict has to be solved elsewhere.
 
 ## Opening a folder

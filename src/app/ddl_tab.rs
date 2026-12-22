@@ -10,6 +10,7 @@ impl DataCraftApp {
             Some(index) => {
                 self.object_browser.active = false;
                 self.dashboards.active = None;
+                self.commit.hide_diff();
                 self.active = index;
                 index
             }

@@ -2174,7 +2174,6 @@
     "Commits to push: {count}": "プッシュ待ちのコミット: {count}",
     "Commits to pull: {count}": "プル待ちのコミット: {count}",
     "Commit…": "コミット…",
-    "Commit to {branch}": "{branch} にコミット",
     "Commit message": "コミットメッセージ",
     "Committed: {commit}": "コミットしました: {commit}",
     "Show changes…": "変更を表示…",
@@ -2182,6 +2181,15 @@
     "{count} unchanged lines": "変更のない行: {count}",
     "Not a text file, or too big to compare": "テキストファイルではないか、比較するには大きすぎます",
     "Git was not found": "Git が見つかりません",
-    "The workspace has no folder in a Git repository": "ワークスペースに Git リポジトリ内のフォルダーがありません"
+    "The workspace has no folder in a Git repository": "ワークスペースに Git リポジトリ内のフォルダーがありません",
+    "Commit (⌘K)": "コミット (⌘K)",
+    "Changes": "変更",
+    "Amend the last commit": "直前のコミットを修正",
+    "The last commit is already pushed; changed, it cannot be pushed again.": "直前のコミットはすでにプッシュされています。変更すると再度プッシュできません。",
+    "Commit and Push": "コミットしてプッシュ",
+    "Push": "プッシュ",
+    "Pushed": "プッシュしました",
+    "Could not push: {error}": "プッシュできませんでした: {error}",
+    "The repository has no remote": "リポジトリにリモートがありません"
   }
 }

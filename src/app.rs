@@ -1001,6 +1001,7 @@ impl DataCraftApp {
     fn new_console(&mut self, conn: Option<ConnId>, title: Option<String>, text: String) -> usize {
         self.object_browser.active = false;
         self.dashboards.active = None;
+        self.commit.hide_diff();
         let id = self.alloc_console_id();
         let title = title.unwrap_or_else(|| {
             self.console_counter += 1;
@@ -2501,6 +2502,7 @@ impl DataCraftApp {
     fn open_table(&mut self, t: &TableRef) {
         self.object_browser.active = false;
         self.dashboards.active = None;
+        self.commit.hide_diff();
         let default_db = self
             .conn(t.conn)
             .and_then(|c| c.default_db())
@@ -2931,7 +2933,7 @@ impl DataCraftApp {
                 ExplorerAction::RemoveFromWorkspace(id) => self.hide_connection(id),
                 ExplorerAction::LoadDatabase(id, db) => self.load_database(id, db),
                 ExplorerAction::ShowTableObjects(t, group) => {
-                    self.show_explorer = true;
+                    self.set_explorer(true);
                     self.explorer.filter.clear();
                     self.explorer.selected = Some(explorer::table_group_key(&t, group));
                     for key in [
@@ -3107,7 +3109,7 @@ impl DataCraftApp {
                 ExplorerAction::DropUser(id, account) => {
                     self.open_user_dialog(id, Some(account), true)
                 }
-                ExplorerAction::Hide => self.show_explorer = false,
+                ExplorerAction::Hide => self.set_explorer(false),
             }
         }
     }
@@ -4347,6 +4349,7 @@ impl DataCraftApp {
             self.active = i;
             self.object_browser.active = false;
             self.dashboards.active = None;
+            self.commit.hide_diff();
             return;
         }
         match std::fs::read_to_string(&path) {
@@ -4602,8 +4605,16 @@ impl DataCraftApp {
             self.open_settings(settings::Page::default());
             return;
         }
+        if self.workspaces.kept()
+            && ctx.input_mut(|i| console::take_key(i, Modifiers::COMMAND, Key::K))
+        {
+            self.commit_at(ctx, None);
+            return;
+        }
         // A dashboard tab hides the consoles: their shortcuts don't apply.
-        let in_objects = self.object_browser.active || self.dashboards.active.is_some();
+        let in_objects = self.object_browser.active
+            || self.dashboards.active.is_some()
+            || self.commit.diff_shown();
         let in_table = !in_objects
             && self
                 .consoles
@@ -4671,7 +4682,7 @@ impl DataCraftApp {
 
     /// A console or data editor tab is shown (not the Objects tab nor a dashboard).
     fn console_shown(&self) -> bool {
-        !self.object_browser.active && self.dashboards.active.is_none()
+        !self.object_browser.active && self.dashboards.active.is_none() && !self.commit.diff_shown()
     }
 
     /// A modal dialog is open: shortcuts and run commands are ignored.
@@ -4709,7 +4720,6 @@ impl DataCraftApp {
             || self.user_dialog.is_some()
             || self.show_about
             || self.show_settings
-            || self.commit.is_open()
             || self.preview.as_ref().is_some_and(|p| p.visible)
             || self.confirm_discard.is_some()
             || self.safety.confirm.is_some()
@@ -4781,7 +4791,7 @@ impl DataCraftApp {
         if let Some(menu) = self.native_menu.as_ref() {
             menu.sync(
                 self.custom_theme.is_none().then_some(self.dark),
-                self.show_explorer,
+                self.explorer_shown(),
                 self.show_results,
             );
         }
@@ -4815,15 +4825,15 @@ impl DataCraftApp {
                 } else if let Some(c) = self
                     .consoles
                     .get_mut(self.active)
-                    .filter(|_| self.dashboards.active.is_none())
+                    .filter(|_| self.dashboards.active.is_none() && !self.commit.diff_shown())
                 {
                     c.open_find(false);
                 } else {
-                    self.show_explorer = true;
+                    self.set_explorer(true);
                     self.explorer.show_filter = true;
                 }
             }
-            M::ToggleExplorer => self.show_explorer = !self.show_explorer,
+            M::ToggleExplorer => self.set_explorer(!self.explorer_shown()),
             M::Navigate(cmd) if !modal => self.navigation_command(ctx, cmd),
             M::ToggleResults => self.show_results = !self.show_results,
             M::ThemeLight => self.pick_theme(false, None),
@@ -4837,7 +4847,7 @@ impl DataCraftApp {
             M::Run if !modal && self.console_shown() => self.run_console(self.active, false),
             M::RunAll if !modal && self.console_shown() => self.run_console(self.active, true),
             M::SaveChanges if !modal && self.console_shown() => self.save_active_changes(),
-            M::Reload if self.dashboards.active.is_some() => {}
+            M::Reload if self.dashboards.active.is_some() || self.commit.diff_shown() => {}
             // ⌘R: reload in the data editor, replace in a console (like DataGrip).
             M::Reload if !modal => {
                 if self.object_browser.active {
@@ -5086,7 +5096,13 @@ impl DataCraftApp {
             self.theme_menu(ui)
         });
         ui.separator();
-        ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
+        let mut explorer = self.explorer_shown();
+        if ui
+            .checkbox(&mut explorer, tr("Database Explorer"))
+            .changed()
+        {
+            self.set_explorer(explorer);
+        }
         ui.checkbox(&mut self.show_results, tr("Services (results)"));
         ui.separator();
         ui.menu_button(
@@ -5455,17 +5471,31 @@ impl DataCraftApp {
         if stripe_button(
             &mut top,
             Ico::Database,
-            self.show_explorer,
+            self.explorer_shown(),
             tr("Database Explorer"),
         )
         .clicked()
         {
-            self.show_explorer = !self.show_explorer;
+            self.set_explorer(!self.explorer_shown());
+        }
+        // As in JetBrains' IDEs, only where there is something to commit to.
+        let git = self.commit.shown || !self.files.panel.repos.is_empty();
+        if self.workspaces.kept() && git {
+            let about = crate::shortcuts::format(tr("Commit (⌘K)"));
+            if stripe_button(&mut top, Ico::Commit, self.commit.shown, &about).clicked() {
+                self.toggle_commit(ui.ctx());
+            }
         }
         let more = stripe_button(&mut top, Ico::More, false, tr("More tool windows"));
         egui::Popup::menu(&more).show(|ui| {
             crate::ui::theme::menu(ui);
-            ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
+            let mut explorer = self.explorer_shown();
+            if ui
+                .checkbox(&mut explorer, tr("Database Explorer"))
+                .changed()
+            {
+                self.set_explorer(explorer);
+            }
             ui.checkbox(&mut self.show_results, tr("Services"));
             if self.workspaces.kept() {
                 ui.checkbox(&mut self.show_files, tr("Files"));
@@ -5779,6 +5809,10 @@ impl DataCraftApp {
         let mut close_tabs = None;
         let mut close_objects = false;
         let mut dashboard_tab: Option<(u64, bool)> = None;
+        // Whether the tab with a file's changes was closed, or else clicked.
+        let mut diff_tab = None;
+        let diff_shown = self.commit.diff_shown();
+        let diff_title = self.commit.diff_title();
         let mut pin = None;
         let mut moved = None;
         let mut reopen = false;
@@ -5811,7 +5845,7 @@ impl DataCraftApp {
                                     {
                                         let (response, _) = theme::tab(
                                             ui,
-                                            self.object_browser.active,
+                                            self.object_browser.active && !diff_shown,
                                             Some(Ico::Folder),
                                             tr("Objects"),
                                             false,
@@ -5849,6 +5883,17 @@ impl DataCraftApp {
                                             }
                                         });
                                     }
+                                    if let Some(title) = &diff_title {
+                                        let icon = Some(Ico::Commit);
+                                        let (resp, closed) =
+                                            theme::tab(ui, diff_shown, icon, title, true);
+                                        let resp = resp.on_hover_text(tr("Changes"));
+                                        if closed || resp.middle_clicked() {
+                                            diff_tab = Some(true);
+                                        } else if resp.clicked() {
+                                            diff_tab = Some(false);
+                                        }
+                                    }
                                     // Dashboard tabs: (id, closed) of the one clicked.
                                     for &id in &self.dashboards.open {
                                         let Some(name) = self.dashboards.name(id) else {
@@ -5856,7 +5901,7 @@ impl DataCraftApp {
                                         };
                                         let (resp, closed) = theme::tab(
                                             ui,
-                                            self.dashboards.active == Some(id),
+                                            self.dashboards.active == Some(id) && !diff_shown,
                                             Some(Ico::Dashboard),
                                             name,
                                             true,
@@ -6105,6 +6150,12 @@ impl DataCraftApp {
             self.active = i;
             self.object_browser.active = false;
             self.dashboards.active = None;
+            self.commit.hide_diff();
+        }
+        match diff_tab {
+            Some(true) => self.close_diff(),
+            Some(false) => self.activate_diff(),
+            None => {}
         }
         match dashboard_tab {
             Some((id, true)) => self.close_dashboard(id),
@@ -6169,6 +6220,11 @@ impl DataCraftApp {
     fn central(&mut self, ui: &mut Ui, mut actions: Vec<ConsoleAction>) {
         let p = palette(self.dark);
         self.sync_dashboard_focus();
+        self.sync_diff_focus();
+        if self.commit.diff_shown() {
+            self.show_diff(ui);
+            return;
+        }
         if self.dashboards.active.is_some() {
             self.show_dashboard(ui);
             return;
@@ -6870,7 +6926,6 @@ impl DataCraftApp {
             }
         }
         self.settings_window(ctx, frame);
-        self.commit_window(ctx, frame);
         self.show_workspace_window(ctx, frame);
         self.open_in_dialog(ctx, frame);
         self.files_dialogs(ctx, frame);
@@ -7682,8 +7737,8 @@ impl eframe::App for DataCraftApp {
         self.check_open_files(ctx);
         self.run_hidden(ctx);
         self.share();
-        self.poll_commit();
         self.poll_git(ctx);
+        self.poll_commit(ctx);
         self.handle_responses();
         self.autosave_consoles(Some(ctx), false);
         self.guard_quit(ctx);
@@ -7763,7 +7818,9 @@ impl eframe::App for DataCraftApp {
                 .show(ui, |ui| self.right_stripe(ui));
         }
         let (actions, services_acts) = self.services_panel(ui, bar);
-        if self.show_explorer {
+        if self.commit.shown {
+            self.commit_panel(ui, bar);
+        } else if self.show_explorer {
             let mut panel = egui::Panel::left("explorer")
                 .resizable(true)
                 .default_size(300.0)
@@ -7788,7 +7845,7 @@ impl eframe::App for DataCraftApp {
             self.handle_explorer(&ctx, explorer_actions);
         }
         self.files_panel(ui, bar);
-        let left = if self.show_explorer {
+        let left = if self.show_explorer || self.commit.shown {
             theme::ISLAND_GAP
         } else {
             0

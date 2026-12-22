@@ -543,7 +543,7 @@ impl DataCraftApp {
     }
 
     fn reveal_in_explorer(&mut self, key: String) {
-        self.show_explorer = true;
+        self.set_explorer(true);
         self.explorer.filter.clear();
         self.explorer.selected_table = None;
         self.explorer.selected = Some(key.clone());

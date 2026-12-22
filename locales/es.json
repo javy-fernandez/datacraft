@@ -2174,7 +2174,6 @@
     "Commits to push: {count}": "Commits por enviar: {count}",
     "Commits to pull: {count}": "Commits por recibir: {count}",
     "Commit…": "Commit…",
-    "Commit to {branch}": "Commit en {branch}",
     "Commit message": "Mensaje del commit",
     "Committed: {commit}": "Commit creado: {commit}",
     "Show changes…": "Mostrar cambios…",
@@ -2182,6 +2181,15 @@
     "{count} unchanged lines": "{count} líneas sin cambios",
     "Not a text file, or too big to compare": "No es un archivo de texto o es demasiado grande para comparar",
     "Git was not found": "No se encontró Git",
-    "The workspace has no folder in a Git repository": "El espacio de trabajo no tiene carpetas en un repositorio Git"
+    "The workspace has no folder in a Git repository": "El espacio de trabajo no tiene carpetas en un repositorio Git",
+    "Commit (⌘K)": "Commit (⌘K)",
+    "Changes": "Cambios",
+    "Amend the last commit": "Corregir el último commit",
+    "The last commit is already pushed; changed, it cannot be pushed again.": "El último commit ya se envió; si se cambia, no se podrá volver a enviar.",
+    "Commit and Push": "Commit y push",
+    "Push": "Push",
+    "Pushed": "Enviado",
+    "Could not push: {error}": "No se pudo enviar: {error}",
+    "The repository has no remote": "El repositorio no tiene un remoto"
   }
 }

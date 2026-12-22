@@ -180,7 +180,9 @@ impl DataCraftApp {
 
     /// Closes the tab on screen, whatever it shows.
     pub(super) fn close_active_tab(&mut self) {
-        if let Some(id) = self.dashboards.active {
+        if self.commit.diff_shown() {
+            self.close_diff();
+        } else if let Some(id) = self.dashboards.active {
             self.close_dashboard(id);
         } else if self.object_browser.active {
             self.object_browser.active = false;
@@ -216,6 +218,7 @@ impl DataCraftApp {
             self.active = index;
             self.object_browser.active = false;
             self.dashboards.active = None;
+            self.commit.hide_diff();
             self.navigation.reveal_tab = Some(id);
             return;
         }

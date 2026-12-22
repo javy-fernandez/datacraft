@@ -219,6 +219,7 @@ impl DataCraftApp {
             self.active = i;
             self.object_browser.active = false;
             self.dashboards.active = None;
+            self.commit.hide_diff();
             return;
         }
         let text = match std::fs::read_to_string(path) {

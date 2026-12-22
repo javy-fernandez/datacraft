@@ -232,6 +232,7 @@ impl DataCraftApp {
                     self.active = i;
                     self.object_browser.active = false;
                     self.dashboards.active = None;
+                    self.commit.hide_diff();
                     if self.consoles[i].table.is_none() {
                         if let Some(editor) = &mut self.consoles[i].routine {
                             editor.page = crate::ui::routine_dialog::RoutinePage::Definition;
@@ -262,7 +263,7 @@ impl DataCraftApp {
                 });
             }
             Target::Explorer => {
-                self.show_explorer = true;
+                self.set_explorer(true);
                 self.explorer.focused = true;
                 ctx.memory_mut(|m| {
                     if let Some(id) = m.focused() {
@@ -754,7 +755,7 @@ impl DataCraftApp {
                     self.generate(ctx, &t, Generate::Ddl);
                     return;
                 }
-                self.show_explorer = true;
+                self.set_explorer(true);
                 self.explorer.filter.clear();
                 self.explorer.focused = true;
                 for key in [
@@ -800,7 +801,7 @@ impl DataCraftApp {
                     self.request_routine_ddl(r);
                     return;
                 }
-                self.show_explorer = true;
+                self.set_explorer(true);
                 self.explorer.filter.clear();
                 for key in [
                     format!("c:{}", r.conn),
@@ -826,7 +827,7 @@ impl DataCraftApp {
                 self.explorer.selected_table = None;
             }
             Definition::Schema(conn, db, schema) => {
-                self.show_explorer = true;
+                self.set_explorer(true);
                 self.explorer.filter.clear();
                 self.explorer.expanded.insert(format!("c:{conn}"));
                 self.explorer.expanded.insert(explorer::db_key(conn, &db));

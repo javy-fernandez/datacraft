@@ -238,6 +238,7 @@ impl DataCraftApp {
             self.active = i;
             self.object_browser.active = false;
             self.dashboards.active = None;
+            self.commit.hide_diff();
             return;
         }
         let request_id = self.send_routine_definition(&r);

@@ -1,6 +1,7 @@
 //! What Git says of the workspace's folders: the branch and the files that changed. It is asked
 //! through the installed `git`, so what it shows is what the command line would.
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -25,6 +26,10 @@ pub struct Repo {
     /// The branch, or the start of the commit when it is not on one.
     pub head: String,
     pub on_branch: bool,
+    /// The last commit; empty before the first one.
+    pub commit: String,
+    /// The branch is linked to one on a server.
+    pub upstream: bool,
     /// Commits to push and to pull.
     pub ahead: u32,
     pub behind: u32,
@@ -60,7 +65,6 @@ impl Repo {
             root,
             ..Default::default()
         };
-        let mut commit = String::new();
         let status = String::from_utf8_lossy(status);
         let mut lines = status.split('\0');
         while let Some(line) = lines.next() {
@@ -72,7 +76,9 @@ impl Repo {
             let (path, change) = match kind {
                 "#" => {
                     match rest.split_once(' ') {
-                        Some(("branch.oid", id)) => commit = id.chars().take(8).collect(),
+                        Some(("branch.oid", "(initial)")) => {}
+                        Some(("branch.oid", id)) => repo.commit = id.to_owned(),
+                        Some(("branch.upstream", _)) => repo.upstream = true,
                         Some(("branch.head", "(detached)")) => {}
                         Some(("branch.head", name)) => {
                             repo.head = name.to_owned();
@@ -112,7 +118,7 @@ impl Repo {
             }
         }
         if !repo.on_branch {
-            repo.head = commit;
+            repo.head = repo.commit.chars().take(8).collect();
         }
         repo
     }
@@ -258,8 +264,8 @@ impl Repo {
     }
 
     /// Commits these files as they are on the disk, and nothing else, even if it is staged.
-    /// Gives the start of the commit.
-    pub fn commit(&self, paths: &[PathBuf], message: &str) -> Result<String, String> {
+    /// `amend`: together with the last commit, in its place. Gives the start of the commit.
+    pub fn commit(&self, paths: &[PathBuf], message: &str, amend: bool) -> Result<String, String> {
         let new: Vec<_> = (paths.iter())
             .filter(|p| self.changes.get(*p) == Some(&Change::Untracked))
             .map(|p| self.name(p))
@@ -273,7 +279,15 @@ impl Repo {
         }
         let message = format!("--message={message}");
         // `--only` is what leaves the rest of what is staged as it is.
-        let done = self.with_names(&["commit", "--quiet", "--only", &message], &names);
+        let mut args = vec!["commit", "--quiet", "--only", &message];
+        if amend {
+            args.push("--amend");
+        }
+        let done = if names.is_empty() {
+            self.run(&args).map(|_| ()) // Only another message.
+        } else {
+            self.with_names(&args, &names)
+        };
         if let Err(e) = done {
             if !new.is_empty() {
                 // Not in Git, as before. The files stay.
@@ -281,10 +295,37 @@ impl Repo {
             }
             return Err(e);
         }
-        let output = git(&self.root)
-            .args(["rev-parse", "--short", "HEAD"])
-            .output();
+        self.run(&["rev-parse", "--short", "HEAD"])
+    }
+
+    /// What the last commit says.
+    pub fn last_message(&self) -> Result<String, String> {
+        self.run(&["log", "-1", "--format=%B"])
+    }
+
+    /// Sends the branch to its server, never over what is there. A new one is linked to the
+    /// server's branch of the same name.
+    pub fn push(&self) -> Result<(), String> {
+        if self.upstream {
+            return self.run(&["push", "--quiet"]).map(|_| ());
+        }
+        let remotes = self.run(&["remote"])?;
+        let mut names = remotes.lines();
+        let first = names
+            .next()
+            .ok_or_else(|| tr("The repository has no remote"))?;
+        let remote = names.find(|r| *r == "origin").unwrap_or(first);
+        let args = ["push", "--quiet", "--set-upstream", remote, "HEAD"];
+        self.run(&args).map(|_| ())
+    }
+
+    /// Runs `git` and gives what it says.
+    fn run(&self, args: &[&str]) -> Result<String, String> {
+        let output = git(&self.root).args(args).output();
         let output = output.map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(said(&output));
+        }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 
@@ -404,10 +445,10 @@ pub mod tests {
         write("*.sql", "1");
         // The first commit, of one of the two.
         assert_eq!(every().committed(&at("a.sql")), Ok(Vec::new()));
-        every().commit(&[at("*.sql")], "# first").unwrap();
+        every().commit(&[at("*.sql")], "# first", false).unwrap();
         assert_eq!(every().change(&at("*.sql")), None);
         assert_eq!(every().change(&at("a.sql")), Some(Change::Untracked));
-        every().commit(&[at("a.sql")], "second").unwrap();
+        every().commit(&[at("a.sql")], "second", false).unwrap();
 
         write("a.sql", "2");
         write("staged.sql", "s");
@@ -422,11 +463,11 @@ pub mod tests {
         assert_eq!(repo.committed(&at("staged.sql")), Ok(Vec::new()));
         // One that cannot be done changes nothing.
         let one = [at("new/one.sql")];
-        assert!(repo.commit(&one, "").is_err());
+        assert!(repo.commit(&one, "", false).is_err());
         assert_eq!(every().changes, repo.changes);
 
         let id = repo
-            .commit(&[at("new/one.sql"), at("ț.sql")], "third\n\nmore")
+            .commit(&[at("new/one.sql"), at("ț.sql")], "third\n\nmore", false)
             .unwrap();
         assert!(!id.is_empty());
         let left = every().changes;
@@ -437,11 +478,49 @@ pub mod tests {
         ];
         assert_eq!(left, BTreeMap::from(expected));
 
+        // With the last commit, and then only its message.
+        repo.commit(&[at("new/two.sql")], "fourth", true).unwrap();
+        every().commit(&[], "fifth", true).unwrap();
+        let repo = every();
+        assert_eq!(repo.last_message(), Ok("fifth".into()));
+        assert_eq!(repo.run(&["rev-list", "--count", "HEAD"]), Ok("3".into()));
+        let left = repo.changes;
+        assert_eq!(left.len(), 2);
+
         std::fs::remove_file(at("ț.sql")).unwrap();
         let repo = every();
         assert_eq!(repo.change(&at("ț.sql")), Some(Change::Deleted));
-        repo.commit(&[at("ț.sql")], "gone").unwrap();
+        repo.commit(&[at("ț.sql")], "gone", false).unwrap();
         assert_eq!(every().changes, left);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_branch_is_pushed_and_linked() {
+        let dir = std::env::temp_dir().join(format!("datacraft-git-{}", uuid::Uuid::new_v4()));
+        let (server, work) = (dir.join("server"), dir.join("work"));
+        std::fs::create_dir_all(&server).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        run(&server, &["init", "-q", "--bare"]);
+        run(&work, &["init", "-q", "-b", "main"]);
+        std::fs::write(work.join("a.sql"), "1").unwrap();
+        run(&work, &["add", "."]);
+        run(&work, &["commit", "-q", "-m", "first"]);
+        let repo = || read(std::slice::from_ref(&work)).unwrap().remove(0);
+        assert!(repo().push().is_err(), "there is nowhere to push");
+        run(&work, &["remote", "add", "origin", "../server"]);
+        repo().push().unwrap();
+        assert!(repo().upstream);
+        run(&work, &["commit", "-q", "--allow-empty", "-m", "second"]);
+        assert_eq!(repo().ahead, 1);
+        repo().push().unwrap();
+        assert_eq!(repo().ahead, 0);
+        // What is on the server is not replaced.
+        run(
+            &work,
+            &["commit", "-q", "--amend", "--allow-empty", "-m", "other"],
+        );
+        assert!(repo().push().is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

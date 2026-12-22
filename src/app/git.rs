@@ -17,6 +17,8 @@ pub(super) struct State {
     /// What Git said, and how long it took.
     reading: Option<mpsc::Receiver<(Option<Vec<Repo>>, Duration)>>,
     asked_at: Option<Instant>,
+    /// How many times Git answered.
+    pub answers: u64,
     /// How long to wait for the next time.
     wait: Duration,
 }
@@ -40,7 +42,11 @@ impl DataCraftApp {
         };
         match repo.cloned() {
             Some(repo) => self.open_commit(ctx, repo, path),
-            None => self.info(tr("The workspace has no folder in a Git repository")),
+            None => {
+                // The panel says it.
+                self.commit.shown = true;
+                self.git.ask_again();
+            }
         }
     }
 
@@ -63,6 +69,7 @@ impl DataCraftApp {
                 None => WITHOUT_GIT,
             };
             state.asked_at = Some(Instant::now());
+            state.answers += 1;
             self.files.panel.repos = answer.unwrap_or_default();
         }
         let folders = self.workspaces.get(self.workspace).map(|w| &w.folders);
@@ -142,6 +149,8 @@ impl DataCraftApp {
         }
         let resp = resp.on_hover_text(about.join("\n"));
         let mut open = None;
+        let mut push = false;
+        let busy = self.git_busy();
         egui::Popup::menu(&resp).show(|ui| {
             theme::menu(ui);
             ui.set_width(360.0);
@@ -150,9 +159,19 @@ impl DataCraftApp {
                 return;
             }
             let changed = !repo.changes.is_empty();
-            let label = tr("Commit…");
-            if ui.add_enabled(changed, egui::Button::new(label)).clicked() {
+            let label = egui::Button::new(tr("Commit…"));
+            let label = label.shortcut_text(crate::shortcuts::format("⌘K"));
+            if ui.add_enabled(changed, label).clicked() {
                 open = Some(None);
+                ui.close();
+            }
+            let pushes = repo.on_branch && (repo.ahead > 0 || !repo.upstream) && !busy;
+            let pushes = pushes && !repo.commit.is_empty();
+            if ui
+                .add_enabled(pushes, egui::Button::new(tr("Push")))
+                .clicked()
+            {
+                push = true;
                 ui.close();
             }
             ui.separator();
@@ -178,7 +197,10 @@ impl DataCraftApp {
                     }
                 });
         });
-        if let Some(path) = open {
+        if push {
+            let repo = repo.clone();
+            self.push(ui.ctx(), repo);
+        } else if let Some(path) = open {
             let repo = repo.clone();
             self.open_commit(ui.ctx(), repo, path);
         }
@@ -219,7 +241,7 @@ mod tests {
         // The first is in Files.
         h.get_all_by_label("prices.sql").last().unwrap().click();
         h.run_steps(3);
-        assert!(h.state().commit.is_open());
+        assert!(h.state().commit.shown);
         h.state_mut().commit = Default::default();
 
         // Without folders there is nothing to say.

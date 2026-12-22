@@ -605,6 +605,7 @@ impl DataCraftApp {
     fn open_filtered(&mut self, target: &Filtered, console: Option<u64>) -> Option<usize> {
         self.object_browser.active = false;
         self.dashboards.active = None;
+        self.commit.hide_diff();
         let default_db = self
             .conn(target.conn)
             .and_then(|c| c.default_db())

@@ -2174,7 +2174,6 @@
     "Commits to push: {count}": "待推送的提交：{count}",
     "Commits to pull: {count}": "待拉取的提交：{count}",
     "Commit…": "提交…",
-    "Commit to {branch}": "提交到 {branch}",
     "Commit message": "提交信息",
     "Committed: {commit}": "已提交：{commit}",
     "Show changes…": "显示更改…",
@@ -2182,6 +2181,15 @@
     "{count} unchanged lines": "{count} 行未更改",
     "Not a text file, or too big to compare": "不是文本文件，或文件过大无法比较",
     "Git was not found": "未找到 Git",
-    "The workspace has no folder in a Git repository": "工作区中没有位于 Git 仓库内的文件夹"
+    "The workspace has no folder in a Git repository": "工作区中没有位于 Git 仓库内的文件夹",
+    "Commit (⌘K)": "提交 (⌘K)",
+    "Changes": "更改",
+    "Amend the last commit": "修改上次提交",
+    "The last commit is already pushed; changed, it cannot be pushed again.": "上次提交已推送；修改后将无法再次推送。",
+    "Commit and Push": "提交并推送",
+    "Push": "推送",
+    "Pushed": "已推送",
+    "Could not push: {error}": "无法推送：{error}",
+    "The repository has no remote": "仓库没有远程仓库"
   }
 }
