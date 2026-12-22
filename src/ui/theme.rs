@@ -282,12 +282,14 @@ pub const FONT_BOLD: &str = "bold";
 pub const FONT_MONO_BOLD: &str = "mono-bold";
 pub const FONT_MONO_ITALIC: &str = "mono-italic";
 
+/// For the titles of dialogs. Panels, sections and lists use the regular weight (`title`).
 pub fn bold(size: f32) -> FontId {
     FontId::new(ui_px(size), FontFamily::Name(FONT_BOLD.into()))
 }
 
-pub fn mono_bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FONT_MONO_BOLD.into()))
+/// The title of a panel or section: regular weight, like in `JetBrains` IDEs.
+pub fn title(size: f32) -> FontId {
+    FontId::proportional(ui_px(size))
 }
 
 /// The editor font near `size`, for the SQL editor and the grid. At low scales the size is
@@ -575,8 +577,8 @@ pub fn install_fonts_with(ctx: &egui::Context, choice: &FontChoice) {
 
 // ------------------------------------------------------------------ visuals
 
-/// How glyph coverage turns into opacity. Subpixel text is close to the weight of native apps as
-/// it is. In grayscale, Windows text would be paler than theirs, so dark text on a
+/// How glyph coverage turns into opacity. Subpixel text on a light background is thinned to the
+/// weight of `JetBrains` IDEs on Windows, measured on the same digits. In grayscale, Windows text would be paler than theirs, so dark text on a
 /// light background gets its edges strengthened, closer to native apps (#83). In dark mode
 /// egui's default does that so much that text looks bold, so Windows uses a lighter curve.
 fn text_contrast(
@@ -586,7 +588,7 @@ fn text_contrast(
 ) -> egui::epaint::FontColorTransferFunction {
     use egui::epaint::FontColorTransferFunction as F;
     if subpixels {
-        return F::Gamma(if dark { 0.9 } else { 0.8 });
+        return F::Gamma(if dark { 0.9 } else { 1.2 });
     }
     match (dark, windows) {
         (true, true) => F::Gamma(0.8),
@@ -1058,7 +1060,7 @@ pub fn environment_badge(ui: &mut Ui, env: Environment, color: Color32) -> Respo
     let name = environment_name(env);
     let galley = ui
         .painter()
-        .layout_no_wrap(name.to_owned(), bold(11.0), color);
+        .layout_no_wrap(name.to_owned(), title(11.0), color);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 20.0), Sense::hover());
     // Painted text: spelled out for screen readers (and UI tests).
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, name));

@@ -421,7 +421,7 @@ fn header(
                 ui.add(
                     egui::Label::new(
                         RichText::new(tr("Database Explorer"))
-                            .font(theme::bold(13.5))
+                            .font(theme::title(13.0))
                             .color(p.text),
                     )
                     .truncate(),

@@ -3126,7 +3126,7 @@ fn filter_popup_ui(ui: &Ui, view: &mut ResultView) {
                 ui.set_width(260.0);
                 ui.label(
                     RichText::new(trf("Filter “{column}”", &[("column", &col_name)]))
-                        .font(theme::bold(13.0))
+                        .font(theme::title(13.0))
                         .color(p.text),
                 );
                 ui.add_space(4.0);

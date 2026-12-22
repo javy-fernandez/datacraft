@@ -583,7 +583,7 @@ impl RoutineDialog {
                 ui.selectable_value(
                     &mut self.tab,
                     tab,
-                    RichText::new(label).font(theme::bold(13.0)),
+                    RichText::new(label).font(theme::title(13.0)),
                 );
             }
         });

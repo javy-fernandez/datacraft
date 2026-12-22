@@ -329,7 +329,7 @@ impl CompareDialog {
                 } else if !self.running() {
                     body.add_space(30.0);
                     body.vertical_centered(|ui| {
-                    ui.label(RichText::new(tr("Choose the source and the target, then compare.")).font(theme::bold(14.0)).color(p.text));
+                    ui.label(RichText::new(tr("Choose the source and the target, then compare.")).font(theme::title(14.0)).color(p.text));
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(tr("The script makes the target match the source. It is never run here: copy it, save it or open it in a console to review it first."))
@@ -460,7 +460,7 @@ impl CompareDialog {
                 ui.set_width(430.0);
                 ui.label(
                     RichText::new(if target { tr("Target") } else { tr("Source") })
-                        .font(theme::bold(13.0))
+                        .font(theme::title(13.0))
                         .color(p.text),
                 );
                 ui.add_space(6.0);
@@ -596,7 +596,7 @@ impl CompareDialog {
                 } else {
                     (tr("No differences in the compared objects"), p.warn)
                 };
-                ui.label(RichText::new(title).font(theme::bold(16.0)).color(color));
+                ui.label(RichText::new(title).font(theme::title(16.0)).color(color));
                 ui.label(
                     RichText::new(trf(
                         "{n} objects are identical.",
@@ -685,7 +685,7 @@ fn object_list(
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(format!("{} ({n})", status.label()))
-                                        .font(theme::bold(12.5))
+                                        .font(theme::title(12.5))
                                         .color(status_color(p, status)),
                                 )
                                 .sense(Sense::click()),
@@ -773,7 +773,7 @@ fn detail(ui: &mut Ui, o: &Outcome, selected: Option<usize>, p: &Palette, dark: 
     let top = (height * 0.56).max(160.0);
     if let Some(obj) = selected.and_then(|i| o.comparison.objects.get(i)) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&obj.name).font(theme::bold(14.0)).color(p.text));
+            ui.label(RichText::new(&obj.name).font(theme::title(14.0)).color(p.text));
             ui.label(RichText::new(obj.status.label()).color(status_color(p, obj.status)));
             if obj.status == Status::OnlyInTarget {
                 ui.label(RichText::new(tr("Dropping it deletes its data: it is left out of the script unless checked.")).small().color(p.error));
@@ -843,7 +843,7 @@ fn detail(ui: &mut Ui, o: &Outcome, selected: Option<usize>, p: &Palette, dark: 
     ui.add_space(8.0);
     ui.label(
         RichText::new(tr("Migration script"))
-            .font(theme::bold(13.0))
+            .font(theme::title(13.0))
             .color(p.text),
     );
     ui.add_space(4.0);

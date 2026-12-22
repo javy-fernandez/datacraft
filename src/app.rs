@@ -5006,7 +5006,7 @@ impl DataCraftApp {
                     ));
 
                     // Project widget uses the same mark as the native window and executable.
-                    let font = theme::bold(13.0);
+                    let font = theme::title(13.0);
                     let galley = ui
                         .painter()
                         .layout_no_wrap("DataCraft".into(), font, p.text);

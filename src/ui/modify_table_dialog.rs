@@ -258,7 +258,7 @@ impl ModifyTableDialog {
 
     fn indexes_editor(&mut self, ui: &mut Ui) {
         let p = theme::pal(ui);
-        ui.label(RichText::new(tr("Indexes")).font(theme::bold(13.0)));
+        ui.label(RichText::new(tr("Indexes")).font(theme::title(13.0)));
         ui.add_space(6.0);
         let mut remove = None;
         if !self.indexes.is_empty() {

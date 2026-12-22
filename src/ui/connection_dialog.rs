@@ -293,7 +293,7 @@ impl ConnectionDialog {
                     pos2(outer.left() + 18.0, outer.top() + TITLE_H / 2.0),
                     egui::Align2::LEFT_CENTER,
                     tr("Data Sources and Drivers"),
-                    theme::bold(13.0),
+                    theme::title(13.0),
                     p.text,
                 );
                 ui.painter().hline(outer.x_range(), body.top(), line);
@@ -419,7 +419,7 @@ impl ConnectionDialog {
     fn data_source_list(&mut self, ui: &mut Ui, p: &Palette) {
         ui.label(
             RichText::new(tr("Data Sources"))
-                .font(theme::bold(13.0))
+                .font(theme::title(13.0))
                 .color(p.text),
         );
         ui.add_space(6.0);

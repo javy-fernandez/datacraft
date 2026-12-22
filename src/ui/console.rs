@@ -1276,7 +1276,7 @@ impl Console {
             if ui
                 .add(egui::Button::selectable(
                     f.case_sensitive,
-                    RichText::new("Aa").font(theme::bold(12.5)),
+                    RichText::new("Aa").font(theme::title(12.5)),
                 ))
                 .on_hover_text(tr("Match case"))
                 .clicked()
@@ -1370,7 +1370,7 @@ impl Console {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(tr("Query History"))
-                                    .font(theme::bold(13.0))
+                                    .font(theme::title(13.0))
                                     .color(p.text),
                             );
                             ui.with_layout(
@@ -2520,7 +2520,7 @@ impl Console {
             ui.add_space(14.0);
             ui.label(
                 RichText::new(tr("Services"))
-                    .font(theme::bold(13.5))
+                    .font(theme::title(13.0))
                     .color(p.text),
             );
             ui.add_space(10.0);
@@ -3131,11 +3131,7 @@ impl Console {
                                             true,
                                         );
                                     }
-                                    let font = if item.kind == ItemKind::Keyword {
-                                        theme::mono_bold(13.0)
-                                    } else {
-                                        FontId::monospace(13.0)
-                                    };
+                                    let font = FontId::monospace(13.0);
                                     let color = if item.kind == ItemKind::Keyword {
                                         theme::syntax(pal.dark).keyword
                                     } else {

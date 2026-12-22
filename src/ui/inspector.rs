@@ -52,7 +52,7 @@ pub fn header(ui: &mut Ui, name: &str, kind: &str, connection: &str, database: &
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
         hero(ui, rect, icon);
         ui.vertical(|ui| {
-            ui.add(egui::Label::new(RichText::new(name).font(theme::bold(13.0))).truncate())
+            ui.add(egui::Label::new(RichText::new(name).font(theme::title(13.0))).truncate())
                 .on_hover_text(name);
             ui.label(RichText::new(kind).small().color(p.muted));
         });

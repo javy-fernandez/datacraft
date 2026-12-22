@@ -666,14 +666,14 @@ impl ObjectBrowser {
                 let color = self.organizations[org_index]
                     .group_color(&group)
                     .unwrap_or(p.text);
-                ui.label(RichText::new(group).font(theme::bold(16.0)).color(color));
+                ui.label(RichText::new(group).font(theme::title(16.0)).color(color));
             } else {
                 let title = match scope.kind {
                     Some(ObjectKind::Table) => tr("Tables"),
                     Some(ObjectKind::View) => tr("Views"),
                     None => tr("Objects"),
                 };
-                ui.label(RichText::new(title).font(theme::bold(16.0)));
+                ui.label(RichText::new(title).font(theme::title(16.0)));
             }
             ui.label(
                 RichText::new(match &scope.schema {
@@ -1267,7 +1267,7 @@ impl ObjectBrowser {
                 } else {
                     tr("Functions")
                 })
-                .font(theme::bold(16.0)),
+                .font(theme::title(16.0)),
             );
             ui.label(
                 RichText::new(format!(
