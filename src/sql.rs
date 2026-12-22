@@ -2171,14 +2171,15 @@ struct Palette {
 }
 
 impl Palette {
+    // Islands "Dark" scheme (DataGrip 2026)
     const DARK: Palette = Palette {
         text: Color32::from_rgb(0xBC, 0xBE, 0xC4),
-        keyword: Color32::from_rgb(0xC8, 0x8C, 0xDC),
+        keyword: Color32::from_rgb(0xCF, 0x8E, 0x6D),
         string: Color32::from_rgb(0x6A, 0xAB, 0x73),
-        number: Color32::from_rgb(0x63, 0xAA, 0xFA),
-        comment: Color32::from_rgb(0x80, 0x80, 0x80),
+        number: Color32::from_rgb(0x2A, 0xAC, 0xB8),
+        comment: Color32::from_rgb(0x7A, 0x7E, 0x85),
         ident: Color32::from_rgb(0xC7, 0x7D, 0xBB),
-        function: Color32::from_rgb(0x2B, 0xA2, 0xFF),
+        function: Color32::from_rgb(0x56, 0xA8, 0xF5),
     };
     // IntelliJ Light
     const LIGHT: Palette = Palette {
