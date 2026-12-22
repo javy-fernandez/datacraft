@@ -5,6 +5,7 @@ use crate::db::Driver;
 use egui::Color32;
 use egui::text::{LayoutJob, TextFormat};
 
+pub mod error_position;
 mod guard;
 pub mod navigation;
 pub use guard::{Danger, Dangerous, dangerous_statements};

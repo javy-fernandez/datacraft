@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::db::ResultSet;
-use crate::worker::StatementExecution;
+use crate::worker::{StatementError, StatementExecution};
 use std::ops::Range;
 use std::time::Duration;
 
@@ -32,6 +32,52 @@ struct Timing {
     complete_statement: bool,
 }
 
+/// Why the last run stopped, at the text the error is about.
+#[derive(Clone, Debug)]
+pub(super) struct Failure {
+    /// Character offsets, like the editor cursor.
+    pub range: Range<usize>,
+    /// An edit here may well be the fix: the error goes until the next run.
+    statement: Range<usize>,
+    pub message: String,
+    /// Underlined; otherwise only the line is marked.
+    pub exact: bool,
+    /// Not yet scrolled into view.
+    reveal: bool,
+}
+
+impl Failure {
+    fn of(unit: &Unit, driver: Driver, error: &StatementError) -> Option<Self> {
+        let place = sql::error_position::locate(driver, &unit.sql, &error.message, error.at)?;
+        // Which statement of a batch it was is not known without a place.
+        if !place.exact && unit.members.len() > 1 && error.at.is_none() {
+            return None;
+        }
+        let characters = |bytes: Range<usize>| unit.sql[bytes].chars().count();
+        let start = unit.range.start + characters(0..place.range.start);
+        let range = start..start + characters(place.range);
+        let statement = (unit.members.iter())
+            .map(|(_, member)| member)
+            .find(|member| member.contains(&range.start))
+            .unwrap_or(&unit.range);
+        Some(Self {
+            statement: statement.clone(),
+            range,
+            message: error.message.clone(),
+            exact: place.exact,
+            reveal: true,
+        })
+    }
+
+    /// `None` if the edit changed the statement.
+    fn after(mut self, edit: &Edit) -> Option<Self> {
+        let statement = edit.rebase(&self.statement)?;
+        self.range = edit.rebase(&self.range)?;
+        self.statement = statement;
+        Some(self)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     prepared: Option<Plan>,
@@ -40,6 +86,7 @@ pub(super) struct State {
     source: Option<Source>,
     driver: Option<Driver>,
     timings: Vec<Timing>,
+    failure: Option<Failure>,
     revision: Option<u64>,
     #[cfg(test)]
     text_syncs: usize,
@@ -120,6 +167,7 @@ impl State {
             .is_some_and(|(c, d)| *c == conn && d == db)
         {
             self.timings.clear();
+            self.failure = None;
             self.source = Some((conn, db.clone()));
         }
     }
@@ -146,9 +194,10 @@ impl State {
             self.text_syncs += 1;
         }
         self.sync_source(conn, db);
-        if !self.timings.is_empty()
+        if (!self.timings.is_empty() || self.failure.is_some())
             && let Some(edit) = Edit::between(&self.previous, text)
         {
+            self.failure = self.failure.take().and_then(|f| f.after(&edit));
             let valid = timing_ranges(text, self.driver.unwrap_or(Driver::Postgres));
             self.timings.retain_mut(|t| {
                 if let Some(range) = edit
@@ -226,6 +275,7 @@ impl State {
         statements: &[String],
     ) {
         self.sync(text, conn, db);
+        self.failure = None;
         self.in_flight = self.prepared.take().filter(|p| {
             p.source == (conn, db.clone())
                 && p.text == text
@@ -263,6 +313,15 @@ impl State {
         let valid = edit.as_ref().map(|_| timing_ranges(text, plan.driver));
         let mut timings = Vec::new();
         for (unit, execution) in plan.units.iter().zip(executions) {
+            if unit.sql == execution.statement
+                && let Some(error) = &execution.error
+            {
+                let failure = Failure::of(unit, plan.driver, error);
+                self.failure = match &edit {
+                    Some(edit) => failure.and_then(|f| f.after(edit)),
+                    None => failure,
+                };
+            }
             if unit.sql != execution.statement || execution.failed {
                 continue;
             }
@@ -319,6 +378,78 @@ impl State {
             .retain(|t| !replaced.contains(&(t.range.start, t.range.end)));
         self.timings.extend(timings);
         self.timings.sort_by_key(|t| t.range.start);
+    }
+
+    pub(super) fn failure(&self) -> Option<&Failure> {
+        self.failure.as_ref()
+    }
+
+    /// Underlines the error; its message shows under the pointer, which is reported.
+    pub(super) fn show_failure(
+        &mut self,
+        ui: &mut Ui,
+        galley: &egui::Galley,
+        origin: egui::Pos2,
+        font_size: f32,
+        color: egui::Color32,
+    ) -> bool {
+        let Some(failure) = &mut self.failure else {
+            return false;
+        };
+        let mut pointed = false;
+        let mut character = 0;
+        let mut first = None;
+        for row in &galley.rows {
+            let start = character;
+            let length = row.char_count_excluding_newline().0;
+            character += row.char_count_including_newline().0;
+            let from = failure.range.start.max(start);
+            let to = failure.range.end.min(start + length);
+            if from >= to {
+                if start > failure.range.end {
+                    break;
+                }
+                continue;
+            }
+            let x = |character: usize| {
+                let column = egui::text::CharIndex(character - start);
+                origin.x + row.pos.x + row.x_offset(column)
+            };
+            let middle = origin.y + row.rect().center().y;
+            let rect = Rect::from_x_y_ranges(
+                x(from)..=x(to),
+                origin.y + row.min_y()..=origin.y + row.max_y(),
+            );
+            first.get_or_insert(rect);
+            if !failure.exact || !ui.is_rect_visible(rect) {
+                continue;
+            }
+            // A wave right under the letters.
+            let y = (middle + font_size * 0.62).round() + 0.5;
+            let mut points = vec![pos2(rect.left(), y)];
+            while let Some(last) = points.last().filter(|p| p.x < rect.right()) {
+                let up = points.len() % 2 == 1;
+                let next = pos2(last.x + 2.0, if up { y - 2.0 } else { y });
+                points.push(next);
+            }
+            ui.painter()
+                .add(egui::Shape::line(points, Stroke::new(1.0, color)));
+            let id = ui.id().with(("execution_error", start));
+            let response = ui.interact(rect, id, Sense::hover());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &failure.message)
+            });
+            pointed |= response.hovered();
+            response
+                .on_hover_cursor(egui::CursorIcon::Text)
+                .on_hover_text(&failure.message);
+        }
+        if std::mem::take(&mut failure.reveal)
+            && let Some(rect) = first
+        {
+            ui.scroll_to_rect(rect.expand2(vec2(40.0, 2.0 * rect.height())), None);
+        }
+        pointed
     }
 
     pub(super) fn show(
@@ -415,6 +546,7 @@ impl Console {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::kittest::Queryable as _;
 
     fn harness(text: &str) -> egui_kittest::Harness<'static, Console> {
         let mut first = true;
@@ -500,6 +632,7 @@ mod tests {
                 results: i..i + 1,
                 elapsed: Duration::from_millis(ms + i as u64),
                 failed: false,
+                error: None,
             })
             .collect()
     }
@@ -724,6 +857,7 @@ mod tests {
                 results: 0..2,
                 elapsed: Duration::from_millis(5),
                 failed: false,
+                error: None,
             };
             c.execution_finished(&results, &[execution]);
             if driver == Driver::Sqlite {
@@ -746,5 +880,161 @@ mod tests {
                 assert_eq!(c.execution.timings[0].elapsed, Duration::from_millis(5));
             }
         }
+    }
+
+    /// Runs the whole text and has the database refuse the last statement.
+    fn fail(c: &mut Console, driver: Driver, message: &str) {
+        let statements = c.prepare_run(driver, true);
+        c.execution_started(&statements);
+        let mut executions = completion(&statements, 5);
+        let last = executions.last_mut().unwrap();
+        last.failed = true;
+        last.error = Some(StatementError {
+            message: message.into(),
+            at: None,
+        });
+        c.execution_finished(&[], &executions);
+    }
+
+    fn marked(c: &Console) -> Option<String> {
+        let range = c.execution.failure()?.range.clone();
+        Some(c.text.chars().skip(range.start).take(range.len()).collect())
+    }
+
+    #[test]
+    fn the_error_is_marked_until_its_statement_changes() {
+        let text = "SELECT 'ță';\nSELECT nme FROM users";
+        let message = "Unknown column 'nme' in 'field list'";
+        let mut h = harness(text);
+        fail(h.state_mut(), Driver::Postgres, message);
+        h.run_steps(3);
+        assert_eq!(marked(h.state()).as_deref(), Some("nme"));
+        let mark = h.get_by_label(message).rect();
+        assert!(mark.width() > 10.0 && mark.width() < 60.0, "{mark:?}");
+
+        // Edits elsewhere only move it.
+        h.state_mut().text.insert_str(0, "-- ș\n");
+        h.run_steps(2);
+        assert_eq!(marked(h.state()).as_deref(), Some("nme"));
+
+        h.state_mut().text = h.state().text.replace("nme", "name");
+        h.run_steps(2);
+        assert_eq!(marked(h.state()), None);
+        assert!(h.query_by_label(message).is_none());
+    }
+
+    #[test]
+    fn running_again_and_changing_the_database_remove_the_error() {
+        let message = "Table 'shop.usrs' doesn't exist";
+        let mut c = Console::new(1, "test".into(), "SELECT 1 FROM usrs".into(), None);
+        fail(&mut c, Driver::MariaDb, message);
+        assert_eq!(marked(&c).as_deref(), Some("usrs"));
+        let statements = c.prepare_run(Driver::MariaDb, true);
+        c.execution_started(&statements);
+        assert_eq!(marked(&c), None);
+
+        fail(&mut c, Driver::MariaDb, message);
+        c.db = Some("other".into());
+        let revision = c.execution.revision.unwrap_or_default();
+        (c.execution).sync_revision(&c.text, c.conn, &c.db, revision + 1);
+        assert_eq!(marked(&c), None);
+    }
+
+    #[test]
+    fn an_error_about_data_marks_the_line_and_shows_from_the_gutter() {
+        let message = "Duplicate entry '7' for key 'PRIMARY'";
+        let mut h = harness("SELECT 1;\nINSERT INTO users VALUES (7)");
+        fail(h.state_mut(), Driver::MariaDb, message);
+        h.run_steps(3);
+        let failure = h.state().execution.failure().unwrap();
+        assert!(!failure.exact);
+        assert_eq!(marked(h.state()).as_deref(), Some("INSERT"));
+        // The text itself is not underlined.
+        assert!(h.query_by_label(message).is_none());
+    }
+
+    #[test]
+    fn next_issue_goes_to_the_error() {
+        let mut c = Console::new(1, "test".into(), "SELECT nme FROM users".into(), None);
+        fail(
+            &mut c,
+            Driver::MariaDb,
+            "Unknown column 'nme' in 'field list'",
+        );
+        let mut actions = Vec::new();
+        c.cursor = Some((0, 0));
+        c.navigation_command(
+            &egui::Context::default(),
+            Driver::MariaDb,
+            super::super::navigation::Command::NextIssue,
+            &mut actions,
+        );
+        assert_eq!(c.scroll_to, Some(7));
+    }
+
+    /// What real servers say, through the worker's own session (`cargo test -- --ignored`).
+    fn live(driver: Driver, prefix: &str, cases: &[(&str, &str)]) {
+        let env = |key: &str| std::env::var(format!("{prefix}_{key}")).unwrap_or_default();
+        let mut cfg = crate::db::ConnectionConfig::new(1, driver);
+        cfg.host = env("HOST");
+        cfg.port = env("PORT").parse().unwrap();
+        cfg.user = env("USER");
+        cfg.password = env("PASSWORD");
+        cfg.database = env("DB");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let mut s = crate::db::Session::connect(&cfg).await.unwrap();
+            let table = "CREATE TEMPORARY TABLE people (id int PRIMARY KEY, name varchar(9))";
+            s.execute(table, 1).await.unwrap();
+            for (statement, expected) in cases {
+                let error = s.execute(statement, 1).await.unwrap_err();
+                let at = (error.downcast_ref::<crate::db::SqlError>()).map(|e| e.at);
+                let message = error.to_string();
+                let place = sql::error_position::locate(driver, statement, &message, at).unwrap();
+                eprintln!("{message}");
+                assert_eq!(&statement[place.range], *expected, "{message}");
+                assert_eq!(place.exact, *expected != "INSERT", "{message}");
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "Requires MySQL / MariaDB: DATACRAFT_MY_HOST, _PORT, _USER, _PASSWORD, _DB"]
+    fn live_mysql_errors_are_located() {
+        live(
+            Driver::MariaDb,
+            "DATACRAFT_MY",
+            &[
+                ("SELECT 'ță'\n FORM people", "people"),
+                ("SELECT * FROM", "FROM"),
+                ("SELECT id, nme FROM people", "nme"),
+                ("SELECT 1 nme FROM people p\nWHERE p.nme = 1", "p.nme"),
+                ("SELECT * FROM people JOIN persons USING (id)", "persons"),
+                (
+                    "INSERT INTO people (id, name) VALUES (1, 'much too long')",
+                    "name",
+                ),
+                ("SELECT nofunc(id) FROM people", "nofunc"),
+                ("INSERT INTO people VALUES (1, 'a'), (1, 'b')", "INSERT"),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "Requires PostgreSQL: DATACRAFT_PG_HOST, _PORT, _USER, _PASSWORD, _DB"]
+    fn live_postgres_errors_are_located() {
+        live(
+            Driver::Postgres,
+            "DATACRAFT_PG",
+            &[
+                ("SELECT 'ță', *\n FORM people", "FORM"),
+                ("SELECT * FROM", "FROM"),
+                ("SELECT 'ță', nme FROM people", "nme"),
+                ("SELECT 1 FROM people p WHERE p.nme = 1", "p.nme"),
+                ("SELECT * FROM persons", "persons"),
+                ("SELECT nofunc(id) FROM people", "nofunc"),
+                ("INSERT INTO people VALUES (1, 'a'), (1, 'b')", "INSERT"),
+            ],
+        );
     }
 }

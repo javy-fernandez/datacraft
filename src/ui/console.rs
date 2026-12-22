@@ -3325,6 +3325,7 @@ impl Console {
                         let bookmark_lines = self.navigation.bookmark_lines();
                         let problem_lines = &index.problem_lines;
                         let statement_lines = &index.statement_lines;
+                        let failure = self.execution.failure().map(|f| (index.line_column(f.range.start).0, f));
 
                         let mut line = 1;
                         let mut start_of_line = true;
@@ -3377,12 +3378,19 @@ impl Console {
                                 if bookmark_lines.contains(&line) {
                                     ui.painter().text(pos2(gutter_rect.left() + 24.0, y + text_shift), egui::Align2::LEFT_TOP, "◆", font.clone(), pal.accent);
                                 }
-                                if let Some(&problem_index) = problem_lines.get(&line).filter(|_| !read_only) {
-                                    let problem = &index.issues[problem_index];
+                                // What the server said comes before what is known without it.
+                                let problem = match &failure {
+                                    Some((at, failure)) if *at == line => Some((failure.message.as_str(), true, failure.range.start)),
+                                    _ => problem_lines.get(&line).filter(|_| !read_only).map(|&i| {
+                                        let problem = &index.issues[i];
+                                        (tr(problem.message), problem.error, problem.position)
+                                    }),
+                                };
+                                if let Some((message, error, position)) = problem {
                                     let r = Rect::from_min_size(pos2(gutter_rect.right() - 3.0, y), vec2(4.0, row.height()));
-                                    ui.painter().rect_filled(r, 0.0, if problem.error { pal.error } else { pal.accent });
-                                    let marker=ui.interact(r.expand(3.0), editor_id.with(("problem", line)), Sense::click()).on_hover_text(tr(problem.message));
-                                    if marker.clicked(){issue_jump=Some(problem.position);}
+                                    ui.painter().rect_filled(r, 0.0, if error { pal.error } else { pal.accent });
+                                    let marker=ui.interact(r.expand(3.0), editor_id.with(("problem", line)), Sense::click()).on_hover_text(message);
+                                    if marker.clicked(){issue_jump=Some(position);}
                                     marker.context_menu(|ui|{ crate::ui::theme::menu(ui);
                                         ui.radio_value(&mut self.navigation.saved.highest_priority,false,tr("All problems"));
                                         ui.radio_value(&mut self.navigation.saved.highest_priority,true,tr("Problems with highest priority"));
@@ -3396,6 +3404,7 @@ impl Console {
                         let scope_painter = ui.painter().with_clip_rect(scope_clip);
                         if !read_only { scope_painter.extend(self.navigation.outlines(&output.galley, output.galley_pos, pal.execution_scope_border, scope_clip)); }
                         self.execution.show(ui,&output.galley,output.galley_pos,font_size,pal.text_muted);
+                        let on_failure = self.execution.show_failure(ui, &output.galley, output.galley_pos, font_size, pal.error);
 
                         if let Some(range) = output.cursor_range {
                             let r = range.as_sorted_char_range();
@@ -3421,7 +3430,7 @@ impl Console {
                             let r = output.galley.pos_from_cursor(CCursor::new(c)).translate(output.galley_pos.to_vec2());
                             ui.scroll_to_rect(r.expand2(vec2(40.0, row_h)), Some(egui::Align::Center));
                         }
-                        if self.navigation.saved.hover && !driver.is_nosql() {
+                        if self.navigation.saved.hover && !driver.is_nosql() && !on_failure {
                             hovered = Some(HoverText {
                                 word: (output.response.hovered())
                                     .then(|| ui.input(|i| i.pointer.hover_pos()))

@@ -293,6 +293,24 @@ pub struct StatementExecution {
     pub results: std::ops::Range<usize>,
     pub elapsed: std::time::Duration,
     pub failed: bool,
+    /// What the server said; `None` if the user cancelled it.
+    pub error: Option<StatementError>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StatementError {
+    pub message: String,
+    pub at: Option<crate::sql::error_position::At>,
+}
+
+impl StatementError {
+    fn of<T>(result: &anyhow::Result<T>, cancelled: bool) -> Option<Self> {
+        let error = result.as_ref().err().filter(|_| !cancelled)?;
+        Some(Self {
+            message: format!("{error:#}"),
+            at: (error.downcast_ref::<crate::db::SqlError>()).map(|e| e.at),
+        })
+    }
 }
 
 pub enum Response {
@@ -2449,6 +2467,10 @@ async fn handle(req: Request, epoch: u64, state: &State) -> Vec<Response> {
                         results: results.len()..end,
                         elapsed: began.elapsed(),
                         failed: result.is_err(),
+                        error: StatementError::of(
+                            &result,
+                            abandoned || running.cancelled.load(SeqCst),
+                        ),
                     });
                     match result {
                         Ok(rs) => results.extend(rs),
@@ -2612,6 +2634,7 @@ async fn execute_manual(
                 results: results.len()..end,
                 elapsed: began.elapsed(),
                 failed: result.is_err(),
+                error: StatementError::of(&result, abandoned || running.cancelled.load(SeqCst)),
             });
         }
         let failed = match result {
@@ -4161,6 +4184,9 @@ mod tests {
                 vec![0..2, 2..3, 3..3]
             );
             assert!(!executions[0].failed && !executions[1].failed && executions[2].failed);
+            assert!(executions[0].error.is_none());
+            let failure = executions[2].error.as_ref().unwrap();
+            assert_eq!(Some(&failure.message), error.as_ref());
             assert!(executions.iter().all(|e| !e.elapsed.is_zero()));
             assert!(executions.iter().map(|e| e.elapsed).sum::<Duration>() <= elapsed);
             assert!(
