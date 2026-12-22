@@ -5,6 +5,7 @@ mod config;
 mod dashboard;
 mod db;
 mod edit;
+mod git;
 mod i18n;
 mod instance;
 mod native_menu;

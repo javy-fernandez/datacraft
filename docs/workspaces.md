@@ -30,6 +30,20 @@ where they are, and the same folder can be in several workspaces.
 - An open file that another program changes is loaded again. If it was changed in both places,
   DataCraft asks which one to keep and writes nothing until then.
 
+### Git
+
+When a folder of the workspace is in a Git repository, the title bar has its branch, with the
+commits to push (↑) and to pull (↓), as of the last fetch. A click lists the changed files, and a
+click on a `.sql` file opens it. With several repositories, it is the one of the file in the tab
+in use.
+
+In **Files**, the names have the colors of JetBrains' IDEs: blue for modified, green for added,
+orange for those not in Git, red for a merge conflict. A closed folder is blue if something in it
+changed.
+
+DataCraft asks the `git` installed on the computer, every few seconds while its window is in use.
+It only reads: nothing is fetched, committed or changed. Without `git`, none of this is shown.
+
 ## Opening a folder
 
 **Open Folder…**, in the workspace menu, or from the command line:

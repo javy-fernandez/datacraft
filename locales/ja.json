@@ -2163,6 +2163,15 @@
     "{path} will be created": "{path} が作成されます",
     "{path} exists and will be used": "{path} は既に存在するため、そのまま使用されます",
     "“{name}” already has this folder": "「{name}」が既にこのフォルダーを使用しています",
-    "{path} is not a full path to a folder": "{path} はフォルダーの完全なパスではありません"
+    "{path} is not a full path to a folder": "{path} はフォルダーの完全なパスではありません",
+    "Added": "追加",
+    "Deleted": "削除",
+    "Merge conflict": "マージの競合",
+    "Not in Git": "Git に未登録",
+    "Git branch": "Git ブランチ",
+    "Git: a commit, not a branch": "Git: ブランチではなくコミット",
+    "Changed files": "変更されたファイル",
+    "Commits to push: {count}": "プッシュ待ちのコミット: {count}",
+    "Commits to pull: {count}": "プル待ちのコミット: {count}"
   }
 }

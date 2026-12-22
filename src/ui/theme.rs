@@ -230,6 +230,20 @@ pub const DARK: Palette = Palette {
 pub const CONTROL_H: f32 = 26.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 
+impl Palette {
+    /// The color of a file's name for Git, as in JetBrains' IDEs.
+    pub fn change(&self, change: crate::git::Change) -> Color32 {
+        use crate::git::Change;
+        match change {
+            Change::Modified => self.db_icon,
+            Change::Added => self.ok,
+            Change::Untracked => self.routine_icon,
+            Change::Deleted => self.muted,
+            Change::Conflict => self.error,
+        }
+    }
+}
+
 /// The built-in Islands colors.
 pub fn islands(dark: bool) -> Palette {
     if dark { DARK } else { LIGHT }

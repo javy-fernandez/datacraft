@@ -2163,6 +2163,15 @@
     "{path} will be created": "{path} será criada",
     "{path} exists and will be used": "{path} já existe e será usada",
     "“{name}” already has this folder": "“{name}” já tem esta pasta",
-    "{path} is not a full path to a folder": "{path} não é um caminho completo para uma pasta"
+    "{path} is not a full path to a folder": "{path} não é um caminho completo para uma pasta",
+    "Added": "Adicionado",
+    "Deleted": "Excluído",
+    "Merge conflict": "Conflito de mesclagem",
+    "Not in Git": "Fora do Git",
+    "Git branch": "Branch do Git",
+    "Git: a commit, not a branch": "Git: um commit, não um branch",
+    "Changed files": "Arquivos alterados",
+    "Commits to push: {count}": "Commits a enviar: {count}",
+    "Commits to pull: {count}": "Commits a receber: {count}"
   }
 }

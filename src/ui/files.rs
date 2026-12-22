@@ -1,6 +1,7 @@
 //! "Files" panel: the folders of the workspace, as a tree. They are read in the background, for
 //! a slow disk or network not to stop the window.
 
+use crate::git::Change;
 use crate::i18n::tr;
 use crate::ui::icons::{self, Ico};
 use crate::ui::theme::{self, pal};
@@ -50,6 +51,8 @@ type Read = HashMap<PathBuf, Option<Vec<Entry>>>;
 pub struct Files {
     /// Files that are not `.sql` are shown too.
     pub all: bool,
+    /// What Git says of the folders, for the colors of the names.
+    pub repos: Vec<crate::git::Repo>,
     read: Read,
     expanded: HashSet<PathBuf>,
     /// Folders of the workspace already seen: they start open.
@@ -374,12 +377,16 @@ impl Files {
         let mark = Rect::from_min_size(pos2(x + 20.0, y - 8.0), Vec2::splat(16.0));
         icons::paint(&painter, mark, icon, p.icon, &p, true);
         let font = FontId::proportional(theme::ui_px(13.0));
+        let repo = (self.repos.iter()).find(|r| entry.path.starts_with(&r.root));
+        let change = repo.and_then(|r| r.change(&entry.path));
+        // An open folder shows which of its files changed.
+        let change = change.filter(|c| !open || *c != Change::Modified);
         let name = painter.text(
             pos2(mark.right() + 6.0, y),
             egui::Align2::LEFT_CENTER,
             &entry.name,
             font,
-            p.text,
+            change.map_or(p.text, |c| p.change(c)),
         );
         let missing = matches!(self.read.get(&entry.path), Some(None));
         if root || missing {

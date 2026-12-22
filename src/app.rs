@@ -71,6 +71,7 @@ mod dashboards;
 mod ddl_tab;
 mod files;
 mod fk_nav;
+mod git;
 mod hover;
 mod navigation;
 mod routines;
@@ -512,6 +513,7 @@ pub struct DataCraftApp {
     demo_window: Option<egui::Vec2>,
     /// Language chosen by the user (`None` = follow the system).
     lang: Option<Lang>,
+    git: git::State,
     main_menu: MainMenu,
     projects_folder: Option<String>,
     /// Low-power rendering for software adapters and Remote Desktop.
@@ -804,6 +806,7 @@ impl DataCraftApp {
             demo_explorer_w: None,
             demo_window: None,
             lang: settings.lang,
+            git: Default::default(),
             main_menu: settings.main_menu,
             projects_folder: settings.projects_folder,
             perf: crate::ui::performance::Performance::new(
@@ -5231,6 +5234,7 @@ impl DataCraftApp {
 
                     if self.workspaces.kept() {
                         self.workspace_button(ui);
+                        self.branch_button(ui);
                     }
 
                     // Active tab's connection selector.
@@ -7672,6 +7676,7 @@ impl eframe::App for DataCraftApp {
         self.check_open_files(ctx);
         self.run_hidden(ctx);
         self.share();
+        self.poll_git(ctx);
         self.handle_responses();
         self.autosave_consoles(Some(ctx), false);
         self.guard_quit(ctx);
@@ -7928,6 +7933,7 @@ mod tests {
             demo_explorer_w: None,
             demo_window: None,
             lang: None,
+            git: Default::default(),
             main_menu: Default::default(),
             projects_folder: None,
             perf: crate::ui::performance::Performance::new(None, Default::default(), false),

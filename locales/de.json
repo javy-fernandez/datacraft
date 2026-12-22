@@ -2163,6 +2163,15 @@
     "{path} will be created": "{path} wird erstellt",
     "{path} exists and will be used": "{path} ist vorhanden und wird verwendet",
     "“{name}” already has this folder": "„{name}“ verwendet diesen Ordner bereits",
-    "{path} is not a full path to a folder": "{path} ist kein vollständiger Ordnerpfad"
+    "{path} is not a full path to a folder": "{path} ist kein vollständiger Ordnerpfad",
+    "Added": "Hinzugefügt",
+    "Deleted": "Gelöscht",
+    "Merge conflict": "Merge-Konflikt",
+    "Not in Git": "Nicht in Git",
+    "Git branch": "Git-Branch",
+    "Git: a commit, not a branch": "Git: ein Commit, kein Branch",
+    "Changed files": "Geänderte Dateien",
+    "Commits to push: {count}": "Zu pushende Commits: {count}",
+    "Commits to pull: {count}": "Zu pullende Commits: {count}"
   }
 }

@@ -2163,6 +2163,15 @@
     "{path} will be created": "将创建 {path}",
     "{path} exists and will be used": "{path} 已存在，将直接使用",
     "“{name}” already has this folder": "“{name}”已使用此文件夹",
-    "{path} is not a full path to a folder": "{path} 不是文件夹的完整路径"
+    "{path} is not a full path to a folder": "{path} 不是文件夹的完整路径",
+    "Added": "已添加",
+    "Deleted": "已删除",
+    "Merge conflict": "合并冲突",
+    "Not in Git": "未纳入 Git",
+    "Git branch": "Git 分支",
+    "Git: a commit, not a branch": "Git：处于提交，而非分支",
+    "Changed files": "已更改的文件",
+    "Commits to push: {count}": "待推送的提交：{count}",
+    "Commits to pull: {count}": "待拉取的提交：{count}"
   }
 }
