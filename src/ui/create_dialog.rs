@@ -865,6 +865,7 @@ pub(crate) fn searchable_combo(
     options: &[String],
     empty: &str,
 ) {
+    const LIST: f32 = 280.0;
     let filter_id = egui::Id::new((id, "filter"));
     let shown = if value.is_empty() {
         empty.to_string()
@@ -874,7 +875,8 @@ pub(crate) fn searchable_combo(
     egui::ComboBox::from_id_salt(id)
         .selected_text(shown)
         .width(260.0)
-        .height(320.0)
+        // The list scrolls by itself: the filter stays in sight.
+        .height(LIST + 60.0)
         // Clicking the filter box must not close the menu (#87); picking an option does.
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
@@ -885,21 +887,32 @@ pub(crate) fn searchable_combo(
                     .desired_width(240.0),
             );
             ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
-            if ui.selectable_label(value.is_empty(), empty).clicked() {
-                value.clear();
-                ui.close();
-            }
             let f = filter.to_lowercase();
-            for o in options
-                .iter()
+            let found: Vec<&String> = (options.iter())
                 .filter(|o| f.is_empty() || o.to_lowercase().contains(&f))
                 .take(500)
-            {
-                if ui.selectable_label(value == o, o).clicked() {
-                    value.clone_from(o);
-                    ui.close();
-                }
-            }
+                .collect();
+            // The same height whatever the filter leaves: the menu can't grow again after
+            // it shrinks.
+            let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+            let height = ((options.len() + 1) as f32 * row).min(LIST);
+            ui.visuals_mut().selection.stroke.color = theme::pal(ui).text;
+            egui::ScrollArea::vertical()
+                .min_scrolled_height(height)
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if ui.selectable_label(value.is_empty(), empty).clicked() {
+                        value.clear();
+                        ui.close();
+                    }
+                    for o in found {
+                        if ui.selectable_label(value == o, o).clicked() {
+                            value.clone_from(o);
+                            ui.close();
+                        }
+                    }
+                });
         });
 }
 
@@ -1039,6 +1052,47 @@ mod tests {
         h.run();
         assert_eq!(h.state(), "utf8mb4");
         assert!(h.query_by_role(Role::TextInput).is_none(), "menu closed");
+    }
+
+    #[test]
+    fn searchable_combo_keeps_its_height_when_filtered() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        type State = (String, Vec<String>);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 700.0))
+            .build_ui_state(
+                |ui, (value, options): &mut State| {
+                    searchable_combo(ui, "font", value, options, "Default");
+                },
+                (String::new(), vec!["Font 0".to_string()]),
+            );
+        // Whether the list reaches 250 points under the filter.
+        let tall = |h: &egui_kittest::Harness<'static, State>| {
+            let filter = h.get_by_role(Role::TextInput).rect();
+            let below = filter.center_bottom() + vec2(0.0, 250.0);
+            (h.ctx.layer_id_at(below)).is_some_and(|l| l.order != egui::Order::Background)
+        };
+        h.run_steps(3);
+        h.get_by_role(Role::ComboBox).click();
+        h.run_steps(5);
+        assert!(!tall(&h), "two options");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(5);
+        // The installed fonts arrive later.
+        h.state_mut().1 = (0..60).map(|i| format!("Font {i}")).collect();
+        h.get_by_role(Role::ComboBox).click();
+        h.run_steps(5);
+        assert!(tall(&h));
+        h.get_by_role(Role::TextInput).click();
+        h.run_steps(3);
+        h.get_by_role(Role::TextInput).type_text("59");
+        h.run_steps(5);
+        assert!(tall(&h) && h.query_by_label("Font 1").is_none());
+        h.key_press(egui::Key::Backspace);
+        h.key_press(egui::Key::Backspace);
+        h.run_steps(5);
+        assert!(tall(&h) && h.query_by_label("Font 1").is_some());
     }
 
     /// Writes previews of "New Database" to target/dialog-snapshots.
