@@ -75,10 +75,24 @@ pub fn is_sql(path: &Path) -> bool {
 
 /// The icon of a file, by its type.
 pub fn icon(path: &Path) -> Ico {
-    if is_sql(path) {
-        Ico::Console
-    } else {
-        Ico::Document
+    let ending = path.extension().unwrap_or_default();
+    match &*ending.to_string_lossy().to_lowercase() {
+        "sql" => Ico::Console,
+        "csv" | "tsv" | "xls" | "xlsx" | "ods" | "parquet" => Ico::TableFile,
+        "md" | "txt" | "log" | "rst" | "adoc" | "pdf" | "doc" | "docx" | "odt" => Ico::TextFile,
+        "json" | "jsonl" | "ndjson" | "geojson" | "xml" => Ico::DataFile,
+        "yml" | "yaml" | "toml" | "ini" | "conf" | "cfg" | "env" | "properties" | "lock" => {
+            Ico::SettingsFile
+        }
+        "php" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "vue" | "py" | "rb" | "rs" | "go"
+        | "java" | "kt" | "cs" | "c" | "h" | "cpp" | "hpp" | "swift" | "sh" | "bash" | "ps1"
+        | "bat" | "cmd" | "html" | "htm" | "css" | "scss" | "sass" | "less" | "twig" => {
+            Ico::CodeFile
+        }
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "ico" | "bmp" => Ico::ImageFile,
+        "zip" | "gz" | "tgz" | "tar" | "7z" | "rar" | "bz2" | "xz" | "zst" => Ico::ArchiveFile,
+        "db" | "sqlite" | "sqlite3" | "db3" | "duckdb" | "fdb" | "mdb" | "accdb" => Ico::Database,
+        _ => Ico::Document,
     }
 }
 
@@ -536,6 +550,14 @@ mod tests {
             ]
         );
         assert_eq!(read_folder(&dir.join("gone")), None);
+        for (name, expected) in [
+            ("Y.SQL", Ico::Console),
+            ("dump.sql.gz", Ico::ArchiveFile),
+            ("a.JSON", Ico::DataFile),
+            ("Makefile", Ico::Document),
+        ] {
+            assert!(icon(Path::new(name)) == expected, "{name}");
+        }
 
         let mut files = Files::default();
         files.reveal(std::slice::from_ref(&dir), &dir.join("A/deep/one.sql"));
