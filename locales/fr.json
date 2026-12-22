@@ -2130,6 +2130,9 @@
     "Move “{name}” to the trash? Its open tabs are closed.": "Mettre « {name} » à la corbeille ? Ses onglets ouverts seront fermés.",
     "This name cannot be used for a file": "Ce nom ne peut pas être utilisé pour un fichier",
     "There is already a file with this name": "Il existe déjà un fichier portant ce nom",
-    "A tab of this file is still running or has an open transaction": "Un onglet de ce fichier est encore en cours d'exécution ou a une transaction ouverte"
+    "A tab of this file is still running or has an open transaction": "Un onglet de ce fichier est encore en cours d'exécution ou a une transaction ouverte",
+    "Hide the list of consoles": "Masquer la liste des consoles",
+    "Show the list of consoles": "Afficher la liste des consoles",
+    "open transaction": "transaction ouverte"
   }
 }

@@ -76,6 +76,7 @@ mod routines;
 mod safety;
 mod schema_compare;
 mod search_everywhere;
+mod services;
 mod session_monitor;
 mod settings;
 mod tab_order;
@@ -450,6 +451,7 @@ pub struct DataCraftApp {
     native_menu: Option<crate::native_menu::NativeMenu>,
     show_explorer: bool,
     show_results: bool,
+    services: services::Services,
     show_files: bool,
     files: files::State,
     /// Hears the other starts of DataCraft.
@@ -707,6 +709,10 @@ impl DataCraftApp {
             native_menu: None,
             show_explorer: settings.show_explorer,
             show_results: settings.show_results,
+            services: services::Services {
+                tree: settings.show_console_list,
+                ..Default::default()
+            },
             show_files: settings.show_files,
             files: {
                 let mut files = files::State::default();
@@ -6059,7 +6065,8 @@ impl DataCraftApp {
         }
     }
 
-    fn central(&mut self, ui: &mut Ui) {
+    /// `actions`: those of the results panel, drawn before.
+    fn central(&mut self, ui: &mut Ui, mut actions: Vec<ConsoleAction>) {
         let p = palette(self.dark);
         self.sync_dashboard_focus();
         if self.dashboards.active.is_some() {
@@ -6112,48 +6119,7 @@ impl DataCraftApp {
             let db = c.db.clone();
             self.ensure_db_loaded(conn, db.as_deref());
         }
-        let is_console = self
-            .consoles
-            .get(self.active)
-            .is_some_and(|c| c.table.is_none() && c.routine.is_none() && c.ddl.is_none());
-        let mut actions = Vec::new();
         let conn_list = self.conn_list();
-
-        if is_console && self.show_results {
-            // The editor (tabs + toolbar + a few lines) always keeps its room: the results
-            // panel cannot grow past what is left, even with short windows.
-            let avail = ui.available_height();
-            let max_results = (avail - 170.0).max(avail * 0.45).max(60.0);
-            let min_results = 120.0_f32.min(max_results);
-            egui::Panel::bottom(egui::Id::new("results_island"))
-                .resizable(true)
-                .default_size(300.0_f32.min(max_results))
-                .size_range(min_results..=max_results)
-                .show_separator_line(false)
-                .frame(egui::Frame::NONE.inner_margin(Margin {
-                    top: 2 * theme::ISLAND_GAP,
-                    ..Margin::ZERO
-                }))
-                .show(ui, |ui| {
-                    theme::fixed_island(ui, &p, |ui| {
-                        let idx = self.active;
-                        let console = &self.consoles[idx];
-                        let conn = console
-                            .conn
-                            .and_then(|id| self.conns.iter().find(|c| c.cfg.id == id));
-                        let cx = ConsoleCtx {
-                            connections: &conn_list,
-                            schemas: conn.and_then(|c| c.schemas(console.db.as_deref())),
-                            driver: conn.map(|c| c.cfg.driver).unwrap_or(Driver::Postgres),
-                            dark: self.dark,
-                            font_size: self.font_size,
-                            columns: None,
-                            auto_complete: self.auto_complete,
-                        };
-                        actions.extend(self.consoles[idx].show_results(ui, &cx));
-                    });
-                });
-        }
 
         theme::island_frame(&p).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
@@ -7417,6 +7383,7 @@ fn apply_execution(
 ) {
     c.running = false;
     c.run_started = None;
+    c.last_run = Some((elapsed, error.is_some()));
     let time = now();
     for rs in &results_in {
         let message = if rs.is_command() {
@@ -7652,6 +7619,7 @@ impl eframe::App for DataCraftApp {
                 .frame(bar)
                 .show(ui, |ui| self.right_stripe(ui));
         }
+        let (actions, services_acts) = self.services_panel(ui, bar);
         if self.show_explorer {
             let mut panel = egui::Panel::left("explorer")
                 .resizable(true)
@@ -7688,8 +7656,9 @@ impl eframe::App for DataCraftApp {
                 ..Margin::ZERO
             }))
             .show(ui, |ui| {
-                ui.add_enabled_ui(!self.navigation.is_open(), |ui| self.central(ui));
+                ui.add_enabled_ui(!self.navigation.is_open(), |ui| self.central(ui, actions));
             });
+        self.services_acts(&ctx, services_acts);
         self.dialogs(&ctx);
         self.navigation_ui(&ctx);
         self.search_ui(&ctx);
@@ -7778,6 +7747,7 @@ mod tests {
             native_menu: None,
             show_explorer: true,
             show_results: true,
+            services: Default::default(),
             show_files: false,
             files: Default::default(),
             instance: None,
@@ -7968,7 +7938,7 @@ mod tests {
                     theme::install_fonts(ui.ctx());
                     return;
                 }
-                app.central(ui);
+                app.central(ui, Vec::new());
             },
             app,
         );
@@ -8475,7 +8445,7 @@ mod tests {
                         .show(ui, |ui| {
                             explorer::show(ui, &mut app.explorer, &app.conns);
                         });
-                    egui::CentralPanel::default().show(ui, |ui| app.central(ui));
+                    egui::CentralPanel::default().show(ui, |ui| app.central(ui, Vec::new()));
                 },
                 app,
             );

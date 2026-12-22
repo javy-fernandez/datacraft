@@ -2130,6 +2130,9 @@
     "Move “{name}” to the trash? Its open tabs are closed.": "¿Mover «{name}» a la papelera? Se cierran sus pestañas abiertas.",
     "This name cannot be used for a file": "Este nombre no se puede usar para un archivo",
     "There is already a file with this name": "Ya hay un archivo con este nombre",
-    "A tab of this file is still running or has an open transaction": "Una pestaña de este archivo sigue ejecutándose o tiene una transacción abierta"
+    "A tab of this file is still running or has an open transaction": "Una pestaña de este archivo sigue ejecutándose o tiene una transacción abierta",
+    "Hide the list of consoles": "Ocultar la lista de consolas",
+    "Show the list of consoles": "Mostrar la lista de consolas",
+    "open transaction": "transacción abierta"
   }
 }

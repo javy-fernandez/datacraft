@@ -135,6 +135,8 @@ pub struct Console {
     pub db: Option<String>,
     pub running: bool,
     pub run_started: Option<Instant>,
+    /// How long the last run took, and whether it failed.
+    pub last_run: Option<(std::time::Duration, bool)>,
     /// Statements to run once connected.
     pub pending: Option<Vec<String>>,
     pub last_statements: Vec<String>,
@@ -485,6 +487,7 @@ impl Console {
             db: None,
             running: false,
             run_started: None,
+            last_run: None,
             pending: None,
             last_statements: Vec::new(),
             results: Vec::new(),
@@ -1595,10 +1598,15 @@ impl Console {
         self.history.is_some()
     }
 
-    /// Content of a console's results island.
-    pub fn show_results(&mut self, ui: &mut Ui, cx: &ConsoleCtx<'_>) -> Vec<ConsoleAction> {
+    /// Content of a console's results island. `list`: the list of consoles is beside it.
+    pub fn show_results(
+        &mut self,
+        ui: &mut Ui,
+        cx: &ConsoleCtx<'_>,
+        list: &mut bool,
+    ) -> Vec<ConsoleAction> {
         let mut actions = Vec::new();
-        self.results_ui(ui, cx, &mut actions);
+        self.results_ui(ui, cx, list, &mut actions);
         actions
     }
 
@@ -2808,19 +2816,31 @@ impl Console {
         }
     }
 
-    fn results_ui(&mut self, ui: &mut Ui, cx: &ConsoleCtx<'_>, actions: &mut Vec<ConsoleAction>) {
+    fn results_ui(
+        &mut self,
+        ui: &mut Ui,
+        cx: &ConsoleCtx<'_>,
+        list: &mut bool,
+        actions: &mut Vec<ConsoleAction>,
+    ) {
         let p = pal(ui);
         // "Services" tool window header: title + (closable) result tabs.
         let busy = self.is_busy();
         let mut close = None;
         theme::clipped_row(ui, 36.0, |ui| {
-            ui.add_space(14.0);
-            ui.label(
-                RichText::new(tr("Services"))
-                    .font(theme::title(13.0))
-                    .color(p.text),
-            );
-            ui.add_space(10.0);
+            if *list {
+                ui.add_space(6.0);
+            } else {
+                ui.add_space(8.0);
+                let show = tr("Show the list of consoles");
+                *list = theme::icon_button(ui, Ico::ChevronRight, true, show).clicked();
+                ui.label(
+                    RichText::new(tr("Services"))
+                        .font(theme::title(13.0))
+                        .color(p.text),
+                );
+                ui.add_space(10.0);
+            }
             let lock = match self.result_tab {
                 ResultTab::Result(i) => self
                     .results

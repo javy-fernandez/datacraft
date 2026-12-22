@@ -2130,6 +2130,9 @@
     "Move “{name}” to the trash? Its open tabs are closed.": "将“{name}”移到回收站？其打开的标签页会关闭。",
     "This name cannot be used for a file": "此名称不能用于文件",
     "There is already a file with this name": "已存在同名文件",
-    "A tab of this file is still running or has an open transaction": "此文件的标签页仍在运行或有未结束的事务"
+    "A tab of this file is still running or has an open transaction": "此文件的标签页仍在运行或有未结束的事务",
+    "Hide the list of consoles": "隐藏控制台列表",
+    "Show the list of consoles": "显示控制台列表",
+    "open transaction": "未结束的事务"
   }
 }

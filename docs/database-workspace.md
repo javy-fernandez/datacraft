@@ -68,3 +68,15 @@ their existing engine-specific query fields. Backups are described in
 Startup opens the empty Objects workspace instead of creating or selecting a SQL
 console. Existing query and data tabs are restored and remain available; selecting
 a database in the explorer opens its objects.
+
+## Services
+
+While a console is in use, **Services** runs along the bottom of the window: the open consoles by
+connection on the left, and the results of the one in use beside them.
+
+Each console shows how long its last run took, in red if it failed, or the seconds of the run under
+way. That way a long query can be followed from another console. One with a transaction still open
+says so. A click goes to a console; its menu stops the run or closes the tab.
+
+The arrow at the top hides the list and leaves the whole width to the results. The icon in the left
+stripe hides the panel.

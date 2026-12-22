@@ -32,6 +32,8 @@ pub(super) struct Settings {
     pub auto_complete: bool,
     pub show_explorer: bool,
     pub show_results: bool,
+    /// The list of consoles beside the results.
+    pub show_console_list: bool,
     /// The Files panel, and whether it has more than `.sql` files.
     pub show_files: bool,
     pub show_all_files: bool,
@@ -85,6 +87,7 @@ impl Default for Settings {
             auto_complete: true,
             show_explorer: true,
             show_results: true,
+            show_console_list: true,
             show_files: false,
             show_all_files: false,
             zoom: 1.0,
@@ -269,6 +272,7 @@ impl DataCraftApp {
             auto_complete: self.auto_complete,
             show_explorer: self.show_explorer,
             show_results: self.show_results,
+            show_console_list: self.services.tree,
             show_files: self.show_files,
             show_all_files: self.files.panel.all,
             zoom: self.zoom,

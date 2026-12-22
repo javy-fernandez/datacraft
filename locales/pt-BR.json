@@ -2130,6 +2130,9 @@
     "Move “{name}” to the trash? Its open tabs are closed.": "Mover “{name}” para a lixeira? As abas abertas são fechadas.",
     "This name cannot be used for a file": "Este nome não pode ser usado para um arquivo",
     "There is already a file with this name": "Já existe um arquivo com este nome",
-    "A tab of this file is still running or has an open transaction": "Uma aba deste arquivo ainda está em execução ou tem uma transação aberta"
+    "A tab of this file is still running or has an open transaction": "Uma aba deste arquivo ainda está em execução ou tem uma transação aberta",
+    "Hide the list of consoles": "Ocultar a lista de consoles",
+    "Show the list of consoles": "Mostrar a lista de consoles",
+    "open transaction": "transação aberta"
   }
 }

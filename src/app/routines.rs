@@ -579,7 +579,7 @@ mod tests {
                         crate::ui::theme::apply(ui.ctx(), true);
                         return;
                     }
-                    app.central(ui);
+                    app.central(ui, Vec::new());
                 },
                 app,
             );

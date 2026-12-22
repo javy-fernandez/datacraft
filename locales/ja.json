@@ -2130,6 +2130,9 @@
     "Move “{name}” to the trash? Its open tabs are closed.": "「{name}」をゴミ箱に移動しますか？開いているタブは閉じられます。",
     "This name cannot be used for a file": "この名前はファイルに使用できません",
     "There is already a file with this name": "同じ名前のファイルが既にあります",
-    "A tab of this file is still running or has an open transaction": "このファイルのタブが実行中か、開いているトランザクションがあります"
+    "A tab of this file is still running or has an open transaction": "このファイルのタブが実行中か、開いているトランザクションがあります",
+    "Hide the list of consoles": "コンソールの一覧を隠す",
+    "Show the list of consoles": "コンソールの一覧を表示",
+    "open transaction": "開いているトランザクション"
   }
 }
