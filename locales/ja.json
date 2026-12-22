@@ -2054,6 +2054,18 @@
     "Also the most rows a query in a console returns": "コンソールのクエリが返す最大行数にもなります",
     "Restore defaults": "既定値に戻す",
     "Search settings": "設定を検索",
-    "Editor": "エディター"
+    "Editor": "エディター",
+    "Text weight": "文字の太さ",
+    "Light": "細め",
+    "Strong": "太め",
+    "Wrap long lines": "長い行を折り返す",
+    "Insert keywords in lowercase": "キーワードを小文字で挿入",
+    "Striped rows": "行を交互に色分け",
+    "Text for NULL": "NULL の表示文字",
+    "Open tables with the Information panel": "情報パネル付きでテーブルを開く",
+    "Open tables with a single click": "シングルクリックでテーブルを開く",
+    "Show the number of objects": "オブジェクト数を表示",
+    "Reopen the last tabs at startup": "起動時に前回のタブを開き直す",
+    "Consoles whose text is not saved to a file are always reopened": "ファイルに保存されていないコンソールは常に開き直されます"
   }
 }

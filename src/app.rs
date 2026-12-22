@@ -310,6 +310,17 @@ struct PersistedConsole {
     file: Option<(std::path::PathBuf, bool)>,
 }
 
+impl PersistedConsole {
+    /// Its text is nowhere else: neither saved to a file nor on a server.
+    fn only_copy(&self) -> bool {
+        self.table.is_none()
+            && match &self.file {
+                Some((path, _)) => !path.exists() && !self.text.trim().is_empty(),
+                None => !self.text.trim().is_empty(),
+            }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Persisted {
@@ -361,6 +372,10 @@ struct Persisted {
     /// Filters used on each table.
     filter_history: crate::ui::filter_history::FilterHistory,
     grid: crate::ui::grid_settings::GridSettings,
+    explorer_settings: explorer::ExplorerSettings,
+    text_weight: theme::TextWeight,
+    /// Open the tabs of the last session again.
+    reopen_tabs: bool,
 }
 
 impl Persisted {
@@ -411,6 +426,9 @@ impl Default for Persisted {
             active_dashboard: None,
             filter_history: Default::default(),
             grid: Default::default(),
+            explorer_settings: Default::default(),
+            text_weight: Default::default(),
+            reopen_tabs: true,
         }
     }
 }
@@ -484,6 +502,8 @@ pub struct DataCraftApp {
     settings: settings::Window,
     /// How data grids look.
     grid: crate::ui::grid_settings::GridSettings,
+    text_weight: theme::TextWeight,
+    reopen_tabs: bool,
     script: Option<crate::ui::script_dialog::ScriptDialog>,
     /// "Session Monitor…" windows, one per connection.
     session_monitors: Vec<crate::ui::session_monitor::SessionMonitor>,
@@ -601,6 +621,7 @@ impl DataCraftApp {
                 explorer.backups = persisted.backups;
                 explorer.restores = persisted.restores;
                 explorer.layout = persisted.connection_layout;
+                explorer.settings = persisted.explorer_settings;
                 explorer
             },
             backup: None,
@@ -641,6 +662,8 @@ impl DataCraftApp {
             show_settings: false,
             settings: Default::default(),
             grid: persisted.grid.valid(),
+            text_weight: persisted.text_weight,
+            reopen_tabs: persisted.reopen_tabs,
             script: None,
             session_monitors: Vec::new(),
             // Demo mode never touches the saved dashboards.
@@ -694,6 +717,7 @@ impl DataCraftApp {
                 persisted.show_frame_stats,
             ),
         };
+        theme::set_text_weight(app.text_weight);
         if persisted.custom_theme.is_some() {
             app.pick_theme(app.dark, persisted.custom_theme);
         }
@@ -722,6 +746,9 @@ impl DataCraftApp {
     /// Keep saved SQL accessible without selecting or creating a console at startup.
     fn restore_tabs(&mut self, consoles: Vec<PersistedConsole>, active: usize) {
         for pc in consoles {
+            if !self.reopen_tabs && !pc.only_copy() {
+                continue;
+            }
             let conn = pc
                 .conn
                 .filter(|id| self.conns.iter().any(|c| c.cfg.id == *id));
@@ -2405,6 +2432,7 @@ impl DataCraftApp {
         ));
         if let Some(t) = self.consoles.last_mut().and_then(|c| c.table.as_mut()) {
             t.save_on_row_change = self.save_on_row_change;
+            t.view.inspector = self.grid.information;
         }
         self.active = self.consoles.len() - 1;
         self.reload_table(self.active);
@@ -7376,7 +7404,7 @@ impl eframe::App for DataCraftApp {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
-        self.grid.store(ui.ctx());
+        self.grid.clone().store(ui.ctx());
         let ctx = ui.ctx().clone();
         if let Some(size) = self.demo_window.take() {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(vec2(400.0, 300.0)));
@@ -7535,7 +7563,10 @@ impl eframe::App for DataCraftApp {
             open_dashboards: self.dashboards.open.clone(),
             active_dashboard: self.dashboards.active,
             filter_history: self.filter_history.clone(),
-            grid: self.grid,
+            grid: self.grid.clone(),
+            explorer_settings: self.explorer.settings,
+            text_weight: self.text_weight,
+            reopen_tabs: self.reopen_tabs,
         };
         eframe::set_value(storage, STORAGE_KEY, &state);
         if let Some(e) = self.dashboards.save_if_dirty() {
@@ -7658,6 +7689,8 @@ mod tests {
             show_settings: false,
             settings: Default::default(),
             grid: Default::default(),
+            text_weight: Default::default(),
+            reopen_tabs: true,
             script: None,
             session_monitors: Vec::new(),
             dashboards: Default::default(),
@@ -8738,6 +8771,49 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label("Query History").is_some());
         assert!(h.query_by_label("Restore defaults").is_none());
+    }
+
+    #[test]
+    fn tabs_stay_closed_at_startup_when_asked_except_unsaved_consoles() {
+        let tab = |text: &str, file: Option<std::path::PathBuf>, table: bool| PersistedConsole {
+            text: text.into(),
+            conn: Some(1),
+            file: file.map(|path| (path, true)),
+            table: table.then(|| ("main".into(), "notes".into())),
+            ..serde_json::from_str(r#"{"title":"t","text":"","conn":null}"#).unwrap()
+        };
+        let saved = std::env::temp_dir().join(format!("dc-tabs-{}.sql", uuid::Uuid::new_v4()));
+        std::fs::write(&saved, "SELECT 1").unwrap();
+        let tabs = || {
+            vec![
+                tab("SELECT 1", Some(saved.clone()), false),
+                tab("SELECT 2", None, false),
+                tab("SELECT 3", Some("/nowhere/x.sql".into()), false),
+                tab("", None, false),
+            ]
+        };
+        for (reopen, expected) in [(true, 4), (false, 2)] {
+            let mut app = tabs_app();
+            app.consoles.clear();
+            app.reopen_tabs = reopen;
+            app.restore_tabs(tabs(), 3);
+            assert_eq!(app.consoles.len(), expected);
+            assert!(app.active < expected);
+        }
+        assert!(!tab("", None, true).only_copy(), "a table is on its server");
+        std::fs::remove_file(saved).unwrap();
+    }
+
+    #[test]
+    fn settings_from_older_versions_get_the_defaults() {
+        let old: Persisted = serde_json::from_str(r#"{"max_rows":500}"#).unwrap();
+        assert_eq!(old.max_rows, 500);
+        assert_eq!(old.grid, Default::default());
+        assert_eq!(old.explorer_settings, Default::default());
+        assert!(old.reopen_tabs && old.explorer_settings.counts && old.grid.information);
+        let grid: crate::ui::grid_settings::GridSettings =
+            serde_json::from_str(r#"{"font_size":15.0}"#).unwrap();
+        assert_eq!((grid.font_size, grid.null_text.as_str()), (15.0, "<null>"));
     }
 
     /// Writes Settings with the font pickers to target/branding-snapshots.

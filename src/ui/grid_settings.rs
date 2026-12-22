@@ -15,11 +15,29 @@ pub enum RowHeight {
     Comfortable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+impl RowHeight {
+    /// In points; more when text of size `font` needs it.
+    pub fn points(self, font: f32) -> f32 {
+        let picked: f32 = match self {
+            Self::Compact => 22.0,
+            Self::Normal => 24.0,
+            Self::Comfortable => 27.0,
+        };
+        picked.max((font * 1.32 + 4.0).ceil())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GridSettings {
     pub font_size: f32,
     pub row_height: RowHeight,
+    /// Every other row on a slightly different background.
+    pub striped: bool,
+    /// What a cell without a value shows.
+    pub null_text: String,
+    /// Tables open with their Information panel.
+    pub information: bool,
 }
 
 impl Default for GridSettings {
@@ -27,6 +45,9 @@ impl Default for GridSettings {
         Self {
             font_size: 12.5,
             row_height: RowHeight::Normal,
+            striped: false,
+            null_text: "<null>".into(),
+            information: true,
         }
     }
 }
@@ -55,12 +76,7 @@ impl GridSettings {
 
     /// Height of a row: the one picked, or more when the text needs it.
     pub fn row_height(&self) -> f32 {
-        let picked: f32 = match self.row_height {
-            RowHeight::Compact => 22.0,
-            RowHeight::Normal => 24.0,
-            RowHeight::Comfortable => 27.0,
-        };
-        picked.max((self.font_size * 1.32 + 4.0).ceil())
+        self.row_height.points(self.font_size)
     }
 }
 
@@ -73,6 +89,7 @@ mod tests {
         let grid = |font_size, row_height| GridSettings {
             font_size,
             row_height,
+            ..Default::default()
         };
         assert_eq!(grid(12.5, RowHeight::Compact).row_height(), 22.0);
         assert_eq!(grid(12.5, RowHeight::Comfortable).row_height(), 27.0);

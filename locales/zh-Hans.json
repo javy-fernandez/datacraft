@@ -2054,6 +2054,18 @@
     "Also the most rows a query in a console returns": "也是控制台中查询返回的最大行数",
     "Restore defaults": "恢复默认设置",
     "Search settings": "搜索设置",
-    "Editor": "编辑器"
+    "Editor": "编辑器",
+    "Text weight": "文字粗细",
+    "Light": "细",
+    "Strong": "粗",
+    "Wrap long lines": "长行自动换行",
+    "Insert keywords in lowercase": "以小写插入关键字",
+    "Striped rows": "交替行底色",
+    "Text for NULL": "NULL 的显示文本",
+    "Open tables with the Information panel": "打开表时显示信息面板",
+    "Open tables with a single click": "单击打开表",
+    "Show the number of objects": "显示对象数量",
+    "Reopen the last tabs at startup": "启动时重新打开上次的标签页",
+    "Consoles whose text is not saved to a file are always reopened": "文本未保存到文件的控制台始终会重新打开"
   }
 }

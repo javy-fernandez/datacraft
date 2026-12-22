@@ -2506,6 +2506,7 @@ impl Console {
                 (None, None) => Vec::new(),
             },
             auto: cx.auto_complete,
+            lowercase: self.navigation.saved.lowercase_keywords,
         };
         use bar_completion::Field;
         // The list of recent filters: Alt+Down opens it, then the keys are its own.
@@ -2978,7 +2979,10 @@ impl Console {
                 .round_to_pixels(ui.pixels_per_point())
         };
         let text_revision = std::cell::Cell::new(self.navigation.revision());
-        let word_wrap = self.routine.as_ref().is_some_and(|r| r.word_wrap);
+        let word_wrap = match &self.routine {
+            Some(routine) => routine.word_wrap,
+            None => self.navigation.saved.word_wrap,
+        };
         let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
             let text = buf.as_str();
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -3319,13 +3323,18 @@ impl Console {
         };
         let before: String = chars[..start].iter().collect();
         let context = sql_context(&scan(&before));
-        let items = build_items(
+        let mut items = build_items(
             &prefix,
             qualifier.as_deref(),
             &self.text,
             cx.schemas.unwrap_or(&[]),
             context,
         );
+        if self.navigation.saved.lowercase_keywords {
+            for item in items.iter_mut().filter(|i| i.kind == ItemKind::Keyword) {
+                item.text = item.text.to_lowercase();
+            }
+        }
         let only_typed = items.len() == 1 && items[0].text.eq_ignore_ascii_case(&prefix);
         if items.is_empty() || (comp.auto && only_typed) {
             self.completion = None;

@@ -2096,7 +2096,7 @@ pub fn show_result(
                         } else if is_new {
                             Some(p.row_added)
                         } else {
-                            None
+                            (grid.striped && vr % 2 == 1).then(|| p.text.gamma_multiply(0.035))
                         };
                         let (_, gresp) = row.col(|ui| {
                             let r = ui.max_rect();
@@ -2282,7 +2282,7 @@ pub fn show_result(
                                     Some(None) => painter.text(
                                         pos2(r.left() + 7.0, r.center().y),
                                         egui::Align2::LEFT_CENTER,
-                                        "<null>",
+                                        &grid.null_text,
                                         cell_font.clone(),
                                         p.disabled,
                                     ),

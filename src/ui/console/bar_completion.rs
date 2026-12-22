@@ -26,6 +26,8 @@ pub(super) struct Source<'a> {
     pub columns: Vec<(&'a str, &'a str)>,
     /// Open the list while typing (Settings).
     pub auto: bool,
+    /// Keywords and functions in lowercase (Settings).
+    pub lowercase: bool,
 }
 
 impl BarCompletion {
@@ -243,7 +245,11 @@ fn items(field: Field, before: &str, word: &str, source: &Source<'_>) -> Vec<Com
     let mut add = |text: &str, kind, detail: &str| {
         if matches_prefix(text, word) {
             items.push(CompletionItem {
-                text: text.into(),
+                text: if source.lowercase && kind != ItemKind::Column {
+                    text.to_lowercase()
+                } else {
+                    text.into()
+                },
                 kind,
                 detail: detail.into(),
                 rank: 0,
@@ -364,13 +370,17 @@ fn functions(driver: Driver) -> impl Iterator<Item = &'static str> {
 mod tests {
     use super::*;
 
-    fn texts(field: Field, before: &str, word: &str) -> Vec<String> {
-        let source = Source {
+    fn source() -> Source<'static> {
+        Source {
             driver: Driver::MariaDb,
             columns: vec![("id", "int"), ("status", "text"), ("order no", "int")],
             auto: true,
-        };
-        items(field, before, word, &source)
+            lowercase: false,
+        }
+    }
+
+    fn texts(field: Field, before: &str, word: &str) -> Vec<String> {
+        items(field, before, word, &source())
             .into_iter()
             .map(|item| item.text)
             .collect()
@@ -387,6 +397,10 @@ mod tests {
         assert!(texts(Field::Where, "status = 'pa", "i").is_empty());
         assert_eq!(texts(Field::OrderBy, "id ", "d"), ["DESC"]);
         assert_eq!(texts(Field::OrderBy, "id DESC, ", "st"), ["status"]);
+        let mut lower = source();
+        lower.lowercase = true;
+        let words = items(Field::Where, "status ", "l", &lower);
+        assert_eq!(words[0].text, "like");
         // The typed word first: Enter must not turn it into another.
         assert_eq!(texts(Field::Where, "", "date")[0], "DATE");
     }

@@ -9,15 +9,17 @@ pub(super) enum Page {
     Appearance,
     Editor,
     Grid,
+    Explorer,
     General,
     Keymap,
 }
 
 impl Page {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Appearance,
         Self::Editor,
         Self::Grid,
+        Self::Explorer,
         Self::General,
         Self::Keymap,
     ];
@@ -27,6 +29,7 @@ impl Page {
             Self::Appearance => tr("Appearance"),
             Self::Editor => tr("Editor"),
             Self::Grid => tr("Data grid"),
+            Self::Explorer => tr("Database Explorer"),
             Self::General => tr("General"),
             Self::Keymap => tr("Keyboard shortcuts"),
         }
@@ -42,6 +45,7 @@ impl Page {
                 tr("Zoom"),
                 tr("Interface font"),
                 tr("Subpixel text smoothing"),
+                tr("Text weight"),
                 tr("Rendering"),
                 tr("Show frame statistics"),
             ],
@@ -49,14 +53,27 @@ impl Page {
                 tr("Editor font"),
                 tr("Show completions while typing"),
                 tr("Show line numbers"),
+                tr("Wrap long lines"),
+                tr("Insert keywords in lowercase"),
             ],
             Self::Grid => vec![
                 tr("Font size"),
                 tr("Row height"),
+                tr("Striped rows"),
+                tr("Text for NULL"),
                 tr("Rows per page"),
+                tr("Open tables with the Information panel"),
                 tr("Save on row change"),
             ],
-            Self::General => vec![tr("Check for updates at startup")],
+            Self::Explorer => vec![
+                tr("Row height"),
+                tr("Open tables with a single click"),
+                tr("Show the number of objects"),
+            ],
+            Self::General => vec![
+                tr("Reopen the last tabs at startup"),
+                tr("Check for updates at startup"),
+            ],
             Self::Keymap => shortcut_sections()
                 .into_iter()
                 .flat_map(|(_, rows)| rows)
@@ -361,7 +378,19 @@ impl DataCraftApp {
             Page::Appearance => self.appearance_settings(ui, &query),
             Page::Editor => self.editor_settings(ui, &query),
             Page::Grid => self.grid_settings(ui, &query),
+            Page::Explorer => {
+                let settings = &mut self.explorer.settings;
+                row_height(ui, &query, &mut settings.row_height);
+                let name = tr("Open tables with a single click");
+                check(ui, &query, &mut settings.single_click, name);
+                let name = tr("Show the number of objects");
+                check(ui, &query, &mut settings.counts, name);
+            }
             Page::General => {
+                let name = tr("Reopen the last tabs at startup");
+                check(ui, &query, &mut self.reopen_tabs, name).on_hover_text(tr(
+                    "Consoles whose text is not saved to a file are always reopened",
+                ));
                 check(
                     ui,
                     &query,
@@ -424,9 +453,27 @@ impl DataCraftApp {
         {
             self.subpixel_text_changed();
         }
+        let before = self.text_weight;
+        option(ui, query, tr("Text weight"), |ui| {
+            for (weight, name) in [
+                (theme::TextWeight::Light, tr("Light")),
+                (theme::TextWeight::Normal, tr("Normal")),
+                (theme::TextWeight::Strong, tr("Strong")),
+            ] {
+                ui.radio_value(&mut self.text_weight, weight, name);
+            }
+        });
+        if self.text_weight != before {
+            self.text_weight_changed();
+        }
         ui.add_space(4.0);
         ui.separator();
         self.perf.settings_ui(ui);
+    }
+
+    fn text_weight_changed(&mut self) {
+        theme::set_text_weight(self.text_weight);
+        self.applied_dark = None;
     }
 
     /// The default interface size goes with subpixel text; a picked one stays.
@@ -464,6 +511,10 @@ impl DataCraftApp {
             &mut self.navigation.settings.line_numbers,
             tr("Show line numbers"),
         );
+        let editor = &mut self.navigation.settings;
+        check(ui, query, &mut editor.word_wrap, tr("Wrap long lines"));
+        let name = tr("Insert keywords in lowercase");
+        check(ui, query, &mut editor.lowercase_keywords, name);
     }
 
     fn grid_settings(&mut self, ui: &mut Ui, query: &str) {
@@ -476,15 +527,15 @@ impl DataCraftApp {
                     .suffix(" pt"),
             );
         });
-        self.grid = self.grid.valid();
-        option(ui, query, tr("Row height"), |ui| {
-            for (height, name) in [
-                (RowHeight::Compact, tr("Compact")),
-                (RowHeight::Normal, tr("Normal")),
-                (RowHeight::Comfortable, tr("Comfortable")),
-            ] {
-                ui.radio_value(&mut self.grid.row_height, height, name);
-            }
+        self.grid = std::mem::take(&mut self.grid).valid();
+        row_height(ui, query, &mut self.grid.row_height);
+        check(ui, query, &mut self.grid.striped, tr("Striped rows"));
+        option(ui, query, tr("Text for NULL"), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.grid.null_text)
+                    .char_limit(20)
+                    .desired_width(144.0),
+            );
         });
         option(ui, query, tr("Rows per page"), |ui| {
             ui.add(
@@ -494,6 +545,8 @@ impl DataCraftApp {
             )
             .on_hover_text(tr("Also the most rows a query in a console returns"));
         });
+        let name = tr("Open tables with the Information panel");
+        check(ui, query, &mut self.grid.information, name);
         let mut save = self.save_on_row_change;
         if check(ui, query, &mut save, tr("Save on row change")).changed() {
             self.set_save_on_row_change(save);
@@ -518,6 +571,8 @@ impl DataCraftApp {
                 self.subpixel_text = SUBPIXEL_TEXT_DEFAULT && self.subpixel_supported;
                 theme::set_subpixel_rendering(self.subpixel_text);
                 self.ui_font_size = theme::default_ui_font_size();
+                self.text_weight = defaults.text_weight;
+                self.text_weight_changed();
                 self.perf.mode = defaults.render_mode;
                 self.perf.show_stats = defaults.show_frame_stats;
             }
@@ -525,18 +580,37 @@ impl DataCraftApp {
                 self.fonts.editor = None;
                 self.font_size = defaults.font_size;
                 self.auto_complete = defaults.auto_complete;
-                self.navigation.settings.line_numbers =
-                    console::navigation::Settings::default().line_numbers;
+                let editor = console::navigation::Settings::default();
+                let settings = &mut self.navigation.settings;
+                settings.line_numbers = editor.line_numbers;
+                settings.word_wrap = editor.word_wrap;
+                settings.lowercase_keywords = editor.lowercase_keywords;
             }
             Page::Grid => {
                 self.grid = GridSettings::default();
                 self.max_rows = defaults.max_rows;
                 self.set_save_on_row_change(defaults.save_on_row_change);
             }
-            Page::General => self.check_updates = defaults.check_updates,
+            Page::Explorer => self.explorer.settings = defaults.explorer_settings,
+            Page::General => {
+                self.reopen_tabs = defaults.reopen_tabs;
+                self.check_updates = defaults.check_updates;
+            }
             Page::Keymap => {}
         }
     }
+}
+
+fn row_height(ui: &mut Ui, query: &str, value: &mut RowHeight) {
+    option(ui, query, tr("Row height"), |ui| {
+        for (height, name) in [
+            (RowHeight::Compact, tr("Compact")),
+            (RowHeight::Normal, tr("Normal")),
+            (RowHeight::Comfortable, tr("Comfortable")),
+        ] {
+            ui.radio_value(value, height, name);
+        }
+    });
 }
 
 /// The bundled font and the installed ones.

@@ -581,6 +581,35 @@ pub fn install_fonts_with(ctx: &egui::Context, choice: &FontChoice) {
 
 // ------------------------------------------------------------------ visuals
 
+/// How heavy text looks: Settings → Appearance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TextWeight {
+    Light,
+    #[default]
+    Normal,
+    Strong,
+}
+
+static TEXT_WEIGHT: std::sync::Mutex<TextWeight> = std::sync::Mutex::new(TextWeight::Normal);
+
+/// Takes effect with the next `apply`.
+pub fn set_text_weight(weight: TextWeight) {
+    *TEXT_WEIGHT.lock().unwrap() = weight;
+}
+
+/// `normal`, thinned or strengthened as picked in Settings.
+fn weighted(
+    normal: egui::epaint::FontColorTransferFunction,
+    weight: TextWeight,
+) -> egui::epaint::FontColorTransferFunction {
+    let factor = match weight {
+        TextWeight::Light => 1.25,
+        TextWeight::Normal => return normal,
+        TextWeight::Strong => 0.8,
+    };
+    egui::epaint::FontColorTransferFunction::Gamma(normal.to_gamma() * factor)
+}
+
 /// How glyph coverage turns into opacity. Subpixel text on a light background is thinned to the
 /// weight of `JetBrains` IDEs on Windows, measured on the same digits. In grayscale, Windows text would be paler than theirs, so dark text on a
 /// light background gets its edges strengthened, closer to native apps (#83). In dark mode
@@ -641,8 +670,10 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.collapsing_header_frame = false;
     v.indent_has_left_vline = false;
     v.handle_shape = egui::style::HandleShape::Circle;
-    v.text_options.color_transfer_function =
-        text_contrast(dark, cfg!(windows), subpixel_rendering());
+    v.text_options.color_transfer_function = weighted(
+        text_contrast(dark, cfg!(windows), subpixel_rendering()),
+        *TEXT_WEIGHT.lock().unwrap(),
+    );
 
     let hovered_border = match custom(dark) {
         Some((p, _)) => blend(p.control_border, p.text.gamma_multiply(0.25)),

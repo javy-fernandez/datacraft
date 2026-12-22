@@ -173,6 +173,9 @@ pub struct Bookmark {
 pub struct Saved {
     pub bookmarks: Vec<Bookmark>,
     pub line_numbers: bool,
+    pub word_wrap: bool,
+    /// Completions insert keywords and functions in lowercase.
+    pub lowercase_keywords: bool,
     pub word_end: bool,
     pub stop_at_line_break: bool,
     pub highest_priority: bool,
@@ -184,6 +187,9 @@ pub struct Saved {
 #[serde(default)]
 pub struct Settings {
     pub line_numbers: bool,
+    pub word_wrap: bool,
+    /// Completions insert keywords and functions in lowercase.
+    pub lowercase_keywords: bool,
     pub word_end: bool,
     pub stop_at_line_break: bool,
     pub highest_priority: bool,
@@ -195,6 +201,8 @@ impl From<&Saved> for Settings {
     fn from(saved: &Saved) -> Self {
         Self {
             line_numbers: saved.line_numbers,
+            word_wrap: saved.word_wrap,
+            lowercase_keywords: saved.lowercase_keywords,
             word_end: saved.word_end,
             stop_at_line_break: saved.stop_at_line_break,
             highest_priority: saved.highest_priority,
@@ -212,6 +220,8 @@ impl Default for Settings {
 impl Saved {
     pub fn apply_settings(&mut self, settings: &Settings) {
         self.line_numbers = settings.line_numbers;
+        self.word_wrap = settings.word_wrap;
+        self.lowercase_keywords = settings.lowercase_keywords;
         self.word_end = settings.word_end;
         self.stop_at_line_break = settings.stop_at_line_break;
         self.highest_priority = settings.highest_priority;
@@ -386,6 +396,8 @@ impl Default for Saved {
         Self {
             bookmarks: Vec::new(),
             line_numbers: true,
+            word_wrap: false,
+            lowercase_keywords: false,
             word_end: true,
             stop_at_line_break: true,
             highest_priority: false,

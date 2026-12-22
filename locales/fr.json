@@ -2054,6 +2054,18 @@
     "Also the most rows a query in a console returns": "Aussi le nombre maximal de lignes renvoyées par une requête dans une console",
     "Restore defaults": "Rétablir les valeurs par défaut",
     "Search settings": "Rechercher dans les paramètres",
-    "Editor": "Éditeur"
+    "Editor": "Éditeur",
+    "Text weight": "Graisse du texte",
+    "Light": "Léger",
+    "Strong": "Fort",
+    "Wrap long lines": "Renvoyer les longues lignes à la ligne",
+    "Insert keywords in lowercase": "Insérer les mots-clés en minuscules",
+    "Striped rows": "Lignes alternées",
+    "Text for NULL": "Texte pour NULL",
+    "Open tables with the Information panel": "Ouvrir les tables avec le panneau d'informations",
+    "Open tables with a single click": "Ouvrir les tables d'un simple clic",
+    "Show the number of objects": "Afficher le nombre d'objets",
+    "Reopen the last tabs at startup": "Rouvrir les derniers onglets au démarrage",
+    "Consoles whose text is not saved to a file are always reopened": "Les consoles dont le texte n'est pas enregistré dans un fichier sont toujours rouvertes"
   }
 }

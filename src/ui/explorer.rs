@@ -18,8 +18,30 @@ use crate::db::table_structure::Group;
 pub use conn_groups::ConnectionLayout;
 use conn_groups::Entry;
 
+/// Settings → Database Explorer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ExplorerSettings {
+    pub row_height: crate::ui::grid_settings::RowHeight,
+    /// A single click opens a table, not only selects it.
+    pub single_click: bool,
+    /// The number of objects next to databases, schemas and folders.
+    pub counts: bool,
+}
+
+impl Default for ExplorerSettings {
+    fn default() -> Self {
+        Self {
+            row_height: Default::default(),
+            single_click: false,
+            counts: true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ExplorerState {
+    pub settings: ExplorerSettings,
     pub backups: Vec<crate::db::backup::BackupRecord>,
     /// Finished restores, for the restore dialog's history.
     pub restores: Vec<crate::db::restore::RestoreRecord>,
@@ -198,7 +220,6 @@ pub enum ExplorerAction {
     Hide,
 }
 
-const ROW_H: f32 = 24.0;
 const INDENT: f32 = 18.0;
 
 struct RowOut {
@@ -222,8 +243,10 @@ struct RowSpec<'a> {
 }
 
 fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut {
+    let row_h = (state.settings.row_height).points(crate::ui::theme::ui_px(13.0));
     let spec = RowSpec {
         depth: spec.depth + state.depth_offset,
+        badge: spec.badge.filter(|_| state.settings.counts),
         ..spec
     };
     let p = pal(ui);
@@ -262,7 +285,7 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
     needed += 14.0;
     state.widest_row = state.widest_row.max(needed);
     let width = state.row_width.max(needed);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
     let found = state
         .search
         .as_deref()
@@ -2012,7 +2035,8 @@ fn schema_rows(
             icon: Ico::Schema,
             label: &s.name,
             badge: None,
-            detail: (!s.tables.is_empty()).then_some((n.as_str(), pal(ui).muted)),
+            detail: (state.settings.counts && !s.tables.is_empty())
+                .then_some((n.as_str(), pal(ui).muted)),
             status: None,
             label_color: None,
         },
@@ -2114,7 +2138,10 @@ fn backup_rows(
             icon: Ico::Backup,
             label: tr("Backups"),
             badge: None,
-            detail: Some((&count, pal(ui).muted)),
+            detail: state
+                .settings
+                .counts
+                .then_some((count.as_str(), pal(ui).muted)),
             status: None,
             label_color: None,
         },
@@ -2251,7 +2278,7 @@ fn object_groups(
                 icon: Ico::Folder,
                 label,
                 badge: None,
-                detail: Some((&n, p.muted)),
+                detail: state.settings.counts.then_some((n.as_str(), p.muted)),
                 status: None,
                 label_color: None,
             },
@@ -2385,7 +2412,7 @@ fn routine_group(
             icon: Ico::Folder,
             label,
             badge: None,
-            detail: Some((&n, p.muted)),
+            detail: state.settings.counts.then_some((n.as_str(), p.muted)),
             status: None,
             label_color: None,
         },
@@ -2591,7 +2618,13 @@ fn table_rows(
         state.selected_table = Some(tref.clone());
         actions.push(ExplorerAction::InspectObject(tref.clone(), t.kind));
     }
-    if row.resp.double_clicked() {
+    let opened = if state.settings.single_click {
+        // The second click of a double click would load it again.
+        row.resp.clicked() && !row.resp.double_clicked() && !row.toggled
+    } else {
+        row.resp.double_clicked()
+    };
+    if opened {
         actions.push(ExplorerAction::OpenTable(tref.clone()));
     } else if row.toggled {
         toggle(state, &tkey, open);
@@ -3065,6 +3098,15 @@ mod tests {
                 "ddl payments"
             ]
         );
+        // One click opens a table when Settings says so.
+        h.state_mut().1.clear();
+        h.get_by_label("orders").click();
+        h.run_steps(3);
+        assert!(h.state().1.is_empty());
+        h.state_mut().0.settings.single_click = true;
+        h.get_by_label("clients").click();
+        h.run_steps(3);
+        assert_eq!(h.state().1, ["open clients"]);
         // Ctrl+F belongs to the tree while it has the keyboard, and to others after that.
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
         h.run_steps(3);

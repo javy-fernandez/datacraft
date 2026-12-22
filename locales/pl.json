@@ -2054,6 +2054,18 @@
     "Also the most rows a query in a console returns": "Także maksymalna liczba wierszy zwracanych przez zapytanie w konsoli",
     "Restore defaults": "Przywróć domyślne",
     "Search settings": "Szukaj w ustawieniach",
-    "Editor": "Edytor"
+    "Editor": "Edytor",
+    "Text weight": "Grubość tekstu",
+    "Light": "Lekka",
+    "Strong": "Mocna",
+    "Wrap long lines": "Zawijaj długie wiersze",
+    "Insert keywords in lowercase": "Wstawiaj słowa kluczowe małymi literami",
+    "Striped rows": "Naprzemienne wiersze",
+    "Text for NULL": "Tekst dla NULL",
+    "Open tables with the Information panel": "Otwieraj tabele z panelem informacji",
+    "Open tables with a single click": "Otwieraj tabele jednym kliknięciem",
+    "Show the number of objects": "Pokazuj liczbę obiektów",
+    "Reopen the last tabs at startup": "Otwieraj ostatnie karty przy starcie",
+    "Consoles whose text is not saved to a file are always reopened": "Konsole, których tekst nie jest zapisany w pliku, są zawsze otwierane ponownie"
   }
 }
