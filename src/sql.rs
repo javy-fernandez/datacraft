@@ -592,16 +592,13 @@ fn highlight_dialect(
     dark_mode: bool,
     font: egui::FontId,
 ) -> egui::text::LayoutJob {
-    let palette = if dark_mode {
-        Palette::DARK
-    } else {
-        Palette::LIGHT
-    };
+    let palette = crate::ui::theme::syntax(dark_mode);
     let mut job = LayoutJob::default();
     let mut pending: Option<(usize, usize, Style)> = None;
 
+    let mut names = Names::default();
     for tok in Lexer::new(text, dialect) {
-        let style = Style::of(&tok, text);
+        let style = names.style(&tok, text);
         // Group consecutive tokens with the same style so the sections don't pile up.
         match &mut pending {
             Some((_, end, s)) if *s == style => *end = tok.end,
@@ -2078,7 +2075,73 @@ enum Style {
     Number,
     Comment,
     Ident,
+    Function,
 }
+
+/// Follows the tokens to tell calls and qualified columns from other names.
+#[derive(Default)]
+struct Names {
+    /// The last token was a `.`.
+    dotted: bool,
+    /// The last word was a keyword that a table or routine name follows (`FROM`, `CALL`…).
+    after_object: bool,
+    /// The dotted name being read is that object.
+    object: bool,
+}
+
+impl Names {
+    fn style(&mut self, tok: &Token, text: &str) -> Style {
+        let word = &text[tok.start..tok.end];
+        let mut style = Style::of(tok, text);
+        match tok.kind {
+            Kind::Whitespace | Kind::LineComment | Kind::BlockComment => return style,
+            // After a dot even a keyword is a name (`t.status`).
+            Kind::Word if self.dotted || style == Style::Normal => {
+                if !self.dotted {
+                    self.object = self.after_object;
+                }
+                style = if text[tok.end..].starts_with('(') {
+                    Style::Function
+                } else if self.dotted && !self.object {
+                    Style::Ident
+                } else {
+                    Style::Normal
+                };
+            }
+            // Not `IN(`, `VALUES(` or a type's size, which stay keywords.
+            Kind::Word
+                if text[tok.end..].starts_with('(')
+                    && CALLED_KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(word)) =>
+            {
+                style = Style::Function;
+            }
+            _ => {}
+        }
+        if tok.kind == Kind::Word && !self.dotted {
+            self.after_object = OBJECT_KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(word));
+        }
+        self.dotted = word == ".";
+        style
+    }
+}
+
+/// Keywords a table or routine name follows.
+const OBJECT_KEYWORDS: &[&str] = &[
+    "FROM",
+    "JOIN",
+    "INTO",
+    "UPDATE",
+    "TABLE",
+    "VIEW",
+    "CALL",
+    "REFERENCES",
+];
+
+/// Functions that are in [`KEYWORDS`] too.
+const CALLED_KEYWORDS: &[&str] = &[
+    "AVG", "CAST", "COALESCE", "CONCAT", "CONVERT", "COUNT", "IFNULL", "ISNULL", "LEFT", "LOWER",
+    "MAX", "MIN", "NOW", "NULLIF", "REPLACE", "RIGHT", "SUM", "UPPER",
+];
 
 impl Style {
     fn of(tok: &Token, text: &str) -> Style {
@@ -2093,13 +2156,17 @@ impl Style {
     }
 }
 
-struct Palette {
-    text: Color32,
-    keyword: Color32,
-    string: Color32,
-    number: Color32,
-    comment: Color32,
-    ident: Color32,
+/// The editor's text colors.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub text: Color32,
+    pub keyword: Color32,
+    pub string: Color32,
+    pub number: Color32,
+    pub comment: Color32,
+    /// Columns and quoted names.
+    pub ident: Color32,
+    pub function: Color32,
 }
 
 impl Palette {
@@ -2111,6 +2178,7 @@ impl Palette {
         number: Color32::from_rgb(0x2A, 0xAC, 0xB8),
         comment: Color32::from_rgb(0x7A, 0x7E, 0x85),
         ident: Color32::from_rgb(0xC7, 0x7D, 0xBB),
+        function: Color32::from_rgb(0x56, 0xA8, 0xF5),
     };
     // IntelliJ Light
     const LIGHT: Palette = Palette {
@@ -2120,7 +2188,13 @@ impl Palette {
         number: Color32::from_rgb(0x17, 0x50, 0xEB),
         comment: Color32::from_rgb(0x8C, 0x8C, 0x8C),
         ident: Color32::from_rgb(0x87, 0x10, 0x94),
+        function: Color32::from_rgb(0x00, 0x62, 0x7A),
     };
+
+    /// The built-in colors.
+    pub fn islands(dark: bool) -> Palette {
+        if dark { Self::DARK } else { Self::LIGHT }
+    }
 
     fn format(&self, style: Style, font: &egui::FontId) -> TextFormat {
         let color = match style {
@@ -2130,10 +2204,10 @@ impl Palette {
             Style::Number => self.number,
             Style::Comment => self.comment,
             Style::Ident => self.ident,
+            Style::Function => self.function,
         };
-        let mut fmt = TextFormat::simple(font.clone(), color);
-        fmt.italics = style == Style::Comment;
-        fmt
+        // No italics: egui slants the upright glyphs, which looks soft at 100 % scale.
+        TextFormat::simple(font.clone(), color)
     }
 }
 
@@ -2396,6 +2470,28 @@ mod tests {
     }
 
     #[test]
+    fn highlight_tells_functions_and_columns_from_tables() {
+        let s = "SELECT COUNT(*), f(oa.status) FROM nsi.accounts oa WHERE oa.kd IN(1)";
+        let job = highlight(s, true, egui::FontId::monospace(13.0));
+        assert_eq!(job.text, s);
+        let color_of = |needle: &str| {
+            let at = s.find(needle).unwrap();
+            job.sections
+                .iter()
+                .find(|sec| (sec.byte_range.start.0..sec.byte_range.end.0).contains(&at))
+                .unwrap()
+                .format
+                .color
+        };
+        assert_eq!(color_of("COUNT"), Palette::DARK.function);
+        assert_eq!(color_of("f("), Palette::DARK.function);
+        assert_eq!(color_of("status"), Palette::DARK.ident);
+        assert_eq!(color_of("kd"), Palette::DARK.ident);
+        assert_eq!(color_of("accounts"), Palette::DARK.text);
+        assert_eq!(color_of("IN("), Palette::DARK.keyword);
+    }
+
+    #[test]
     fn highlight_reconstructs_and_colors() {
         let s = "select \"Name\", [x], 42, 'a''b' -- c\nFROM t /* d */ WHERE arr[1] = $$x$$;";
         assert_eq!(highlight_text(s), s);
@@ -2419,7 +2515,7 @@ mod tests {
         assert_eq!(color_of("[1]").color, Palette::LIGHT.text);
         assert_eq!(color_of("$$x$$").color, Palette::LIGHT.string);
         let c = color_of("-- c");
-        assert!(c.italics && c.color == Palette::LIGHT.comment);
+        assert_eq!(c.color, Palette::LIGHT.comment);
         assert_eq!(color_of(" t ").color, Palette::LIGHT.text);
     }
 

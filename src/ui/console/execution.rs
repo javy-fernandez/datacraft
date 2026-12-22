@@ -357,7 +357,10 @@ impl State {
                     FontId::monospace((font_size - 2.0).max(10.0)),
                     color,
                 );
-                let rect = Rect::from_min_size(pos2(x, origin.y + row.min_y()), layout.size());
+                let rect = Rect::from_min_size(
+                    pos2(x, origin.y + row.rect().center().y - layout.size().y / 2.0),
+                    layout.size(),
+                );
                 ui.expand_to_include_rect(rect);
                 ui.painter().galley(rect.min, layout, color);
                 let response = ui.interact(

@@ -48,6 +48,7 @@ use crate::ui::connection_dialog::{ConnectionDialog, DialogResult};
 use crate::ui::console::{self, CloseResults, Console, ConsoleAction, ConsoleCtx, ResultTab};
 use crate::ui::copy_dialog::{CopyAction, CopyDialog};
 use crate::ui::create_dialog::{self, CreateDialog, CreateResult, CreateTarget};
+use crate::ui::custom_theme::{self, CustomTheme};
 use crate::ui::drop_dialog::{DropDialog, DropKind, DropResult};
 use crate::ui::editing::{self, RowRef};
 use crate::ui::explorer::{self, ExplorerAction, ExplorerState, TableRef};
@@ -82,6 +83,9 @@ mod views;
 
 #[cfg(all(test, target_os = "windows"))]
 mod readme_screenshots;
+
+/// Windows draws its own text this way; macOS stopped, and Linux desktops differ.
+const SUBPIXEL_TEXT_DEFAULT: bool = cfg!(windows);
 
 const STORAGE_KEY: &str = "datacraft_ui_state";
 const DEFAULT_FONT_SIZE: f32 = 13.0;
@@ -320,11 +324,15 @@ struct Persisted {
     save_on_row_change: bool,
     /// Islands Dark theme (Islands Light by default). Replaces the old `dark` (Darcula).
     islands_dark: bool,
+    /// Name of the imported JetBrains theme in use, instead of Islands.
+    custom_theme: Option<String>,
     font_size: f32,
     /// Interface and editor fonts picked in Settings.
     fonts: theme::FontChoice,
     /// Interface text size, in points (`None` = the system's default).
     interface_font_size: Option<f32>,
+    /// Text drawn with the screen's color stripes (`None` = the system's default).
+    subpixel_text: Option<bool>,
     /// The size 0.22.0–0.22.2 stored, 13 when untouched; only read, to keep a picked size.
     #[serde(rename = "ui_font_size", skip_serializing)]
     legacy_ui_font_size: Option<f32>,
@@ -376,9 +384,11 @@ impl Default for Persisted {
             object_information_hidden: false,
             save_on_row_change: false,
             islands_dark: false,
+            custom_theme: None,
             font_size: DEFAULT_FONT_SIZE,
             fonts: Default::default(),
             interface_font_size: None,
+            subpixel_text: None,
             legacy_ui_font_size: None,
             max_rows: 1000,
             auto_complete: true,
@@ -486,12 +496,19 @@ pub struct DataCraftApp {
     show_results: bool,
     dark: bool,
     applied_dark: Option<bool>,
+    /// Imported JetBrains themes, and the one in use.
+    themes: Vec<CustomTheme>,
+    custom_theme: Option<String>,
     font_size: f32,
     /// Interface and editor fonts, and the interface text size (Settings).
     fonts: theme::FontChoice,
     ui_font_size: f32,
     /// The fonts and size last installed, to reinstall them when they change.
-    applied_fonts: Option<(theme::FontChoice, f32)>,
+    applied_fonts: Option<(theme::FontChoice, f32, bool)>,
+    /// Text drawn with the screen's color stripes, as ClearType does.
+    subpixel_text: bool,
+    /// Whether this computer's graphics can do that.
+    subpixel_supported: bool,
     max_rows: usize,
     auto_complete: bool,
     status_msg: Option<(String, bool)>,
@@ -553,6 +570,11 @@ impl DataCraftApp {
         };
         let last_conn_id = conns.iter().map(|c| c.cfg.id).max().unwrap_or(0);
 
+        let subpixel_supported = cc.wgpu_render_state.as_ref().is_some_and(|render| {
+            egui_wgpu::supports_subpixel_text(&render.device, render.target_format)
+        });
+        let subpixel_text = persisted.subpixel_text.unwrap_or(SUBPIXEL_TEXT_DEFAULT);
+        theme::set_subpixel_rendering(subpixel_text && subpixel_supported);
         let ui_font_size = persisted.ui_font_size();
         theme::set_ui_font_size(ui_font_size);
         theme::install_fonts_with(&cc.egui_ctx, &persisted.fonts);
@@ -629,10 +651,14 @@ impl DataCraftApp {
             show_results: persisted.show_results,
             dark: persisted.islands_dark,
             applied_dark: None,
+            themes: custom_theme::load(),
+            custom_theme: None,
             font_size: persisted.font_size.clamp(8.0, 32.0),
             fonts: persisted.fonts.clone(),
             ui_font_size,
             applied_fonts: None,
+            subpixel_text,
+            subpixel_supported,
             max_rows: persisted.max_rows.max(1),
             auto_complete: persisted.auto_complete,
             status_msg: None,
@@ -657,6 +683,9 @@ impl DataCraftApp {
                 persisted.show_frame_stats,
             ),
         };
+        if persisted.custom_theme.is_some() {
+            app.pick_theme(app.dark, persisted.custom_theme);
+        }
         app.restore_tabs(persisted.consoles, persisted.active);
         app.refresh_saved_consoles();
         if app.check_updates && demo.is_none() {
@@ -670,7 +699,7 @@ impl DataCraftApp {
         }
         theme::apply(&cc.egui_ctx, app.dark);
         app.applied_dark = Some(app.dark);
-        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size));
+        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size, app.subpixel_text));
         app.perf.apply_style(&cc.egui_ctx);
         // Keyboard zoom is handled by the app (⌘= / ⌘- / ⌘0) so it is not applied twice.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -4531,8 +4560,8 @@ impl DataCraftApp {
                 M::ToggleExplorer => self.show_explorer = !self.show_explorer,
                 M::Navigate(cmd) if !modal => self.navigation_command(ctx, cmd),
                 M::ToggleResults => self.show_results = !self.show_results,
-                M::ThemeLight => self.dark = false,
-                M::ThemeDark => self.dark = true,
+                M::ThemeLight => self.pick_theme(false, None),
+                M::ThemeDark => self.pick_theme(true, None),
                 M::ZoomIn => self.zoom = zoom_in(self.zoom),
                 M::ZoomOut => self.zoom = zoom_out(self.zoom),
                 M::ZoomReset => self.zoom = 1.0,
@@ -4566,7 +4595,11 @@ impl DataCraftApp {
             }
         }
         if let Some(menu) = self.native_menu.as_ref() {
-            menu.sync(self.dark, self.show_explorer, self.show_results);
+            menu.sync(
+                self.custom_theme.is_none().then_some(self.dark),
+                self.show_explorer,
+                self.show_results,
+            );
         }
     }
 
@@ -4675,18 +4708,105 @@ impl DataCraftApp {
         });
     }
 
+    /// Islands (`None`) or an imported theme; one that is gone falls back to Islands.
+    fn pick_theme(&mut self, dark: bool, name: Option<String>) {
+        let theme = self.themes.iter().find(|t| Some(&t.name) == name.as_ref());
+        self.dark = theme.map_or(dark, |t| t.dark);
+        theme::set_custom(theme);
+        self.custom_theme = theme.map(|t| t.name.clone());
+        self.applied_dark = None;
+    }
+
+    fn theme_menu(&mut self, ui: &mut Ui) {
+        crate::ui::theme::menu(ui);
+        let mut picked = None;
+        for (dark, name) in [(false, "Islands Light"), (true, "Islands Dark")] {
+            let current = self.custom_theme.is_none() && self.dark == dark;
+            if ui.radio(current, name).clicked() {
+                picked = Some((dark, None));
+            }
+        }
+        // A single plugin may bring dozens of themes: the menu opens at the one in use.
+        let shown = ui.id().with("themes-shown");
+        let pass = ui.ctx().cumulative_pass_nr();
+        let last = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shown), pass));
+        let opened = last + 1 < pass;
+        egui::ScrollArea::vertical()
+            .id_salt("imported-themes")
+            .max_height(300.0)
+            .show(ui, |ui| {
+                for t in &self.themes {
+                    let current = self.custom_theme.as_ref() == Some(&t.name);
+                    let row = ui.radio(current, &t.name);
+                    if current && opened {
+                        row.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if row.clicked() {
+                        picked = Some((t.dark, Some(t.name.clone())));
+                    }
+                }
+            });
+        if let Some((dark, name)) = picked {
+            self.pick_theme(dark, name);
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .button(tr("Import JetBrains theme…"))
+            .on_hover_text(tr(
+                "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes",
+            ))
+            .clicked()
+        {
+            ui.close();
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title(tr("Import JetBrains Theme"))
+                .add_filter("JetBrains", &["jar", "zip", "json", "icls", "xml"])
+                .pick_file()
+            {
+                self.import_theme(&path);
+            }
+        }
+        if let Some(name) = self.custom_theme.clone()
+            && ui
+                .button(trf("Remove “{name}”", &[("name", &name)]))
+                .clicked()
+        {
+            ui.close();
+            match custom_theme::remove(&name) {
+                Ok(()) => {
+                    self.themes.retain(|t| t.name != name);
+                    self.pick_theme(self.dark, None);
+                }
+                Err(e) => self.error(trf("Could not remove the theme: {error}", &[("error", &e)])),
+            }
+        }
+    }
+
+    fn import_theme(&mut self, path: &std::path::Path) {
+        let imported = custom_theme::import(path)
+            .and_then(|themes| custom_theme::save(&themes).map(|()| themes));
+        match imported {
+            Ok(themes) => {
+                self.themes = custom_theme::load();
+                self.pick_theme(self.dark, Some(themes[0].name.clone()));
+                self.info(custom_theme::imported_message(&themes));
+            }
+            Err(e) => self.error(trf("Could not import the theme: {error}", &[("error", &e)])),
+        }
+    }
+
     fn view_menu(&mut self, ui: &mut Ui) {
         crate::ui::theme::menu(ui);
         let p = palette(self.dark);
-        ui.label(RichText::new(tr("Theme")).small().color(p.muted));
-        if ui.radio(!self.dark, "Islands Light").clicked() {
-            self.dark = false;
-            ui.close();
-        }
-        if ui.radio(self.dark, "Islands Dark").clicked() {
-            self.dark = true;
-            ui.close();
-        }
+        let theme = match &self.custom_theme {
+            Some(name) => name,
+            None if self.dark => "Islands Dark",
+            None => "Islands Light",
+        };
+        ui.menu_button(format!("{} ({theme})", tr("Theme")), |ui| {
+            self.theme_menu(ui)
+        });
         ui.separator();
         ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
         ui.checkbox(&mut self.show_results, tr("Services (results)"));
@@ -4788,6 +4908,21 @@ impl DataCraftApp {
                 );
                 ui.end_row();
             });
+        if self.subpixel_supported
+            && ui
+                .checkbox(&mut self.subpixel_text, tr("Subpixel text smoothing"))
+                .on_hover_text(tr(
+                    "Sharper text on screens at 100 % scale, like ClearType on Windows",
+                ))
+                .changed()
+        {
+            // The default size goes with it; a picked one stays.
+            let default = self.ui_font_size == theme::default_ui_font_size();
+            theme::set_subpixel_rendering(self.subpixel_text);
+            if default {
+                self.ui_font_size = theme::default_ui_font_size();
+            }
+        }
         self.ui_font_size = self.ui_font_size.round();
         self.font_size = self.font_size.round();
         if families.is_none() {
@@ -4871,7 +5006,7 @@ impl DataCraftApp {
                     ));
 
                     // Project widget uses the same mark as the native window and executable.
-                    let font = theme::bold(13.0);
+                    let font = theme::title(13.0);
                     let galley = ui
                         .painter()
                         .layout_no_wrap("DataCraft".into(), font, p.text);
@@ -5114,7 +5249,7 @@ impl DataCraftApp {
         }
         if stripe_button(
             &mut bottom,
-            Ico::Terminal,
+            Ico::NewConsole,
             false,
             &crate::shortcuts::format(tr("New console (⇧⌘N)")),
         )
@@ -7334,7 +7469,7 @@ impl eframe::App for DataCraftApp {
             ctx.set_zoom_factor(self.zoom);
             self.applied_zoom = Some(self.zoom);
         }
-        let fonts = (self.fonts.clone(), self.ui_font_size);
+        let fonts = (self.fonts.clone(), self.ui_font_size, self.subpixel_text);
         let fonts_changed = self.applied_fonts.as_ref() != Some(&fonts);
         if fonts_changed {
             theme::set_ui_font_size(self.ui_font_size);
@@ -7466,10 +7601,13 @@ impl eframe::App for DataCraftApp {
             },
             save_on_row_change: self.save_on_row_change,
             islands_dark: self.dark,
+            custom_theme: self.custom_theme.clone(),
             font_size: self.font_size,
             fonts: self.fonts.clone(),
             interface_font_size: (self.ui_font_size != theme::default_ui_font_size())
                 .then_some(self.ui_font_size),
+            subpixel_text: (self.subpixel_text != SUBPIXEL_TEXT_DEFAULT)
+                .then_some(self.subpixel_text),
             legacy_ui_font_size: None,
             max_rows: self.max_rows,
             auto_complete: self.auto_complete,
@@ -7640,10 +7778,14 @@ mod tests {
             show_results: true,
             dark: true,
             applied_dark: None,
+            themes: Vec::new(),
+            custom_theme: None,
             font_size: DEFAULT_FONT_SIZE,
             fonts: Default::default(),
             ui_font_size: theme::default_ui_font_size(),
             applied_fonts: None,
+            subpixel_text: false,
+            subpixel_supported: false,
             max_rows: 1000,
             auto_complete: true,
             status_msg: None,

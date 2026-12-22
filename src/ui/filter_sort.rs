@@ -5,6 +5,11 @@ use crate::i18n::tr;
 use crate::ui::{icons::Ico, theme};
 use egui::Ui;
 
+/// The text of a toggle: also readable over the selection color.
+fn choice(ui: &Ui, text: &str) -> egui::RichText {
+    egui::RichText::new(text).color(theme::pal(ui).text)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operator {
     Equal,
@@ -214,7 +219,7 @@ impl Connector {
         if has_next {
             let response = ui.add_sized(
                 egui::vec2(48.0, 22.0),
-                egui::Button::new(self.keyword()).selected(*self == Self::Or),
+                egui::Button::new(choice(ui, self.keyword())).selected(*self == Self::Or),
             );
             if response
                 .on_hover_text(tr(
@@ -249,6 +254,11 @@ impl From<Node> for FilterRow {
     }
 }
 
+/// A row's button, no taller than its fields.
+fn small_button(ui: &mut egui::Ui, icon: Ico, enabled: bool, tip: &str) -> egui::Response {
+    theme::icon_button_sized(ui, icon, enabled, tip, 20.0)
+}
+
 impl Group {
     fn sql(&self, driver: Driver, columns: &[ColumnInfo]) -> Result<Option<String>, &'static str> {
         let mut clauses = Vec::new();
@@ -271,7 +281,7 @@ impl Group {
 
     fn show(&mut self, ui: &mut Ui, columns: &[ColumnInfo], depth: usize) {
         ui.horizontal(|ui| {
-            if theme::add_button(ui, Ico::Plus, tr("Add condition")).clicked() {
+            if theme::tool_button(ui, Ico::Plus, tr("Add condition"), false).clicked() {
                 self.children.push(
                     Node::Condition(Condition::new(
                         columns.first().map(|c| c.name.clone()).unwrap_or_default(),
@@ -281,7 +291,7 @@ impl Group {
             }
             if ui
                 .add_enabled_ui(depth < 8, |ui| {
-                    theme::add_button(ui, Ico::Folder, tr("Add group"))
+                    theme::tool_button(ui, Ico::Group, tr("Add group"), false)
                 })
                 .inner
                 .clicked()
@@ -302,7 +312,7 @@ impl Group {
                     ui.horizontal(|ui| {
                         ui.strong(")");
                         row.connector.show(ui, index + 1 < len);
-                        if ui.small_button("×").clicked() {
+                        if small_button(ui, Ico::Close, true, tr("Remove")).clicked() {
                             remove = Some(index);
                         }
                     });
@@ -348,7 +358,7 @@ impl Group {
                             ui.add(egui::TextEdit::singleline(&mut c.second).desired_width(140.0));
                         }
                         row.connector.show(ui, index + 1 < len);
-                        if ui.small_button("×").clicked() {
+                        if small_button(ui, Ico::Close, true, tr("Remove")).clicked() {
                             remove = Some(index);
                         }
                     });
@@ -452,7 +462,7 @@ impl FilterSort {
                         ui.horizontal(|ui| {
                             ui.strong(tr("Filter"));
                             if ui
-                                .selectable_label(!self.text_mode, tr("Builder"))
+                                .selectable_label(!self.text_mode, choice(ui, tr("Builder")))
                                 .clicked()
                             {
                                 if self.text_mode
@@ -467,7 +477,10 @@ impl FilterSort {
                                     self.text_mode = false;
                                 }
                             }
-                            if ui.selectable_label(self.text_mode, tr("Text")).clicked() {
+                            if ui
+                                .selectable_label(self.text_mode, choice(ui, tr("Text")))
+                                .clicked()
+                            {
                                 if !self.text_mode
                                     && let Ok((w, o)) = self.sql(driver, columns)
                                 {
@@ -495,7 +508,8 @@ impl FilterSort {
                         ui.horizontal(|ui| {
                             ui.strong(tr("Sort By"));
                             if !self.text_mode
-                                && theme::add_button(ui, Ico::Plus, tr("Add sort column")).clicked()
+                                && theme::tool_button(ui, Ico::Plus, tr("Add sort column"), false)
+                                    .clicked()
                             {
                                 self.sort.push(SortRule {
                                     enabled: true,
@@ -541,19 +555,24 @@ impl FilterSort {
                                                     tr("Descending"),
                                                 );
                                             });
-                                        if ui
-                                            .add_enabled(index > 0, egui::Button::new("↑"))
+                                        if small_button(ui, Ico::MoveUp, index > 0, tr("Move up"))
                                             .clicked()
                                         {
                                             swap = Some((index, index - 1));
                                         }
-                                        if ui
-                                            .add_enabled(index + 1 < len, egui::Button::new("↓"))
-                                            .clicked()
+                                        if small_button(
+                                            ui,
+                                            Ico::MoveDown,
+                                            index + 1 < len,
+                                            tr("Move down"),
+                                        )
+                                        .clicked()
                                         {
                                             swap = Some((index, index + 1));
                                         }
-                                        if ui.small_button("×").clicked() {
+                                        if small_button(ui, Ico::Close, true, tr("Remove"))
+                                            .clicked()
+                                        {
                                             remove = Some(index);
                                         }
                                     });
@@ -566,7 +585,7 @@ impl FilterSort {
                             }
                         }
                         ui.horizontal(|ui| {
-                            if theme::tool_button(ui, Ico::Submit, tr("Apply"), false).clicked() {
+                            if theme::tool_button(ui, Ico::Apply, tr("Apply"), false).clicked() {
                                 match self.sql(driver, columns) {
                                     Ok(sql) => {
                                         self.pending = Some(sql);
@@ -576,7 +595,9 @@ impl FilterSort {
                                     Err(error) => self.error = Some(error.into()),
                                 }
                             }
-                            if theme::tool_button(ui, Ico::Revert, tr("Clear"), false).clicked() {
+                            if theme::tool_button(ui, Ico::ClearFilter, tr("Clear"), false)
+                                .clicked()
+                            {
                                 self.filter = Group::default();
                                 self.sort.clear();
                                 self.where_text.clear();
@@ -879,7 +900,7 @@ mod tests {
         assert!(h.query_by_label("All (AND)").is_none());
         assert!(h.query_by_label("Any (OR)").is_none());
         let connector = h.get_all_by_label("AND").nth(2).unwrap();
-        let remove = h.get_all_by_label("×").nth(2).unwrap();
+        let remove = h.get_all_by_label("Remove").nth(2).unwrap();
         assert!(connector.rect().right() <= remove.rect().left());
         assert!((connector.rect().center().y - remove.rect().center().y).abs() < 2.0);
         connector.click();

@@ -293,7 +293,7 @@ impl ConnectionDialog {
                     pos2(outer.left() + 18.0, outer.top() + TITLE_H / 2.0),
                     egui::Align2::LEFT_CENTER,
                     tr("Data Sources and Drivers"),
-                    theme::bold(13.0),
+                    theme::title(13.0),
                     p.text,
                 );
                 ui.painter().hline(outer.x_range(), body.top(), line);
@@ -419,7 +419,7 @@ impl ConnectionDialog {
     fn data_source_list(&mut self, ui: &mut Ui, p: &Palette) {
         ui.label(
             RichText::new(tr("Data Sources"))
-                .font(theme::bold(13.0))
+                .font(theme::title(13.0))
                 .color(p.text),
         );
         ui.add_space(6.0);
@@ -912,11 +912,11 @@ impl ConnectionDialog {
                 }
                 if selected < jumps {
                     ui.add_space(8.0);
-                    if ui.add_enabled(selected > 0, egui::Button::new("←")).on_hover_text(tr("Earlier")).clicked() {
+                    if theme::icon_button(ui, Ico::ChevronLeft, selected > 0, tr("Earlier")).clicked() {
                         s.jumps.swap(selected, selected - 1);
                         self.ssh_hop = selected - 1;
                     }
-                    if ui.add_enabled(selected + 1 < jumps, egui::Button::new("→")).on_hover_text(tr("Later")).clicked() {
+                    if theme::icon_button(ui, Ico::ChevronRight, selected + 1 < jumps, tr("Later")).clicked() {
                         s.jumps.swap(selected, selected + 1);
                         self.ssh_hop = selected + 1;
                     }

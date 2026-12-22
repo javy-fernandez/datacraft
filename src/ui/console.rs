@@ -9,6 +9,7 @@ use crate::ui::results::{self, OutputEntry, ResultView};
 use crate::ui::theme::{self, pal, palette};
 use crate::ui::{ConnStatusKind, ConnSummary, byte_to_char, char_to_byte, quote_ident};
 use crate::worker::ConnId;
+use egui::emath::GuiRounding as _;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Event, FontId, Key, Modifiers, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use std::hash::{Hash, Hasher};
@@ -122,6 +123,8 @@ pub struct Console {
     /// Selection range (chars, sorted) from the last frame.
     pub cursor: Option<(usize, usize)>,
     hl_cache: Option<(u64, LayoutJob)>,
+    /// The laid out text and its copy with the glyphs centered in their lines.
+    centered: Option<(Arc<egui::Galley>, Arc<egui::Galley>)>,
     completion: Option<Completion>,
     /// If Some, the tab is a table data editor instead of a console.
     pub table: Option<TableTab>,
@@ -341,6 +344,7 @@ impl Console {
             result_tab: ResultTab::Output,
             cursor: None,
             hl_cache: None,
+            centered: None,
             completion: None,
             table: None,
             replace_view: None,
@@ -644,10 +648,12 @@ impl Console {
             }
             theme::toolbar_separator(ui);
             if let Some(editor) = &mut self.routine {
-                if theme::icon_tab(ui, Ico::Structure, tr("Parameters"), editor.outline).clicked() {
+                if theme::icon_tab(ui, Ico::Parameters, tr("Parameters"), editor.outline).clicked()
+                {
                     editor.outline = !editor.outline;
                 }
-                if theme::icon_tab(ui, Ico::Code, tr("SQL Snippets"), editor.snippets).clicked() {
+                if theme::icon_tab(ui, Ico::Snippets, tr("SQL Snippets"), editor.snippets).clicked()
+                {
                     editor.snippets = !editor.snippets;
                 }
             }
@@ -659,7 +665,7 @@ impl Console {
         if let Some(editor) = &mut self.routine {
             ui.horizontal(|ui| {
                 for (page, icon, label) in [
-                    (RoutinePage::Definition, Ico::Code, tr("Definition")),
+                    (RoutinePage::Definition, Ico::Ddl, tr("Definition")),
                     (RoutinePage::Comment, Ico::Comment, tr("Comment")),
                     (RoutinePage::Preview, Ico::Eye, tr("SQL Preview")),
                 ] {
@@ -749,7 +755,7 @@ impl Console {
                         }
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for (label, snippet) in snippets {
-                                if theme::flat_button(ui, Some(Ico::Code), label, FontId::proportional(crate::ui::theme::ui_px(12.0)), false, !busy).on_hover_text(snippet).clicked() {
+                                if theme::flat_button(ui, Some(Ico::Snippets), label, FontId::proportional(crate::ui::theme::ui_px(12.0)), false, !busy).on_hover_text(snippet).clicked() {
                                     self.insert_text(ui.ctx(), snippet);
                                 }
                                 ui.separator();
@@ -799,12 +805,8 @@ impl Console {
                     }
                     _ => tr("No changes").to_string(),
                 };
-                let mut job = sql::highlight_for(
-                    &preview,
-                    cx.driver,
-                    cx.dark,
-                    FontId::monospace(cx.font_size),
-                );
+                let mut job =
+                    sql::highlight_for(&preview, cx.driver, cx.dark, theme::mono(ui, cx.font_size));
                 job.wrap.max_width = if self.routine.as_ref().is_some_and(|r| r.word_wrap) {
                     ui.available_width()
                 } else {
@@ -1251,28 +1253,22 @@ impl Console {
             }
             changed = resp.changed();
             let has_matches = !matches.is_empty();
-            if theme::flat_button(
+            if theme::icon_button(
                 ui,
-                None,
-                "↑",
-                FontId::proportional(crate::ui::theme::ui_px(14.0)),
-                false,
+                Ico::MoveUp,
                 has_matches,
+                &crate::shortcuts::format(tr("Previous match (⇧⌘G)")),
             )
-            .on_hover_text(crate::shortcuts::format(tr("Previous match (⇧⌘G)")))
             .clicked()
             {
                 cmds.push(EditCmd::FindPrev);
             }
-            if theme::flat_button(
+            if theme::icon_button(
                 ui,
-                None,
-                "↓",
-                FontId::proportional(crate::ui::theme::ui_px(14.0)),
-                false,
+                Ico::MoveDown,
                 has_matches,
+                &crate::shortcuts::format(tr("Next match (⌘G)")),
             )
-            .on_hover_text(crate::shortcuts::format(tr("Next match (⌘G)")))
             .clicked()
             {
                 cmds.push(EditCmd::FindNext);
@@ -1280,7 +1276,7 @@ impl Console {
             if ui
                 .add(egui::Button::selectable(
                     f.case_sensitive,
-                    RichText::new("Aa").font(theme::bold(12.5)),
+                    RichText::new("Aa").font(theme::title(12.5)),
                 ))
                 .on_hover_text(tr("Match case"))
                 .clicked()
@@ -1374,7 +1370,7 @@ impl Console {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(tr("Query History"))
-                                    .font(theme::bold(13.0))
+                                    .font(theme::title(13.0))
                                     .color(p.text),
                             );
                             ui.with_layout(
@@ -1700,7 +1696,7 @@ impl Console {
         let aborted = self.tx.is_some_and(|t| t.aborted);
         if theme::flat_button(
             ui,
-            Some(Ico::Submit),
+            Some(Ico::Apply),
             tr("Commit"),
             font.clone(),
             false,
@@ -1856,7 +1852,7 @@ impl Console {
                     }
                     if theme::icon_button(
                         ui,
-                        Ico::Structure,
+                        Ico::Plan,
                         !busy,
                         &crate::shortcuts::format(tr(
                             "Explain plan of the current statement (⇧⌘E)",
@@ -1973,8 +1969,13 @@ impl Console {
                             theme::toolbar_separator(ui);
                         }
                         let was_open = t.view.cell_editor;
-                        if theme::tool_button(ui, Ico::Edit, tr("Cell Editor"), t.view.cell_editor)
-                            .clicked()
+                        if theme::tool_button(
+                            ui,
+                            Ico::EditCell,
+                            tr("Cell Editor"),
+                            t.view.cell_editor,
+                        )
+                        .clicked()
                         {
                             t.view.cell_editor = !t.view.cell_editor;
                         }
@@ -2013,17 +2014,18 @@ impl Console {
                         Some(tr("Manual transactions are available in SQL consoles")),
                         actions,
                     );
-                    theme::toolbar_separator(ui);
-                    if theme::icon_button(ui, Ico::Ddl, cx.columns.is_some(), tr("Show table DDL"))
-                        .clicked()
-                    {
-                        actions.push(ConsoleAction::Ddl);
-                    }
+                    ui.add_space(4.0);
                     if let Some(t) = self.table.as_mut() {
                         let editable =
                             !busy && self.results.last().is_some_and(|v| v.edit.is_some());
                         ui.add_enabled(editable, egui::Checkbox::new(&mut t.save_on_row_change, tr("Save on row change")))
                     .on_hover_text(tr("Automatically submit all pending grid changes when leaving the edited rows. Off by default."));
+                    }
+                    theme::toolbar_separator(ui);
+                    if theme::icon_button(ui, Ico::Ddl, cx.columns.is_some(), tr("Show table DDL"))
+                        .clicked()
+                    {
+                        actions.push(ConsoleAction::Ddl);
                     }
                     self.busy_label(ui);
                 }
@@ -2158,7 +2160,8 @@ impl Console {
                         t.page_input = page.to_string();
                     }
                     // The parent lays out this group from right to left.
-                    let settings = theme::icon_button(ui, Ico::Gear, !busy && sql, tr("Page size"));
+                    let settings =
+                        theme::icon_button(ui, Ico::PageSize, !busy && sql, tr("Page size"));
                     egui::Popup::menu(&settings).show(|ui| {
                         crate::ui::theme::menu(ui);
                         for size in [100, 500, 1000, 5000] {
@@ -2171,10 +2174,13 @@ impl Console {
                             }
                         }
                     });
-                    if ui
-                        .add_enabled(!busy && sql, egui::Button::new("›|"))
-                        .on_hover_text(tr("Last page (counts rows)"))
-                        .clicked()
+                    if theme::icon_button(
+                        ui,
+                        Ico::Last,
+                        !busy && sql,
+                        tr("Last page (counts rows)"),
+                    )
+                    .clicked()
                     {
                         actions.push(ConsoleAction::Page(PageMove::Last));
                     }
@@ -2216,13 +2222,17 @@ impl Console {
                     {
                         actions.push(ConsoleAction::Page(PageMove::Previous));
                     }
-                    if ui
-                        .add_enabled(!busy && sql && t.offset > 0, egui::Button::new("|‹"))
-                        .on_hover_text(tr("First page"))
-                        .clicked()
+                    if theme::icon_button(
+                        ui,
+                        Ico::First,
+                        !busy && sql && t.offset > 0,
+                        tr("First page"),
+                    )
+                    .clicked()
                     {
                         actions.push(ConsoleAction::Page(PageMove::First));
                     }
+                    ui.add_space(8.0);
                     if let Some(view) = self.results.last() {
                         ui.label(trf(
                             "{n}{plus} rows",
@@ -2387,7 +2397,7 @@ impl Console {
                                     ui.close();
                                 }
                             });
-                            ui.add_space(12.0);
+                            ui.add_space(inspector::FIELD_GAP);
                         }
                     } else {
                         ui.label(tr("Select a row to see its values"));
@@ -2439,7 +2449,7 @@ impl Console {
         ui.painter().vline(
             left.right(),
             rect.y_range().shrink(6.0),
-            Stroke::new(1.0, p.grid),
+            Stroke::new(1.0, p.separator),
         );
         let mut submit = false;
         // InfluxDB: a Flux predicate on `r` and the time range (see `influx::table_query`). Kusto:
@@ -2458,8 +2468,8 @@ impl Console {
             icons::paint(
                 ui.painter(),
                 Rect::from_min_size(
-                    pos2(r.left() + 12.0, r.center().y - 7.0),
-                    egui::Vec2::splat(14.0),
+                    pos2(r.left() + 12.0, r.center().y - 8.0),
+                    egui::Vec2::splat(16.0),
                 ),
                 ico,
                 p.icon,
@@ -2467,7 +2477,7 @@ impl Console {
                 true,
             );
             let edit_rect = Rect::from_min_max(
-                pos2(r.left() + 32.0, r.top() + 4.0),
+                pos2(r.left() + 34.0, r.top() + 4.0),
                 pos2(r.right() - 8.0, r.bottom() - 4.0),
             );
             let mut child = ui.new_child(
@@ -2478,12 +2488,20 @@ impl Console {
             let resp = child.add(
                 egui::TextEdit::singleline(text)
                     .id(egui::Id::new((salt, id)))
-                    .hint_text(RichText::new(hint).monospace().color(p.disabled))
-                    .font(FontId::monospace(13.0))
+                    .hint_text(
+                        RichText::new(hint)
+                            .font(theme::mono(ui, 13.0))
+                            .color(p.muted),
+                    )
+                    .font(theme::mono(&child, 13.0))
                     .frame(egui::Frame::NONE)
                     .background_color(egui::Color32::TRANSPARENT)
                     .desired_width(edit_rect.width()),
             );
+            if resp.has_focus() {
+                ui.painter()
+                    .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, p.accent));
+            }
             if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 submit = true;
             }
@@ -2502,7 +2520,7 @@ impl Console {
             ui.add_space(14.0);
             ui.label(
                 RichText::new(tr("Services"))
-                    .font(theme::bold(13.5))
+                    .font(theme::title(13.0))
                     .color(p.text),
             );
             ui.add_space(10.0);
@@ -2531,7 +2549,7 @@ impl Console {
                             ui.horizontal_centered(|ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
                                 let out_err = self.log.last().is_some_and(|e| e.is_error);
-                                let out_ico = if out_err { Ico::Problems } else { Ico::Console };
+                                let out_ico = if out_err { Ico::Problems } else { Ico::Output };
                                 let has_results = !self.results.is_empty();
                                 let (out, _) = theme::tab(
                                     ui,
@@ -2699,7 +2717,8 @@ impl Console {
         }
         self.navigation_keys(ui, cmds);
         let pal = palette(cx.dark);
-        let font = FontId::monospace(cx.font_size);
+        let font = theme::mono(ui, cx.font_size);
+        let line_h = theme::code_line_height(&font);
         let editor_id = self.editor_id();
         let focused = ui.memory(|m| m.has_focus(editor_id));
         let busy = self.is_busy();
@@ -2753,7 +2772,8 @@ impl Console {
         // Layouter caching the highlighted LayoutJob.
         let dark = cx.dark;
         let driver = cx.driver;
-        let font_size = cx.font_size;
+        let code_font = font.clone();
+        let font_size = font.size;
         // Find bar matches are painted with a background (the selected one stronger).
         let search = self
             .find
@@ -2762,6 +2782,13 @@ impl Console {
             .map(|f| (f.query.clone(), f.case_sensitive, f.whole_word));
         let selected = self.cursor;
         let hl_cache = &mut self.hl_cache;
+        let centered = &mut self.centered;
+        let text_shift = {
+            let natural = ui.fonts_mut(|f| f.row_height(&font));
+            ((line_h - natural) / 2.0)
+                .max(0.0)
+                .round_to_pixels(ui.pixels_per_point())
+        };
         let text_revision = std::cell::Cell::new(self.navigation.revision());
         let word_wrap = self.routine.as_ref().is_some_and(|r| r.word_wrap);
         let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
@@ -2770,6 +2797,7 @@ impl Console {
             text.hash(&mut h);
             text_revision.set(h.finish());
             dark.hash(&mut h);
+            theme::revision().hash(&mut h);
             driver.hash(&mut h);
             font_size.to_bits().hash(&mut h);
             search.hash(&mut h);
@@ -2780,8 +2808,10 @@ impl Console {
             let mut job = match hl_cache {
                 Some((k, job)) if *k == key => job.clone(),
                 _ => {
-                    let mut job =
-                        sql::highlight_for(text, driver, dark, FontId::monospace(font_size));
+                    let mut job = sql::highlight_for(text, driver, dark, code_font.clone());
+                    for section in &mut job.sections {
+                        section.format.line_height = Some(line_h);
+                    }
                     job.wrap.max_width = f32::INFINITY;
                     if let Some((q, case, whole)) = &search {
                         let (other, current) = match_colors(dark);
@@ -2799,17 +2829,25 @@ impl Console {
                 }
             };
             job.wrap.max_width = if word_wrap { wrap } else { f32::INFINITY };
-            ui.fonts_mut(|f| f.layout_job(job))
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            match centered {
+                Some((source, shifted)) if Arc::ptr_eq(source, &galley) => shifted.clone(),
+                _ => {
+                    let shifted = Arc::new(shift_text(&galley, text_shift));
+                    *centered = Some((galley, shifted.clone()));
+                    shifted
+                }
+            }
         };
 
-        let row_h = ui.fonts_mut(|f| f.row_height(&font));
+        let row_h = line_h;
         let line_count = self
             .navigation
             .line_count()
             .unwrap_or_else(|| self.text.bytes().filter(|&b| b == b'\n').count() + 1);
         let digits = line_count.to_string().len().max(2) as f32;
         let gutter_w = if self.navigation.saved.line_numbers {
-            digits * cx.font_size * 0.62 + 42.0
+            digits * font_size * 0.62 + 42.0
         } else {
             30.0
         };
@@ -2886,6 +2924,7 @@ impl Console {
 
                         let mut line = 1;
                         let mut start_of_line = true;
+                        let mut guides: Vec<f32> = Vec::new();
                         for row in &output.galley.rows {
                             let y = output.galley_pos.y + row.pos.y;
                             if y > ui.clip_rect().bottom() { break; }
@@ -2894,6 +2933,19 @@ impl Console {
                                     line += 1;
                                     start_of_line = row.ends_with_newline;
                                     continue;
+                                }
+                                // Indent guides, one per four columns before the text; blank lines
+                                // continue those above.
+                                if let Some(indent) = row.glyphs.iter().position(|g| !g.chr.is_whitespace()) {
+                                    guides.clear();
+                                    guides.extend(row.glyphs[..indent].iter().step_by(4).skip(1).map(|g| g.pos.x));
+                                }
+                                for x in &guides {
+                                    ui.painter().vline(
+                                        output.galley_pos.x + x,
+                                        y..=y + row.height(),
+                                        Stroke::new(1.0, pal.indent_guide),
+                                    );
                                 }
                                 let on_caret = line == caret_line;
                                 if on_caret && focused {
@@ -2904,7 +2956,7 @@ impl Console {
                                     ui.painter().set(caret_bg, egui::Shape::rect_filled(r, 0.0, pal.caret_row));
                                 }
                                 if self.navigation.saved.line_numbers { ui.painter().text(
-                                    egui::pos2(gutter_rect.right() - 4.0, y),
+                                    egui::pos2(gutter_rect.right() - 4.0, y + text_shift),
                                     egui::Align2::RIGHT_TOP,
                                     line.to_string(),
                                     font.clone(),
@@ -2915,11 +2967,11 @@ impl Console {
                                     let r = Rect::from_min_size(pos2(gutter_rect.left() + 5.0, y), vec2(17.0, row.height()));
                                     let response = ui.interact(r, editor_id.with(("run_statement", idx)), Sense::click()).on_hover_text(tr("Execute this statement"));
                                     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,!busy,trf("Execute statement {n}",&[("n",&(idx+1))])));
-                                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "▶", FontId::proportional(crate::ui::theme::ui_px(11.0)), green);
+                                    icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(12.0, 12.0)), Ico::Play, green, &pal, !busy);
                                     if response.clicked() && !busy { gutter_run = Some(idx); }
                                 }
                                 if bookmark_lines.contains(&line) {
-                                    ui.painter().text(pos2(gutter_rect.left() + 24.0, y), egui::Align2::LEFT_TOP, "◆", font.clone(), pal.accent);
+                                    ui.painter().text(pos2(gutter_rect.left() + 24.0, y + text_shift), egui::Align2::LEFT_TOP, "◆", font.clone(), pal.accent);
                                 }
                                 if let Some(&problem_index) = problem_lines.get(&line) {
                                     let problem = &index.issues[problem_index];
@@ -3079,17 +3131,9 @@ impl Console {
                                             true,
                                         );
                                     }
-                                    let font = if item.kind == ItemKind::Keyword {
-                                        theme::mono_bold(13.0)
-                                    } else {
-                                        FontId::monospace(13.0)
-                                    };
+                                    let font = FontId::monospace(13.0);
                                     let color = if item.kind == ItemKind::Keyword {
-                                        if pal.dark {
-                                            egui::Color32::from_rgb(0xCF, 0x8E, 0x6D)
-                                        } else {
-                                            egui::Color32::from_rgb(0x00, 0x33, 0xB3)
-                                        }
+                                        theme::syntax(pal.dark).keyword
                                     } else {
                                         pal.text
                                     };
@@ -4038,6 +4082,20 @@ fn tx_pill(ui: &mut Ui, tx: &crate::worker::TxInfo) {
 }
 
 /// Thin full-width horizontal line (separator inside an island).
+/// Moves the glyphs down within their rows: egui puts them at the top of taller lines.
+fn shift_text(galley: &egui::Galley, dy: f32) -> egui::Galley {
+    let mut galley = galley.clone();
+    for placed in &mut galley.rows {
+        let row = Arc::make_mut(&mut placed.row);
+        let glyphs = row.visuals.glyph_vertex_range.clone();
+        for vertex in &mut row.visuals.mesh.vertices[glyphs] {
+            vertex.pos.y += dy;
+        }
+        row.visuals.mesh_bounds.max.y += dy;
+    }
+    galley
+}
+
 fn hline(ui: &mut Ui) {
     let p = pal(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
@@ -4129,6 +4187,22 @@ mod tests {
             );
         h.run_steps(3);
         h
+    }
+
+    #[test]
+    fn information_leaves_out_fields_without_a_value() {
+        use egui_kittest::kittest::Queryable;
+        let info = crate::db::object_info::ObjectInfo {
+            engine: Some("InnoDB".into()),
+            ..Default::default()
+        };
+        let mut h = egui_kittest::Harness::new_ui(|ui| {
+            crate::ui::inspector::table_fields(ui, Some(&info));
+        });
+        h.run_steps(2);
+        assert!(h.query_by_label("InnoDB").is_some());
+        assert!(h.query_by_label("Collation").is_none());
+        assert!(h.query_by_label("—").is_none());
     }
 
     /// #85: a right click inside the selection keeps it, and the menu cuts it.
@@ -4287,6 +4361,11 @@ mod tests {
     #[test]
     #[ignore = "Requires a GPU; renders the database workspace using synthetic data"]
     fn render_database_workspace() {
+        render_workspace(true, "");
+        render_workspace(false, "-light");
+    }
+
+    fn render_workspace(dark: bool, suffix: &str) {
         use crate::app::{ConnState, ConnStatus};
         use crate::db::{ConnectionConfig, DatabaseInfo};
         use crate::ui::explorer::{self, ExplorerState};
@@ -4430,7 +4509,7 @@ mod tests {
                 move |ui, console: &mut Console| {
                     if std::mem::take(&mut first) {
                         theme::install_fonts(ui.ctx());
-                        theme::apply(ui.ctx(), true);
+                        theme::apply(ui.ctx(), dark);
                         return;
                     }
                     egui::Panel::left("fixture_explorer")
@@ -4470,13 +4549,23 @@ mod tests {
             "table folders start collapsed"
         );
         assert!(h.query_by_label("Backups").is_some());
-        h.render().unwrap().save(dir.join("workspace.png")).unwrap();
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("workspace{suffix}.png")))
+            .unwrap();
+        // Over the header of `status`.
+        h.hover_at(pos2(560.0, 151.0));
+        h.run_steps(2);
+        h.render()
+            .unwrap()
+            .save(dir.join(format!("header-hover{suffix}.png")))
+            .unwrap();
         h.get_by_label("Filter & Sort").click();
         h.run_steps(4);
         assert!(h.query_by_label("Sort By").is_some());
         h.render()
             .unwrap()
-            .save(dir.join("filter-sort.png"))
+            .save(dir.join(format!("filter-sort{suffix}.png")))
             .unwrap();
         h.get_by_label("Filter & Sort").click();
         h.get_by_label("Cell Editor").click();
@@ -4487,20 +4576,20 @@ mod tests {
         );
         h.render()
             .unwrap()
-            .save(dir.join("cell-editor.png"))
+            .save(dir.join(format!("cell-editor{suffix}.png")))
             .unwrap();
         h.get_by_label("Cell Editor").click();
         h.get_by_label("Record").click();
         h.run_steps(4);
         h.render()
             .unwrap()
-            .save(dir.join("record-inspector.png"))
+            .save(dir.join(format!("record-inspector{suffix}.png")))
             .unwrap();
         h.get_by_label("Column").click();
         h.run_steps(4);
         h.render()
             .unwrap()
-            .save(dir.join("column-inspector.png"))
+            .save(dir.join(format!("column-inspector{suffix}.png")))
             .unwrap();
     }
 

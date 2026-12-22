@@ -6,6 +6,7 @@ pub mod connection_dialog;
 pub mod console;
 pub mod copy_dialog;
 pub mod create_dialog;
+pub mod custom_theme;
 pub mod dashboard;
 pub mod drop_dialog;
 pub mod editing;
