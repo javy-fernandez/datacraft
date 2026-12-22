@@ -2084,6 +2084,27 @@
     "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "このコンピューターにのみ保存し、パスワードを含むステートメントは除きます。オフにするとファイルは削除され、履歴は DataCraft を閉じるまで保持されます",
     "Failed after {time}": "{time} 後に失敗",
     "All connections": "すべての接続",
-    "by name": "名前から"
+    "by name": "名前から",
+    "Change to another workspace to delete it": "削除するには別のワークスペースに切り替えてください",
+    "Changing the workspace will discard the changes not sent to the server.": "ワークスペースを切り替えると、サーバーに送信していない変更は破棄されます。",
+    "Commit the changes or roll them back before changing the workspace.": "ワークスペースを切り替える前に、変更をコミットまたはロールバックしてください。",
+    "Commit the changes or roll them back before removing the connection.": "接続を外す前に、変更をコミットまたはロールバックしてください。",
+    "Connections": "接続",
+    "Could not delete the workspace: {error}": "ワークスペースを削除できませんでした: {error}",
+    "Delete workspace": "ワークスペースを削除",
+    "Delete “{name}” with its tabs and dashboards? This action cannot be undone.": "「{name}」をタブとダッシュボードごと削除しますか？この操作は元に戻せません。",
+    "It is also deleted from: {workspaces}": "次からも削除されます: {workspaces}",
+    "Its connections, their passwords and the .sql files are kept.": "接続、そのパスワード、.sql ファイルは残ります。",
+    "Manage Workspaces…": "ワークスペースの管理…",
+    "New Workspace…": "新規ワークスペース…",
+    "New workspace": "新規ワークスペース",
+    "Remove from workspace": "ワークスペースから外す",
+    "The shortcut's connection is in no workspace: add it in Manage Workspaces…": "ショートカットの接続はどのワークスペースにもありません。「ワークスペースの管理…」で追加してください",
+    "Workspace": "ワークスペース",
+    "Workspaces": "ワークスペース",
+    "in no workspace": "どのワークスペースにもなし",
+    "“{console}” has unsaved changes or is still running": "「{console}」に未保存の変更があるか、まだ実行中です",
+    "“{console}” is still running: wait for it or stop it to change the workspace": "「{console}」はまだ実行中です。ワークスペースを切り替えるには、完了を待つか停止してください",
+    "“{name}” is in no workspace now. It can be added again in Manage Workspaces…": "「{name}」はどのワークスペースにもなくなりました。「ワークスペースの管理…」で再度追加できます"
   }
 }

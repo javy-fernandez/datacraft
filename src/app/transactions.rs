@@ -33,6 +33,10 @@ pub(super) enum TxThen {
         delete: Vec<ConnId>,
         close_dialog: bool,
     },
+    /// Change to another workspace.
+    Workspace(u64),
+    /// Take a connection out of the workspace.
+    HideConnection(ConnId),
     Quit,
 }
 
@@ -114,6 +118,8 @@ impl DataCraftApp {
                 delete,
                 close_dialog,
             } => self.apply_connections(save, delete, close_dialog),
+            TxThen::Workspace(id) => self.next_workspace = Some(id),
+            TxThen::HideConnection(conn) => self.hide_connection(conn),
             TxThen::Quit => {
                 self.quit_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -468,6 +474,12 @@ impl DataCraftApp {
             TxThen::Connections { .. } => tr(
                 "Commit the changes or roll them back before the data source is saved or deleted.",
             ),
+            TxThen::Workspace(_) => {
+                tr("Commit the changes or roll them back before changing the workspace.")
+            }
+            TxThen::HideConnection(_) => {
+                tr("Commit the changes or roll them back before removing the connection.")
+            }
             TxThen::Quit => tr("Commit the changes or roll them back before DataCraft quits."),
         };
         let busy = running.first().and_then(title).map(|name| {

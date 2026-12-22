@@ -15,6 +15,7 @@ mod table_shortcut;
 mod ui;
 mod update;
 mod worker;
+mod workspace;
 
 fn main() -> eframe::Result {
     if std::env::args_os()
@@ -66,7 +67,8 @@ fn main() -> eframe::Result {
         "DataCraft",
         options,
         Box::new(move |cc| {
-            let mut app = app::DataCraftApp::new(cc);
+            let conn = shortcut.as_ref().map(|target| target.connection);
+            let mut app = app::DataCraftApp::new(cc, conn);
             if let Some(target) = shortcut {
                 app.start_table_shortcut(target);
             }

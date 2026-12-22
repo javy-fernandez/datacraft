@@ -41,6 +41,8 @@ impl Default for ExplorerSettings {
 
 #[derive(Default)]
 pub struct ExplorerState {
+    /// Connections can be taken out of the workspace.
+    pub several_workspaces: bool,
     pub settings: ExplorerSettings,
     pub backups: Vec<crate::db::backup::BackupRecord>,
     /// Finished restores, for the restore dialog's history.
@@ -138,6 +140,8 @@ pub enum ExplorerAction {
     Edit(ConnId),
     Duplicate(ConnId),
     Delete(ConnId),
+    /// The connection stays in the other workspaces.
+    RemoveFromWorkspace(ConnId),
     /// New console on the connection (and the database, if opened from a database).
     NewConsole(ConnId, Option<String>),
     /// "New Database" dialog on the connection.
@@ -1463,6 +1467,10 @@ fn connection_rows(
             .clicked()
         {
             ui.ctx().copy_text(crate::db::url::connection_url(&c.cfg));
+            ui.close();
+        }
+        if state.several_workspaces && ui.button(tr("Remove from workspace")).clicked() {
+            actions.push(ExplorerAction::RemoveFromWorkspace(id));
             ui.close();
         }
         if ui

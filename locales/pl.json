@@ -2084,6 +2084,27 @@
     "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "Tylko na tym komputerze, bez poleceń zawierających hasło. Po wyłączeniu plik jest usuwany, a historia trwa do zamknięcia DataCraft",
     "Failed after {time}": "Błąd po {time}",
     "All connections": "Wszystkie połączenia",
-    "by name": "według nazwy"
+    "by name": "według nazwy",
+    "Change to another workspace to delete it": "Przejdź do innego obszaru roboczego, aby go usunąć",
+    "Changing the workspace will discard the changes not sent to the server.": "Zmiana obszaru roboczego odrzuci zmiany niewysłane na serwer.",
+    "Commit the changes or roll them back before changing the workspace.": "Zatwierdź zmiany lub je wycofaj przed zmianą obszaru roboczego.",
+    "Commit the changes or roll them back before removing the connection.": "Zatwierdź zmiany lub je wycofaj przed usunięciem połączenia z obszaru.",
+    "Connections": "Połączenia",
+    "Could not delete the workspace: {error}": "Nie udało się usunąć obszaru roboczego: {error}",
+    "Delete workspace": "Usuń obszar roboczy",
+    "Delete “{name}” with its tabs and dashboards? This action cannot be undone.": "Usunąć „{name}” razem z kartami i pulpitami? Tej operacji nie można cofnąć.",
+    "It is also deleted from: {workspaces}": "Zostanie usunięte także z: {workspaces}",
+    "Its connections, their passwords and the .sql files are kept.": "Jego połączenia, ich hasła i pliki .sql zostają.",
+    "Manage Workspaces…": "Zarządzaj obszarami roboczymi…",
+    "New Workspace…": "Nowy obszar roboczy…",
+    "New workspace": "Nowy obszar roboczy",
+    "Remove from workspace": "Usuń z obszaru roboczego",
+    "The shortcut's connection is in no workspace: add it in Manage Workspaces…": "Połączenie skrótu nie należy do żadnego obszaru roboczego: dodaj je w Zarządzaj obszarami roboczymi…",
+    "Workspace": "Obszar roboczy",
+    "Workspaces": "Obszary robocze",
+    "in no workspace": "w żadnym obszarze roboczym",
+    "“{console}” has unsaved changes or is still running": "„{console}” ma niezapisane zmiany lub wciąż działa",
+    "“{console}” is still running: wait for it or stop it to change the workspace": "„{console}” wciąż działa: poczekaj lub zatrzymaj, aby zmienić obszar roboczy",
+    "“{name}” is in no workspace now. It can be added again in Manage Workspaces…": "„{name}” nie należy teraz do żadnego obszaru roboczego. Można je dodać ponownie w Zarządzaj obszarami roboczymi…"
   }
 }

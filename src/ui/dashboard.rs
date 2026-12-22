@@ -169,14 +169,14 @@ pub struct Dashboards {
     png_wanted: Option<(u64, u64, u64)>,
     /// The store changed and must be written.
     dirty: bool,
-    /// Written to `dashboards.json` (not in demo mode or tests).
-    persist: bool,
+    /// The workspace's `dashboards.json` (none in demo mode or tests).
+    file: Option<std::path::PathBuf>,
 }
 
 impl Dashboards {
     /// The saved dashboards, with the tabs that were open.
-    pub fn load(open: Vec<u64>, active: Option<u64>) -> Self {
-        let store = dashboard::load();
+    pub fn load(file: std::path::PathBuf, open: Vec<u64>, active: Option<u64>) -> Self {
+        let store = dashboard::load(&file);
         let open: Vec<u64> = open
             .into_iter()
             .filter(|id| store.get(*id).is_some())
@@ -185,17 +185,16 @@ impl Dashboards {
             active: active.filter(|id| open.contains(id)),
             open,
             store,
-            persist: true,
+            file: Some(file),
             ..Default::default()
         }
     }
 
     /// Writes `dashboards.json` if something changed; returns the error to show, if any.
     pub fn save_if_dirty(&mut self) -> Option<String> {
-        if !std::mem::take(&mut self.dirty) || !self.persist {
-            return None;
-        }
-        dashboard::save(&self.store).err().map(|e| {
+        let dirty = std::mem::take(&mut self.dirty);
+        let file = self.file.as_ref().filter(|_| dirty)?;
+        dashboard::save(file, &self.store).err().map(|e| {
             trf(
                 "Could not save the dashboards: {error}",
                 &[("error", &format!("{e:#}"))],

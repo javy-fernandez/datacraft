@@ -66,6 +66,7 @@ Use **List** for catalog statistics or **Grid** for compact names arranged from 
 - Select multiple objects with Shift, Ctrl/Command or a mouse rectangle. Drag them into local groups and assign colors to tables or folders.
 - Right-click a table in the explorer tree or in **Objects** to get the same menu in both places.
 - Open a database's **Procedures** or **Functions** in **Objects** to list them with their parameters and return types. From there you can execute, edit or generate DDL for a routine.
+- Keep each project apart in its own [workspace](docs/workspaces.md), with its connections, tabs and dashboards.
 - Press Shift twice to search everywhere: tables, columns, routines, consoles, open tabs, settings and actions.
 - Use **Find in Schema…** to search accessible SQL tables across a selected database or schema.
 - Close tabs individually, to either side, or in bulk from their context menu. Drag a tab to move it, pin the ones to keep, and bring back a closed one with Command/Ctrl+Shift+T.

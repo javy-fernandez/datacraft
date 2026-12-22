@@ -64,6 +64,7 @@ use egui::{FontId, Key, Margin, Modifiers, Rect, RichText, Sense, Ui, pos2, vec2
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
+use workspaces::{Settings, WorkspaceState};
 
 mod dashboards;
 mod ddl_tab;
@@ -85,6 +86,7 @@ mod table_shortcuts;
 mod table_structure;
 mod transactions;
 mod views;
+mod workspaces;
 
 #[cfg(test)]
 mod query_history_tests;
@@ -256,6 +258,8 @@ enum Discard {
     RunStatements(u64),
     /// Close a console's result tabs.
     CloseResults(u64, CloseResults),
+    /// Change to another workspace.
+    Workspace(u64),
 }
 
 /// "Rename…" or "Delete…" of a saved console.
@@ -352,133 +356,6 @@ impl PersistedConsole {
                 Some((path, _)) => !path.exists() && !self.text.trim().is_empty(),
                 None => !self.text.trim().is_empty(),
             }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(default)]
-struct Persisted {
-    editor_settings: Option<console::navigation::Settings>,
-    object_organizations: Vec<crate::ui::object_organization::Organization>,
-    backups: Vec<crate::db::backup::BackupRecord>,
-    restores: Vec<crate::db::restore::RestoreRecord>,
-    object_layout: crate::ui::object_browser::ObjectLayout,
-    /// Objects' Information panel is folded away (#91).
-    object_information_hidden: bool,
-    /// Groups of connections in the explorer and its A–Z order.
-    connection_layout: crate::ui::explorer::ConnectionLayout,
-    save_on_row_change: bool,
-    /// Islands Dark theme (Islands Light by default). Replaces the old `dark` (Darcula).
-    islands_dark: bool,
-    /// Name of the imported JetBrains theme in use, instead of Islands.
-    custom_theme: Option<String>,
-    font_size: f32,
-    /// Interface and editor fonts picked in Settings.
-    fonts: theme::FontChoice,
-    /// Interface text size, in points (`None` = the system's default).
-    interface_font_size: Option<f32>,
-    /// Text drawn with the screen's color stripes (`None` = the system's default).
-    subpixel_text: Option<bool>,
-    /// The size 0.22.0–0.22.2 stored, 13 when untouched; only read, to keep a picked size.
-    #[serde(rename = "ui_font_size", skip_serializing)]
-    legacy_ui_font_size: Option<f32>,
-    max_rows: usize,
-    /// Completion list opens while typing in the console.
-    auto_complete: bool,
-    consoles: Vec<PersistedConsole>,
-    active: usize,
-    console_counter: u64,
-    show_explorer: bool,
-    show_results: bool,
-    /// IDE zoom (1.0 = 100%).
-    zoom: f32,
-    /// Interface language (`None` = the system one).
-    lang: Option<Lang>,
-    render_mode: crate::ui::performance::RenderMode,
-    show_frame_stats: bool,
-    /// Look for a newer release on GitHub a little after launch.
-    check_updates: bool,
-    /// "Skip this version": no notice until a newer one.
-    skipped_version: Option<String>,
-    /// Open dashboard tabs and the one shown.
-    open_dashboards: Vec<u64>,
-    active_dashboard: Option<u64>,
-    /// Filters used on each table.
-    filter_history: crate::ui::filter_history::FilterHistory,
-    grid: crate::ui::grid_settings::GridSettings,
-    explorer_settings: explorer::ExplorerSettings,
-    text_weight: theme::TextWeight,
-    /// Open the tabs of the last session again.
-    reopen_tabs: bool,
-    /// Keep the statements that ran (`query_history::QueryHistory`) between sessions.
-    keep_queries: bool,
-}
-
-impl Persisted {
-    /// The interface text size to use: the one picked, else the system's default. A 13 stored
-    /// by 0.22.0–0.22.2 was that default, so it follows the new one.
-    fn ui_font_size(&self) -> f32 {
-        self.interface_font_size
-            .or(self
-                .legacy_ui_font_size
-                .filter(|&size| size != theme::DEFAULT_UI_FONT_SIZE))
-            .unwrap_or_else(theme::default_ui_font_size)
-            .clamp(UI_FONT_MIN, UI_FONT_MAX)
-    }
-}
-
-impl Default for Persisted {
-    fn default() -> Self {
-        Self {
-            editor_settings: None,
-            object_organizations: Vec::new(),
-            backups: Vec::new(),
-            restores: Vec::new(),
-            connection_layout: Default::default(),
-            object_layout: crate::ui::object_browser::ObjectLayout::default(),
-            object_information_hidden: false,
-            save_on_row_change: false,
-            islands_dark: false,
-            custom_theme: None,
-            font_size: DEFAULT_FONT_SIZE,
-            fonts: Default::default(),
-            interface_font_size: None,
-            subpixel_text: None,
-            legacy_ui_font_size: None,
-            max_rows: 1000,
-            auto_complete: true,
-            consoles: Vec::new(),
-            active: 0,
-            console_counter: 0,
-            show_explorer: true,
-            show_results: true,
-            zoom: 1.0,
-            lang: None,
-            render_mode: Default::default(),
-            show_frame_stats: false,
-            check_updates: true,
-            skipped_version: None,
-            open_dashboards: Vec::new(),
-            active_dashboard: None,
-            filter_history: Default::default(),
-            grid: Default::default(),
-            explorer_settings: Default::default(),
-            text_weight: Default::default(),
-            reopen_tabs: true,
-            keep_queries: true,
-        }
-    }
-}
-
-impl Persisted {
-    fn navigation_settings(&self) -> console::navigation::Settings {
-        self.editor_settings.clone().unwrap_or_else(|| {
-            self.consoles
-                .get(self.active)
-                .or(self.consoles.first())
-                .map(|c| console::navigation::Settings::from(&c.editor_navigation))
-                .unwrap_or_default()
-        })
     }
 }
 
@@ -584,6 +461,14 @@ pub struct DataCraftApp {
     max_rows: usize,
     auto_complete: bool,
     status_msg: Option<(String, bool)>,
+    workspaces: crate::workspace::Store,
+    /// The id of the workspace shown.
+    workspace: u64,
+    workspace_window: Option<workspaces::Window>,
+    /// The workspace to change to at the next frame.
+    next_workspace: Option<u64>,
+    /// The state and the settings as they are in their files.
+    written: workspaces::Written,
     /// Last connection id handed out (so ids are monotonic).
     last_conn_id: u64,
     startup_table: Option<crate::table_shortcut::Target>,
@@ -614,60 +499,115 @@ pub struct DataCraftApp {
 }
 
 impl DataCraftApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// Opens the workspace used last, or one with the connection asked for.
+    pub fn new(cc: &eframe::CreationContext<'_>, conn: Option<ConnId>) -> Self {
         let demo = std::env::var("DATACRAFT_DEMO")
             .ok()
             .filter(|s| !s.is_empty());
-        let persisted: Persisted = if demo.is_some() {
-            Persisted::default()
+        // Demo mode never touches what the user saved.
+        let store = if demo.is_some() {
+            Default::default()
         } else {
-            cc.storage
-                .and_then(|s| eframe::get_value(s, STORAGE_KEY))
-                .unwrap_or_default()
+            workspaces::open_store(cc.storage)
         };
+        let settings: Settings =
+            (store.settings_file()).map_or_else(Default::default, |f| crate::workspace::read(&f));
         // Before any text is created (native menu, first console...).
         // Demo mode can force the language: DATACRAFT_DEMO_LANG=en|es|fr|pt|de|pl|zh|ja.
         let demo_lang = demo
             .as_ref()
             .and(std::env::var("DATACRAFT_DEMO_LANG").ok())
             .map(|l| Lang::from_locale(&l));
-        i18n::set_lang(demo_lang.or(persisted.lang).unwrap_or_else(Lang::system));
-        let conns: Vec<ConnState> = if demo.is_some() {
-            Vec::new()
-        } else {
-            config::load_connections()
-                .into_iter()
-                .map(ConnState::new)
-                .collect()
-        };
-        let last_conn_id = conns.iter().map(|c| c.cfg.id).max().unwrap_or(0);
+        i18n::set_lang(demo_lang.or(settings.lang).unwrap_or_else(Lang::system));
 
         let subpixel_supported = cc.wgpu_render_state.as_ref().is_some_and(|render| {
             egui_wgpu::supports_subpixel_text(&render.device, render.target_format)
         });
-        let subpixel_text = persisted.subpixel_text.unwrap_or(SUBPIXEL_TEXT_DEFAULT);
+        let subpixel_text = settings.subpixel_text.unwrap_or(SUBPIXEL_TEXT_DEFAULT);
         theme::set_subpixel_rendering(subpixel_text && subpixel_supported);
-        let ui_font_size = persisted.ui_font_size();
-        theme::set_ui_font_size(ui_font_size);
-        theme::install_fonts_with(&cc.egui_ctx, &persisted.fonts);
+        theme::set_ui_font_size(settings.ui_font_size());
+        theme::install_fonts_with(&cc.egui_ctx, &settings.fonts);
+        let custom_theme = settings.custom_theme.clone();
+        let workspace = store.startup(conn);
+        let mut app = Self::open(&cc.egui_ctx, settings, store, workspace, subpixel_supported);
+        app.perf = crate::ui::performance::Performance::new(
+            cc.wgpu_render_state.as_ref(),
+            app.perf.mode,
+            app.perf.show_stats,
+        );
+        app.native_menu = crate::native_menu::NativeMenu::install(&cc.egui_ctx);
+        app.themes = custom_theme::load();
+        if app.keep_queries && demo.is_none() {
+            app.query_history = crate::ui::query_history::QueryHistory::load(query_history_file());
+        }
+        theme::set_text_weight(app.text_weight);
+        if custom_theme.is_some() {
+            app.pick_theme(app.dark, custom_theme);
+        }
+        if app.check_updates && demo.is_none() {
+            app.update_check = Some((
+                crate::update::check(cc.egui_ctx.clone(), std::time::Duration::from_secs(5)),
+                false,
+            ));
+        }
+        if let Some(path) = demo {
+            app.start_demo(&path);
+        }
+        theme::apply(&cc.egui_ctx, app.dark);
+        app.applied_dark = Some(app.dark);
+        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size, app.subpixel_text));
+        app.perf.apply_style(&cc.egui_ctx);
+        // Keyboard zoom is handled by the app (⌘= / ⌘- / ⌘0) so it is not applied twice.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        cc.egui_ctx.set_zoom_factor(app.zoom);
+        app.applied_zoom = Some(app.zoom);
+        app
+    }
+
+    /// A workspace with its tabs, for the window to show. What belongs to the window (menu,
+    /// graphics, theme files) is left out.
+    fn open(
+        ctx: &egui::Context,
+        settings: Settings,
+        store: crate::workspace::Store,
+        workspace: u64,
+        subpixel_supported: bool,
+    ) -> Self {
+        let state: WorkspaceState = store
+            .file(workspace, "state.json")
+            .map_or_else(Default::default, |f| crate::workspace::read(&f));
+        let ids = store
+            .get(workspace)
+            .map_or_else(Vec::new, |w| w.connections.clone());
+        let conns: Vec<ConnState> = if store.kept() {
+            let saved = config::load_connections(&ids);
+            saved.into_iter().map(ConnState::new).collect()
+        } else {
+            Vec::new()
+        };
+        let last_conn_id = conns.iter().map(|c| c.cfg.id).max().unwrap_or(0);
+        // Two workspaces never have a tab with the same id: egui remembers cursors by it.
+        static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let opened = OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ui_font_size = settings.ui_font_size();
         let mut app = Self {
             closed_tabs: Default::default(),
             search: None,
             shift_taps: Default::default(),
-            navigation: navigation::State::new(persisted.navigation_settings()),
-            worker: Worker::start(cc.egui_ctx.clone()),
+            navigation: navigation::State::new(settings.editor_settings.unwrap_or_default()),
+            worker: Worker::start(ctx.clone()),
             conns,
             consoles: Vec::new(),
             active: 0,
-            next_console_id: 1,
-            console_counter: persisted.console_counter,
-            result_salt: 0,
+            next_console_id: (opened << 32) + 1,
+            console_counter: state.console_counter,
+            result_salt: opened << 24,
             explorer: {
                 let mut explorer = ExplorerState::default();
-                explorer.backups = persisted.backups;
-                explorer.restores = persisted.restores;
-                explorer.layout = persisted.connection_layout;
-                explorer.settings = persisted.explorer_settings;
+                explorer.backups = state.backups;
+                explorer.restores = state.restores;
+                explorer.layout = state.connection_layout;
+                explorer.settings = settings.explorer_settings;
                 explorer
             },
             backup: None,
@@ -675,20 +615,15 @@ impl DataCraftApp {
             scheduler: None,
             object_browser: {
                 let mut browser = crate::ui::object_browser::ObjectBrowser::default();
-                browser.organizations = persisted.object_organizations;
-                browser.layout = persisted.object_layout;
-                browser.hide_information = persisted.object_information_hidden;
+                browser.organizations = state.object_organizations;
+                browser.layout = settings.object_layout;
+                browser.hide_information = settings.object_information_hidden;
                 browser
             },
             table_model: None,
-            save_on_row_change: persisted.save_on_row_change,
-            filter_history: persisted.filter_history,
-            // Demo mode never touches the user's queries.
-            query_history: if demo.is_some() || !persisted.keep_queries {
-                Default::default()
-            } else {
-                crate::ui::query_history::QueryHistory::load(query_history_file())
-            },
+            save_on_row_change: settings.save_on_row_change,
+            filter_history: state.filter_history,
+            query_history: Default::default(),
             dialog: None,
             confirm_delete: None,
             confirm_analyze: None,
@@ -714,47 +649,51 @@ impl DataCraftApp {
             show_settings: false,
             settings: Default::default(),
             hover: Default::default(),
-            grid: persisted.grid.valid(),
-            text_weight: persisted.text_weight,
-            reopen_tabs: persisted.reopen_tabs,
-            keep_queries: persisted.keep_queries,
+            grid: settings.grid.valid(),
+            text_weight: settings.text_weight,
+            reopen_tabs: settings.reopen_tabs,
+            keep_queries: settings.keep_queries,
             script: None,
             session_monitors: Vec::new(),
-            // Demo mode never touches the saved dashboards.
-            dashboards: if demo.is_some() {
-                Default::default()
-            } else {
-                crate::ui::dashboard::Dashboards::load(
-                    persisted.open_dashboards,
-                    persisted.active_dashboard,
-                )
+            dashboards: match store.file(workspace, "dashboards.json") {
+                Some(file) => crate::ui::dashboard::Dashboards::load(
+                    file,
+                    state.open_dashboards,
+                    state.active_dashboard,
+                ),
+                None => Default::default(),
             },
             next_monitor_request: 0,
-            check_updates: persisted.check_updates,
-            skipped_version: persisted.skipped_version,
+            check_updates: settings.check_updates,
+            skipped_version: settings.skipped_version,
             update_check: None,
             update: None,
-            native_menu: crate::native_menu::NativeMenu::install(&cc.egui_ctx),
-            show_explorer: persisted.show_explorer,
-            show_results: persisted.show_results,
-            dark: persisted.islands_dark,
+            native_menu: None,
+            show_explorer: settings.show_explorer,
+            show_results: settings.show_results,
+            dark: settings.islands_dark,
             applied_dark: None,
-            themes: custom_theme::load(),
+            themes: Vec::new(),
             custom_theme: None,
-            font_size: persisted.font_size.clamp(8.0, 32.0),
-            fonts: persisted.fonts.clone(),
+            font_size: settings.font_size.clamp(8.0, 32.0),
+            fonts: settings.fonts,
             ui_font_size,
             applied_fonts: None,
-            subpixel_text,
+            subpixel_text: settings.subpixel_text.unwrap_or(SUBPIXEL_TEXT_DEFAULT),
             subpixel_supported,
-            max_rows: persisted.max_rows.max(1),
-            auto_complete: persisted.auto_complete,
+            max_rows: settings.max_rows.max(1),
+            auto_complete: settings.auto_complete,
             status_msg: None,
+            workspaces: store,
+            workspace,
+            workspace_window: None,
+            next_workspace: None,
+            written: Default::default(),
             last_conn_id,
             startup_table: None,
             demo_pending: false,
             demo_edit: None,
-            zoom: clamp_zoom(persisted.zoom),
+            zoom: clamp_zoom(settings.zoom),
             applied_zoom: None,
             preview: None,
             confirm_discard: None,
@@ -764,36 +703,15 @@ impl DataCraftApp {
             quit_confirmed: false,
             demo_explorer_w: None,
             demo_window: None,
-            lang: persisted.lang,
+            lang: settings.lang,
             perf: crate::ui::performance::Performance::new(
-                cc.wgpu_render_state.as_ref(),
-                persisted.render_mode,
-                persisted.show_frame_stats,
+                None,
+                settings.render_mode,
+                settings.show_frame_stats,
             ),
         };
-        theme::set_text_weight(app.text_weight);
-        if persisted.custom_theme.is_some() {
-            app.pick_theme(app.dark, persisted.custom_theme);
-        }
-        app.restore_tabs(persisted.consoles, persisted.active);
+        app.restore_tabs(state.consoles, state.active);
         app.refresh_saved_consoles();
-        if app.check_updates && demo.is_none() {
-            app.update_check = Some((
-                crate::update::check(cc.egui_ctx.clone(), std::time::Duration::from_secs(5)),
-                false,
-            ));
-        }
-        if let Some(path) = demo {
-            app.start_demo(&path);
-        }
-        theme::apply(&cc.egui_ctx, app.dark);
-        app.applied_dark = Some(app.dark);
-        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size, app.subpixel_text));
-        app.perf.apply_style(&cc.egui_ctx);
-        // Keyboard zoom is handled by the app (⌘= / ⌘- / ⌘0) so it is not applied twice.
-        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        cc.egui_ctx.set_zoom_factor(app.zoom);
-        app.applied_zoom = Some(app.zoom);
         app
     }
 
@@ -1005,16 +923,6 @@ impl DataCraftApp {
 
     fn error(&mut self, msg: impl Into<String>) {
         self.status_msg = Some((msg.into(), true));
-    }
-
-    fn persist_connections(&mut self) {
-        let list: Vec<ConnectionConfig> = self.conns.iter().map(|c| c.cfg.clone()).collect();
-        if let Err(e) = config::save_connections(&list) {
-            self.error(trf(
-                "Could not save the connections: {error}",
-                &[("error", &format!("{e:#}"))],
-            ));
-        }
     }
 
     /// Known table of a database (for primary keys, DDL and editing).
@@ -2148,6 +2056,7 @@ impl DataCraftApp {
                 .iter()
                 .any(|&i| self.consoles[i].has_pending_edits()),
             Discard::CloseAll => (self.consoles.iter()).any(|c| !c.pinned && c.has_pending_edits()),
+            Discard::Workspace(_) => self.consoles.iter().any(|c| c.has_pending_edits()),
             Discard::Close(id)
             | Discard::Reload(id)
             | Discard::Run(id, _)
@@ -2184,6 +2093,7 @@ impl DataCraftApp {
                 }
             }
             Discard::CloseTabs(id, which) => self.close_tabs_now(id, which),
+            Discard::Workspace(id) => self.leave_for(id),
             Discard::CloseAll => {
                 for i in self.unpinned_tabs().into_iter().rev() {
                     self.close_console_now(i);
@@ -2901,11 +2811,13 @@ impl DataCraftApp {
                         let group = self.explorer.layout.group_of(id).map(str::to_string);
                         self.explorer.layout.assign(cfg.id, group.as_deref());
                         config::store_secrets(&cfg);
+                        let id = cfg.id;
                         self.conns.push(ConnState::new(cfg));
-                        self.persist_connections();
+                        self.persist_connection(id);
                     }
                 }
                 ExplorerAction::Delete(id) => self.confirm_delete = Some(id),
+                ExplorerAction::RemoveFromWorkspace(id) => self.hide_connection(id),
                 ExplorerAction::LoadDatabase(id, db) => self.load_database(id, db),
                 ExplorerAction::ShowTableObjects(t, group) => {
                     self.show_explorer = true;
@@ -4120,7 +4032,7 @@ impl DataCraftApp {
                 c.conn = Some(id);
             }
         }
-        self.persist_connections();
+        self.persist_connection(id);
         self.info(tr("Connection saved"));
     }
 
@@ -4150,7 +4062,7 @@ impl DataCraftApp {
         self.object_browser.organizations.retain(|o| o.conn != id);
         config::delete_secrets(id);
         self.filter_history.forget_connection(id);
-        self.query_history.clear(Some(id));
+        self.query_history.clear(&[id]);
         self.closed_tabs.forget_connection(id);
         for c in self.consoles.iter_mut().filter(|c| c.conn == Some(id)) {
             c.conn = None;
@@ -4166,7 +4078,8 @@ impl DataCraftApp {
             .and_then(|id| self.consoles.iter().position(|c| c.id == id))
             .unwrap_or(0)
             .min(self.consoles.len().saturating_sub(1));
-        self.persist_connections();
+        self.workspaces.forget_connection(id);
+        self.write_connections(&[], &[id]);
     }
 
     // ---------------------------------------------------------------- files
@@ -4667,6 +4580,7 @@ impl DataCraftApp {
             || self.dashboards.has_dialog()
             || self.dialog.is_some()
             || self.confirm_delete.is_some()
+            || self.workspace_window.is_some()
             || self.console_file_dialog.is_some()
             || self.confirm_analyze.is_some()
             || self.create.is_some()
@@ -4771,6 +4685,8 @@ impl DataCraftApp {
             M::Settings => self.open_settings(settings::Page::default()),
             M::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             M::NewConnection if !modal => self.open_new_connection_dialog(),
+            M::NewWorkspace if !modal && self.workspaces.kept() => self.new_workspace(),
+            M::ManageWorkspaces if !modal && self.workspaces.kept() => self.manage_workspaces(),
             M::NewConsole if !modal => self.new_console_here(),
             M::OpenSql if !modal => self.open_sql_file(),
             M::NewDashboard if !modal => self.dashboards.new_dashboard(),
@@ -4874,11 +4790,8 @@ impl DataCraftApp {
                 .add_enabled(!demo, egui::Button::new(tr("Task scheduler…")))
                 .clicked()
             {
-                let configs: Vec<_> = self
-                    .conns
-                    .iter()
-                    .map(|connection| connection.cfg.clone())
-                    .collect();
+                // Tasks do not belong to a workspace: they may use any connection.
+                let configs = config::saved_connections();
                 self.scheduler = Some(crate::scheduler::dialog::Dialog::new(ui.ctx(), &configs));
                 ui.close();
             }
@@ -5176,8 +5089,14 @@ impl DataCraftApp {
                     let galley = ui
                         .painter()
                         .layout_no_wrap("DataCraft".into(), font, p.text);
-                    let w = 8.0 + 20.0 + 8.0 + galley.size().x + 4.0 + 14.0 + 8.0;
+                    // Next to the workspace's name, the mark is enough.
+                    let named = !self.workspaces.kept();
+                    let name_w = if named { 8.0 + galley.size().x } else { 0.0 };
+                    let w = 8.0 + 20.0 + name_w + 4.0 + 14.0 + 8.0;
                     let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "DataCraft")
+                    });
                     if resp.hovered() || resp.is_pointer_button_down_on() {
                         ui.painter().rect_filled(
                             r,
@@ -5194,15 +5113,17 @@ impl DataCraftApp {
                         vec2(20.0, 20.0),
                     );
                     crate::ui::branding::paint(ui, sq);
-                    ui.painter().galley(
-                        pos2(sq.right() + 8.0, r.center().y - galley.size().y / 2.0),
-                        galley.clone(),
-                        p.text,
-                    );
+                    if named {
+                        ui.painter().galley(
+                            pos2(sq.right() + 8.0, r.center().y - galley.size().y / 2.0),
+                            galley.clone(),
+                            p.text,
+                        );
+                    }
                     icons::paint(
                         ui.painter(),
                         Rect::from_min_size(
-                            pos2(sq.right() + 8.0 + galley.size().x + 4.0, r.center().y - 7.0),
+                            pos2(sq.right() + name_w + 4.0, r.center().y - 7.0),
                             vec2(14.0, 14.0),
                         ),
                         Ico::ChevronDown,
@@ -5211,6 +5132,10 @@ impl DataCraftApp {
                         true,
                     );
                     egui::Popup::menu(&resp).show(|ui| self.app_menu(ui));
+
+                    if self.workspaces.kept() {
+                        self.workspace_button(ui);
+                    }
 
                     // Active tab's connection selector.
                     let object_scope = self
@@ -6248,7 +6173,8 @@ impl DataCraftApp {
             console.hover_cards = hover_cards;
             console.join_keys = join_keys;
             if console.shows_history() {
-                console.past_queries = self.query_history.entries().to_vec();
+                let conns: Vec<ConnId> = self.conns.iter().map(|c| c.cfg.id).collect();
+                console.past_queries = self.query_history.of(&conns);
             }
             if let Some(t) = console.table.as_mut() {
                 t.history = history;
@@ -6299,7 +6225,12 @@ impl DataCraftApp {
                         self.apply_filter_now(idx);
                     }
                 }
-                ConsoleAction::ClearQueryHistory(conn) => self.query_history.clear(conn),
+                ConsoleAction::ClearQueryHistory(conn) => {
+                    // All of them: those of the workspace.
+                    let all = self.conns.iter().map(|c| c.cfg.id);
+                    let conns: Vec<ConnId> = all.filter(|c| conn.is_none_or(|x| x == *c)).collect();
+                    self.query_history.clear(&conns);
+                }
                 ConsoleAction::ClearFilterHistory => self.clear_filter_history(idx),
                 ConsoleAction::Page(page) => {
                     if let Some(id) = self.consoles.get(idx).map(|c| c.id)
@@ -6627,6 +6558,13 @@ impl DataCraftApp {
                         "Delete “{name}”? This action cannot be undone.",
                         &[("name", &name)],
                     ));
+                    if let Some(others) = self.other_workspaces_with(id) {
+                        ui.add_space(6.0);
+                        ui.label(trf(
+                            "It is also deleted from: {workspaces}",
+                            &[("workspaces", &others)],
+                        ));
+                    }
                     ui.add_space(16.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -6695,7 +6633,7 @@ impl DataCraftApp {
                         c.cfg.ask_password = false;
                         config::store_secrets(&c.cfg);
                     }
-                    self.persist_connections();
+                    self.persist_connection(id);
                     self.connect(id);
                 }
                 Some(false) => {
@@ -6758,6 +6696,9 @@ impl DataCraftApp {
                             } else {
                                 tr("Closing the tab will discard the pending grid changes.")
                             }
+                        }
+                        Discard::Workspace(_) => {
+                            tr("Changing the workspace will discard the changes not sent to the server.")
                         }
                         Discard::Reload(_) | Discard::ApplyFilter(_) | Discard::Page(..) => {
                             tr("Reloading the data will discard the pending grid changes.")
@@ -6823,6 +6764,7 @@ impl DataCraftApp {
             }
         }
         self.settings_window(ctx, frame);
+        self.show_workspace_window(ctx, frame);
     }
 }
 
@@ -7589,6 +7531,7 @@ impl eframe::App for DataCraftApp {
         self.perf.begin_frame();
         // First of all: the menu's edit commands are injected as events of this frame.
         self.menu_commands(ctx);
+        self.change_workspace(ctx);
         self.handle_responses();
         self.autosave_consoles(Some(ctx), false);
         self.guard_quit(ctx);
@@ -7675,6 +7618,7 @@ impl eframe::App for DataCraftApp {
                 .show(ui, |ui| {
                     theme::fixed_island(ui, &p, |ui| {
                         self.explorer.dashboards = self.dashboards.list();
+                        self.explorer.several_workspaces = self.workspaces.all().len() > 1;
                         explorer::show(ui, &mut self.explorer, &self.conns)
                     })
                 })
@@ -7707,63 +7651,9 @@ impl eframe::App for DataCraftApp {
         self.perf.stats_overlay(&ctx, frame.info().cpu_usage);
     }
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.autosave_consoles(None, true);
-        let state = Persisted {
-            editor_settings: Some(self.navigation.settings.clone()),
-            backups: self.explorer.backups.clone(),
-            restores: self.explorer.restores.clone(),
-            object_organizations: self
-                .object_browser
-                .organizations
-                .iter()
-                .filter(|o| !o.is_empty())
-                .cloned()
-                .collect(),
-            object_layout: self.object_browser.layout,
-            object_information_hidden: self.object_browser.hide_information,
-            connection_layout: {
-                let mut layout = self.explorer.layout.clone();
-                let ids: Vec<u64> = self.conns.iter().map(|c| c.cfg.id).collect();
-                layout.retain_connections(&ids);
-                layout
-            },
-            save_on_row_change: self.save_on_row_change,
-            islands_dark: self.dark,
-            custom_theme: self.custom_theme.clone(),
-            font_size: self.font_size,
-            fonts: self.fonts.clone(),
-            interface_font_size: (self.ui_font_size != theme::default_ui_font_size())
-                .then_some(self.ui_font_size),
-            subpixel_text: (self.subpixel_text != SUBPIXEL_TEXT_DEFAULT)
-                .then_some(self.subpixel_text),
-            legacy_ui_font_size: None,
-            max_rows: self.max_rows,
-            auto_complete: self.auto_complete,
-            consoles: self.consoles.iter().map(PersistedConsole::of).collect(),
-            active: self.active,
-            console_counter: self.console_counter,
-            show_explorer: self.show_explorer,
-            show_results: self.show_results,
-            zoom: self.zoom,
-            lang: self.lang,
-            render_mode: self.perf.mode,
-            show_frame_stats: self.perf.show_stats,
-            check_updates: self.check_updates,
-            skipped_version: self.skipped_version.clone(),
-            open_dashboards: self.dashboards.open.clone(),
-            active_dashboard: self.dashboards.active,
-            filter_history: self.filter_history.clone(),
-            grid: self.grid.clone(),
-            explorer_settings: self.explorer.settings,
-            text_weight: self.text_weight,
-            reopen_tabs: self.reopen_tabs,
-            keep_queries: self.keep_queries,
-        };
-        eframe::set_value(storage, STORAGE_KEY, &state);
-        if let Some(e) = self.dashboards.save_if_dirty() {
-            eprintln!("{e}");
-        }
+    /// The window's place goes to eframe's own file, everything else to the workspace's.
+    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
+        self.save_workspace();
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -7774,70 +7664,6 @@ impl eframe::App for DataCraftApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unknown_navigation_bindings_preserve_saved_tabs() {
-        use console::navigation::{Binding, Command};
-        #[derive(Default)]
-        struct Storage(HashMap<String, String>);
-        impl eframe::Storage for Storage {
-            fn get_string(&self, key: &str) -> Option<String> {
-                self.0.get(key).cloned()
-            }
-            fn set_string(&mut self, key: &str, value: String) {
-                self.0.insert(key.into(), value);
-            }
-            fn remove_string(&mut self, key: &str) {
-                self.0.remove(key);
-            }
-            fn flush(&mut self) {}
-        }
-        let mut app = tabs_app();
-        app.consoles[0].text = "SELECT 42;".into();
-        for (command, key) in [
-            (Command::Context, Key::J),
-            (Command::Structure, Key::K),
-            (Command::Bookmarks, Key::H),
-        ] {
-            app.consoles[0].navigation.saved.bindings.push(Binding {
-                command,
-                shortcut: egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, key),
-            });
-        }
-        let mut storage = Storage::default();
-        app.navigation.settings =
-            console::navigation::Settings::from(&app.consoles[0].navigation.saved);
-        eframe::App::save(&mut app, &mut storage);
-        eframe::set_value(&mut storage, "legacy", &app.consoles[0].navigation.saved);
-        eframe::set_value(&mut storage, "settings", &app.navigation.settings);
-        let encoded = storage.0[STORAGE_KEY].clone();
-        for legacy in [false, true] {
-            let mut encoded = encoded.clone();
-            if legacy {
-                encoded = encoded.replace(
-                    &format!("editor_settings:Some({})", storage.0["settings"]),
-                    "editor_settings:None",
-                );
-                encoded = encoded.replace(
-                    "editor_navigation:(bookmarks:[])",
-                    &format!("editor_navigation:{}", storage.0["legacy"]),
-                );
-            }
-            storage.0.insert(
-                STORAGE_KEY.into(),
-                encoded
-                    .replace("command:Context", "command:RemovedCommand")
-                    .replace("logical_key:K", "logical_key:RemovedKey"),
-            );
-            let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY)
-                .expect("unknown bindings must not reset UI state");
-            assert_eq!(saved.consoles.len(), 4);
-            assert_eq!(saved.consoles[0].text, "SELECT 42;");
-            let settings = saved.navigation_settings();
-            assert_eq!(settings.bindings.len(), 1, "legacy: {legacy}");
-            assert_eq!(settings.bindings[0].command, Command::Bookmarks);
-        }
-    }
 
     pub(super) fn tabs_app() -> DataCraftApp {
         DataCraftApp {
@@ -7913,6 +7739,11 @@ mod tests {
             max_rows: 1000,
             auto_complete: true,
             status_msg: None,
+            workspaces: Default::default(),
+            workspace: crate::workspace::FIRST,
+            workspace_window: None,
+            next_workspace: None,
+            written: Default::default(),
             last_conn_id: 0,
             demo_pending: false,
             demo_edit: None,
@@ -8288,7 +8119,7 @@ mod tests {
     #[test]
     fn interface_font_size_defaults_and_old_settings() {
         let size = |json: &str| {
-            serde_json::from_str::<Persisted>(json)
+            serde_json::from_str::<Settings>(json)
                 .unwrap()
                 .ui_font_size()
         };
@@ -8300,36 +8131,21 @@ mod tests {
             size(r#"{"interface_font_size":13.0,"ui_font_size":15.0}"#),
             13.0
         );
-        let saved = serde_json::to_string(&Persisted::default()).unwrap();
+        let saved = serde_json::to_string(&Settings::default()).unwrap();
         assert!(!saved.contains("\"ui_font_size\""), "{saved}");
     }
 
     #[test]
     fn view_and_auto_save_preferences_roundtrip_and_apply_to_new_tables() {
         use crate::ui::object_browser::ObjectLayout;
-        let defaults: Persisted = serde_json::from_str("{}").unwrap();
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
         assert!(!defaults.save_on_row_change);
         assert_eq!(defaults.object_layout, ObjectLayout::List);
-        #[derive(Default)]
-        struct MemoryStorage(std::collections::BTreeMap<String, String>);
-        impl eframe::Storage for MemoryStorage {
-            fn get_string(&self, key: &str) -> Option<String> {
-                self.0.get(key).cloned()
-            }
-            fn set_string(&mut self, key: &str, value: String) {
-                self.0.insert(key.into(), value);
-            }
-            fn remove_string(&mut self, key: &str) {
-                self.0.remove(key);
-            }
-            fn flush(&mut self) {}
-        }
         let mut app = tabs_app();
         app.save_on_row_change = true;
         app.object_browser.layout = ObjectLayout::Grid;
-        let mut storage = MemoryStorage::default();
-        eframe::App::save(&mut app, &mut storage);
-        let restored: Persisted = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        let saved = serde_json::to_string(&app.settings()).unwrap();
+        let restored: Settings = serde_json::from_str(&saved).unwrap();
         assert!(restored.save_on_row_change);
         assert_eq!(restored.object_layout, ObjectLayout::Grid);
         let mut app = tabs_app();
@@ -9006,7 +8822,7 @@ mod tests {
 
     #[test]
     fn settings_from_older_versions_get_the_defaults() {
-        let old: Persisted = serde_json::from_str(r#"{"max_rows":500}"#).unwrap();
+        let old: Settings = serde_json::from_str(r#"{"max_rows":500}"#).unwrap();
         assert_eq!(old.max_rows, 500);
         assert_eq!(old.grid, Default::default());
         assert_eq!(old.explorer_settings, Default::default());

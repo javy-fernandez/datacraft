@@ -610,7 +610,7 @@ impl DataCraftApp {
     }
 
     fn restore_settings(&mut self) {
-        let defaults = Persisted::default();
+        let defaults = Settings::default();
         match self.settings.page {
             Page::Appearance => {
                 self.pick_theme(defaults.islands_dark, None);

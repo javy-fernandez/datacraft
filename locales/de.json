@@ -2084,6 +2084,27 @@
     "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "Nur auf diesem Computer, ohne Anweisungen mit einem Passwort. Wenn deaktiviert, wird die Datei gelöscht und der Verlauf bleibt nur bis zum Schließen von DataCraft",
     "Failed after {time}": "Nach {time} fehlgeschlagen",
     "All connections": "Alle Verbindungen",
-    "by name": "nach Namen"
+    "by name": "nach Namen",
+    "Change to another workspace to delete it": "Wechseln Sie zu einem anderen Arbeitsbereich, um ihn zu löschen",
+    "Changing the workspace will discard the changes not sent to the server.": "Beim Wechsel des Arbeitsbereichs werden die nicht an den Server gesendeten Änderungen verworfen.",
+    "Commit the changes or roll them back before changing the workspace.": "Bestätigen Sie die Änderungen oder machen Sie sie rückgängig, bevor Sie den Arbeitsbereich wechseln.",
+    "Commit the changes or roll them back before removing the connection.": "Bestätigen Sie die Änderungen oder machen Sie sie rückgängig, bevor Sie die Verbindung entfernen.",
+    "Connections": "Verbindungen",
+    "Could not delete the workspace: {error}": "Der Arbeitsbereich konnte nicht gelöscht werden: {error}",
+    "Delete workspace": "Arbeitsbereich löschen",
+    "Delete “{name}” with its tabs and dashboards? This action cannot be undone.": "„{name}“ mit seinen Tabs und Dashboards löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "It is also deleted from: {workspaces}": "Sie wird auch gelöscht aus: {workspaces}",
+    "Its connections, their passwords and the .sql files are kept.": "Seine Verbindungen, deren Passwörter und die .sql-Dateien bleiben erhalten.",
+    "Manage Workspaces…": "Arbeitsbereiche verwalten…",
+    "New Workspace…": "Neuer Arbeitsbereich…",
+    "New workspace": "Neuer Arbeitsbereich",
+    "Remove from workspace": "Aus dem Arbeitsbereich entfernen",
+    "The shortcut's connection is in no workspace: add it in Manage Workspaces…": "Die Verbindung der Verknüpfung ist in keinem Arbeitsbereich: Fügen Sie sie unter „Arbeitsbereiche verwalten…“ hinzu",
+    "Workspace": "Arbeitsbereich",
+    "Workspaces": "Arbeitsbereiche",
+    "in no workspace": "in keinem Arbeitsbereich",
+    "“{console}” has unsaved changes or is still running": "„{console}“ hat nicht gespeicherte Änderungen oder läuft noch",
+    "“{console}” is still running: wait for it or stop it to change the workspace": "„{console}“ läuft noch: Warten Sie oder stoppen Sie es, um den Arbeitsbereich zu wechseln",
+    "“{name}” is in no workspace now. It can be added again in Manage Workspaces…": "„{name}“ ist jetzt in keinem Arbeitsbereich. Sie kann unter „Arbeitsbereiche verwalten…“ wieder hinzugefügt werden"
   }
 }

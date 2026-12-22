@@ -2,7 +2,7 @@
 
 Open **Settings** with Ctrl+Alt+S (Option+Command+S or Command+, on macOS), or from the gear.
 Pages are on the left; the search field finds an option by its name on any of them. Changes
-apply at once and are kept between sessions. **Restore defaults** resets the page shown.
+apply at once, in every [workspace](workspaces.md), and are kept between sessions. **Restore defaults** resets the page shown.
 
 | Page | Options |
 |---|---|

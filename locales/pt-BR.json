@@ -2084,6 +2084,27 @@
     "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "Somente neste computador, sem instruções que contenham uma senha. Quando desativado, o arquivo é excluído e o histórico dura até o DataCraft ser fechado",
     "Failed after {time}": "Falhou após {time}",
     "All connections": "Todas as conexões",
-    "by name": "pelo nome"
+    "by name": "pelo nome",
+    "Change to another workspace to delete it": "Mude para outro espaço de trabalho para excluí-lo",
+    "Changing the workspace will discard the changes not sent to the server.": "Mudar de espaço de trabalho descartará as alterações não enviadas ao servidor.",
+    "Commit the changes or roll them back before changing the workspace.": "Confirme as alterações ou reverta-as antes de mudar de espaço de trabalho.",
+    "Commit the changes or roll them back before removing the connection.": "Confirme as alterações ou reverta-as antes de remover a conexão.",
+    "Connections": "Conexões",
+    "Could not delete the workspace: {error}": "Não foi possível excluir o espaço de trabalho: {error}",
+    "Delete workspace": "Excluir espaço de trabalho",
+    "Delete “{name}” with its tabs and dashboards? This action cannot be undone.": "Excluir “{name}” com suas abas e painéis? Esta ação não pode ser desfeita.",
+    "It is also deleted from: {workspaces}": "Também é excluída de: {workspaces}",
+    "Its connections, their passwords and the .sql files are kept.": "As conexões, suas senhas e os arquivos .sql são mantidos.",
+    "Manage Workspaces…": "Gerenciar espaços de trabalho…",
+    "New Workspace…": "Novo espaço de trabalho…",
+    "New workspace": "Novo espaço de trabalho",
+    "Remove from workspace": "Remover do espaço de trabalho",
+    "The shortcut's connection is in no workspace: add it in Manage Workspaces…": "A conexão do atalho não está em nenhum espaço de trabalho: adicione-a em Gerenciar espaços de trabalho…",
+    "Workspace": "Espaço de trabalho",
+    "Workspaces": "Espaços de trabalho",
+    "in no workspace": "em nenhum espaço de trabalho",
+    "“{console}” has unsaved changes or is still running": "“{console}” tem alterações não salvas ou ainda está em execução",
+    "“{console}” is still running: wait for it or stop it to change the workspace": "“{console}” ainda está em execução: aguarde ou pare-o para mudar de espaço de trabalho",
+    "“{name}” is in no workspace now. It can be added again in Manage Workspaces…": "“{name}” não está mais em nenhum espaço de trabalho. Pode ser adicionada novamente em Gerenciar espaços de trabalho…"
   }
 }

@@ -88,8 +88,18 @@ impl QueryHistory {
         }
     }
 
+    #[cfg(test)]
     pub fn entries(&self) -> &[Arc<Entry>] {
         &self.entries
+    }
+
+    /// The statements of these connections.
+    pub fn of(&self, conns: &[ConnId]) -> Vec<Arc<Entry>> {
+        let entries = self.entries.iter();
+        entries
+            .filter(|e| conns.contains(&e.conn))
+            .cloned()
+            .collect()
     }
 
     pub fn record(&mut self, run: Vec<Entry>) {
@@ -119,9 +129,9 @@ impl QueryHistory {
         self.entries.drain(..extra);
     }
 
-    /// Forgets the statements of a connection, or all of them.
-    pub fn clear(&mut self, conn: Option<ConnId>) {
-        self.entries.retain(|e| conn.is_some_and(|c| c != e.conn));
+    /// Forgets the statements of these connections.
+    pub fn clear(&mut self, conns: &[ConnId]) {
+        self.entries.retain(|e| !conns.contains(&e.conn));
         self.write();
     }
 
@@ -516,7 +526,7 @@ mod tests {
         let mut again = QueryHistory::load(file.clone());
         assert_eq!(again.entries, history.entries);
 
-        again.clear(Some(1));
+        again.clear(&[1]);
         assert_eq!(statements(&QueryHistory::load(file.clone())), ["SELECT 2"]);
         again.save_to(file.clone(), false);
         assert!(!file.exists());

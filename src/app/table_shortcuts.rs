@@ -8,7 +8,13 @@ impl DataCraftApp {
         self.startup_table = None;
         let conn = target.connection;
         let Some(connection) = self.conn(conn) else {
-            self.error(tr("The shortcut's saved connection was not found"));
+            // `new` looked for a workspace with it.
+            let saved = config::saved_connections().iter().any(|c| c.id == conn);
+            self.error(if saved {
+                tr("The shortcut's connection is in no workspace: add it in Manage Workspaces…")
+            } else {
+                tr("The shortcut's saved connection was not found")
+            });
             return;
         };
         let connected = connection.status == ConnStatus::Connected;

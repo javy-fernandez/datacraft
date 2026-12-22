@@ -217,6 +217,8 @@ fn actions() -> Vec<(MenuCommand, &'static str, &'static str)> {
         (M::NewConnection, tr("New data source…"), ""),
         (M::NewConsole, tr("New console"), "⇧⌘N"),
         (M::NewDashboard, tr("New Dashboard…"), ""),
+        (M::NewWorkspace, tr("New Workspace…"), ""),
+        (M::ManageWorkspaces, tr("Manage Workspaces…"), ""),
         (M::OpenSql, tr("Open SQL script…"), ""),
         (
             M::ImportDataGripConsoles,

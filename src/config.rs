@@ -76,7 +76,8 @@ impl SshSecrets {
     }
 }
 
-pub fn load_connections() -> Vec<ConnectionConfig> {
+/// Every saved connection, without its secrets.
+pub fn saved_connections() -> Vec<ConnectionConfig> {
     let file = connections_file();
     let Ok(text) = std::fs::read_to_string(&file) else {
         return Vec::new();
@@ -94,20 +95,41 @@ pub fn load_connections() -> Vec<ConnectionConfig> {
             Vec::new()
         }
     };
-    // Secrets an earlier build wrote to the file move to the keychain, and the file is rewritten.
-    let mut leaked = false;
     for c in &mut list {
         c.migrate();
-        if !c.secret_properties().is_empty() {
-            leaked = true;
-            let password = keychain_entry(c.id)
-                .and_then(|e| e.get_password().ok())
-                .unwrap_or_default();
-            store_secrets(&ConnectionConfig {
-                password,
-                ..c.clone()
-            });
-        }
+    }
+    list
+}
+
+/// Secrets an earlier build wrote to the file move to the keychain, and the file is rewritten.
+pub fn move_leaked_secrets() {
+    let mut leaked = saved_connections();
+    leaked.retain(|c| !c.secret_properties().is_empty());
+    for c in &leaked {
+        let password = keychain_entry(c.id)
+            .and_then(|e| e.get_password().ok())
+            .unwrap_or_default();
+        store_secrets(&ConnectionConfig {
+            password,
+            ..c.clone()
+        });
+    }
+    if !leaked.is_empty()
+        && let Err(e) = update_connections(&leaked, &[])
+    {
+        eprintln!("could not rewrite connections.json without its secrets: {e:#}");
+    }
+}
+
+/// The saved connections with these ids, in this order, with their secrets. The keychain is
+/// not asked about the others.
+pub fn load_connections(ids: &[u64]) -> Vec<ConnectionConfig> {
+    let saved = saved_connections();
+    let wanted = ids
+        .iter()
+        .filter_map(|id| saved.iter().find(|c| c.id == *id));
+    let mut list: Vec<ConnectionConfig> = wanted.cloned().collect();
+    for c in &mut list {
         if let Some(pw) = keychain_entry(c.id).and_then(|e| e.get_password().ok()) {
             c.password = pw;
         }
@@ -123,9 +145,6 @@ pub fn load_connections() -> Vec<ConnectionConfig> {
         {
             ssh.fill(c);
         }
-    }
-    if leaked && let Err(e) = save_connections(&list) {
-        eprintln!("could not rewrite connections.json without its secrets: {e:#}");
     }
     list
 }
@@ -203,8 +222,25 @@ pub fn load_background_connection(id: u64) -> anyhow::Result<ConnectionConfig> {
     Ok(cfg)
 }
 
-pub fn save_connections(list: &[ConnectionConfig]) -> anyhow::Result<()> {
+/// Saves these connections and deletes others, leaving the rest of the file as it is: the app
+/// only knows the connections of its workspace.
+pub fn update_connections(save: &[ConnectionConfig], delete: &[u64]) -> anyhow::Result<()> {
     std::fs::create_dir_all(data_dir())?;
+    // Another DataCraft may be saving its own.
+    let lock = std::fs::File::create(connections_file().with_extension("lock"))?;
+    lock.lock()?;
+    let mut list = saved_connections();
+    list.retain(|c| !delete.contains(&c.id));
+    for cfg in save {
+        match list.iter_mut().find(|c| c.id == cfg.id) {
+            Some(saved) => *saved = cfg.clone(),
+            None => list.push(cfg.clone()),
+        }
+    }
+    save_connections(&list)
+}
+
+fn save_connections(list: &[ConnectionConfig]) -> anyhow::Result<()> {
     // Atomic write: quitting halfway doesn't leave a truncated file.
     let file = connections_file();
     let tmp = file.with_extension("json.tmp");

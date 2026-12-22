@@ -2084,6 +2084,27 @@
     "On this computer only, without statements that hold a password. When off, the file is deleted and the history lasts until DataCraft closes": "仅保存在此计算机上，不包含带有密码的语句。关闭后文件会被删除，历史仅保留到 DataCraft 关闭",
     "Failed after {time}": "{time} 后失败",
     "All connections": "所有连接",
-    "by name": "按名称"
+    "by name": "按名称",
+    "Change to another workspace to delete it": "切换到其他工作区后才能删除它",
+    "Changing the workspace will discard the changes not sent to the server.": "切换工作区将放弃未发送到服务器的更改。",
+    "Commit the changes or roll them back before changing the workspace.": "切换工作区之前，请提交或回滚更改。",
+    "Commit the changes or roll them back before removing the connection.": "移除连接之前，请提交或回滚更改。",
+    "Connections": "连接",
+    "Could not delete the workspace: {error}": "无法删除工作区：{error}",
+    "Delete workspace": "删除工作区",
+    "Delete “{name}” with its tabs and dashboards? This action cannot be undone.": "删除“{name}”及其标签页和仪表板？此操作无法撤消。",
+    "It is also deleted from: {workspaces}": "也会从以下工作区删除：{workspaces}",
+    "Its connections, their passwords and the .sql files are kept.": "其连接、密码和 .sql 文件将保留。",
+    "Manage Workspaces…": "管理工作区…",
+    "New Workspace…": "新建工作区…",
+    "New workspace": "新建工作区",
+    "Remove from workspace": "从工作区移除",
+    "The shortcut's connection is in no workspace: add it in Manage Workspaces…": "快捷方式的连接不在任何工作区中：请在“管理工作区…”中添加",
+    "Workspace": "工作区",
+    "Workspaces": "工作区",
+    "in no workspace": "不在任何工作区",
+    "“{console}” has unsaved changes or is still running": "“{console}”有未保存的更改或仍在运行",
+    "“{console}” is still running: wait for it or stop it to change the workspace": "“{console}”仍在运行：请等待其完成或停止后再切换工作区",
+    "“{name}” is in no workspace now. It can be added again in Manage Workspaces…": "“{name}”现在不在任何工作区中。可在“管理工作区…”中重新添加"
   }
 }

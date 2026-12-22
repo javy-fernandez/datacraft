@@ -28,6 +28,8 @@ fn app() -> DataCraftApp {
     other.conn = 8;
     other.statement = "SELECT 'elsewhere'".into();
     app.query_history.record(vec![other]);
+    app.conns
+        .push(ConnState::new(ConnectionConfig::new(8, Driver::Sqlite)));
     app
 }
 
