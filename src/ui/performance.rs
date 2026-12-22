@@ -248,7 +248,7 @@ impl Performance {
         ui.radio_value(&mut self.mode, RenderMode::Auto, auto);
         ui.radio_value(&mut self.mode, RenderMode::LowPower, tr("Low-power"));
         ui.radio_value(&mut self.mode, RenderMode::Full, tr("Full quality"));
-        ui.checkbox(&mut self.show_stats, tr("Show frame statistics"));
+        crate::ui::theme::checkbox(ui, &mut self.show_stats, tr("Show frame statistics"));
     }
 }
 

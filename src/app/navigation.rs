@@ -28,7 +28,7 @@ struct Switcher {
     reveal_selection: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Definition {
+pub(super) enum Definition {
     Table(TableRef, Option<String>),
     Routine(crate::db::routines::RoutineRef),
     Schema(ConnId, String, String),
@@ -196,6 +196,20 @@ impl DataCraftApp {
         }
     }
 
+    /// Tabs by last use, the latest first.
+    pub(super) fn recent_tabs(&self) -> Vec<u64> {
+        (self.navigation.recent.iter())
+            .filter_map(|t| match t {
+                Target::Tab(id) => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn show_tab(&mut self, ctx: &egui::Context, id: u64) {
+        self.activate_navigation(ctx, Target::Tab(id), None);
+    }
+
     fn activate_navigation(
         &mut self,
         ctx: &egui::Context,
@@ -218,6 +232,7 @@ impl DataCraftApp {
                     self.active = i;
                     self.object_browser.active = false;
                     self.dashboards.active = None;
+                    self.commit.hide_diff();
                     if self.consoles[i].table.is_none() {
                         if let Some(editor) = &mut self.consoles[i].routine {
                             editor.page = crate::ui::routine_dialog::RoutinePage::Definition;
@@ -248,7 +263,7 @@ impl DataCraftApp {
                 });
             }
             Target::Explorer => {
-                self.show_explorer = true;
+                self.set_explorer(true);
                 self.explorer.focused = true;
                 ctx.memory_mut(|m| {
                     if let Some(id) = m.focused() {
@@ -609,7 +624,7 @@ impl DataCraftApp {
             self.error(tr("Connect to load database definitions"));
             return;
         };
-        let Some(schemas) = conn.schemas(Some(&db)) else {
+        if conn.schemas(Some(&db)).is_none() {
             let id = conn.cfg.id;
             if conn.status == ConnStatus::Connected {
                 self.navigation.pending_reference = Some((tab, position, ddl, c.text.clone()));
@@ -619,10 +634,37 @@ impl DataCraftApp {
             }
             return;
         };
+        let mut unique = self.resolve_reference(c, &r, &uses, ddl);
+        match unique.len() {
+            0 => self.error(tr(
+                "No matching object in loaded metadata. Refresh the database and try again.",
+            )),
+            1 => self.open_definition(ctx, unique.remove(0), ddl),
+            _ => self.navigation.definitions = Some(Definitions { items: unique, ddl }),
+        }
+    }
+
+    /// The objects in the loaded schema that a name of `console` stands for, in a statement
+    /// that uses the tables `uses`.
+    pub(super) fn resolve_reference(
+        &self,
+        console: &Console,
+        r: &source::Reference,
+        uses: &[source::TableUse],
+        ddl: bool,
+    ) -> Vec<Definition> {
+        let Some(conn) = console.conn.and_then(|id| self.conn(id)) else {
+            return Vec::new();
+        };
+        let Some(db) = conn.resolve_db(console.db.as_deref()).map(str::to_string) else {
+            return Vec::new();
+        };
+        let Some(schemas) = conn.schemas(Some(&db)) else {
+            return Vec::new();
+        };
         let mut items = Vec::new();
         let parts = &r.parts;
         let last = parts.last().unwrap();
-        debug_assert!(r.range.start <= position && position <= r.range.end);
         let matches_table = |names: &[source::Identifier], schema: &str, table: &str| {
             names.last().is_some_and(|n| n.matches(table))
                 && (names.len() < 2 || names[names.len() - 2].matches(schema))
@@ -698,23 +740,22 @@ impl DataCraftApp {
                 unique.push(item);
             }
         }
-        match unique.len() {
-            0 => self.error(tr(
-                "No matching object in loaded metadata. Refresh the database and try again.",
-            )),
-            1 => self.open_definition(ctx, unique.remove(0), ddl),
-            _ => self.navigation.definitions = Some(Definitions { items: unique, ddl }),
-        }
+        unique
     }
 
-    fn open_definition(&mut self, ctx: &egui::Context, definition: Definition, ddl: bool) {
+    pub(super) fn open_definition(
+        &mut self,
+        ctx: &egui::Context,
+        definition: Definition,
+        ddl: bool,
+    ) {
         match definition {
             Definition::Table(t, col) => {
                 if ddl {
                     self.generate(ctx, &t, Generate::Ddl);
                     return;
                 }
-                self.show_explorer = true;
+                self.set_explorer(true);
                 self.explorer.filter.clear();
                 self.explorer.focused = true;
                 for key in [
@@ -760,7 +801,7 @@ impl DataCraftApp {
                     self.request_routine_ddl(r);
                     return;
                 }
-                self.show_explorer = true;
+                self.set_explorer(true);
                 self.explorer.filter.clear();
                 for key in [
                     format!("c:{}", r.conn),
@@ -786,7 +827,7 @@ impl DataCraftApp {
                 self.explorer.selected_table = None;
             }
             Definition::Schema(conn, db, schema) => {
-                self.show_explorer = true;
+                self.set_explorer(true);
                 self.explorer.filter.clear();
                 self.explorer.expanded.insert(format!("c:{conn}"));
                 self.explorer.expanded.insert(explorer::db_key(conn, &db));
@@ -1016,7 +1057,7 @@ impl DataCraftApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
 
@@ -1192,6 +1233,39 @@ mod tests {
     }
 
     #[test]
+    fn middle_click_on_a_name_opens_its_ddl() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let mut h = harness(metadata_app("users"));
+        // Over the second letter of the first line.
+        let at = h
+            .get_all_by_role(Role::MultilineTextInput)
+            .next()
+            .unwrap()
+            .rect()
+            .min;
+        let pos = at + vec2(12.0, 14.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Middle,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            h.run_steps(1);
+        }
+        h.run_steps(2);
+        let app = h.state();
+        assert!(
+            app.consoles[app.active]
+                .text
+                .to_ascii_uppercase()
+                .contains("CREATE TABLE")
+        );
+    }
+
+    #[test]
     fn inactive_programmatic_edits_are_observed_without_scanning_other_sql() {
         let mut app = metadata_app("SELECT 1;");
         let ctx = egui::Context::default();
@@ -1205,7 +1279,7 @@ mod tests {
         assert_eq!(app.consoles[2].cursor, Some((expected, expected)));
     }
 
-    fn metadata_app(text: &str) -> DataCraftApp {
+    pub(in crate::app) fn metadata_app(text: &str) -> DataCraftApp {
         let mut app = crate::app::tests::tabs_app();
         let mut cfg = ConnectionConfig::new(7, Driver::Postgres);
         cfg.database = "shop".into();
@@ -1238,7 +1312,9 @@ mod tests {
         app
     }
 
-    fn harness(app: DataCraftApp) -> egui_kittest::Harness<'static, DataCraftApp> {
+    pub(in crate::app) fn harness(
+        app: DataCraftApp,
+    ) -> egui_kittest::Harness<'static, DataCraftApp> {
         let dark = app.dark;
         let mut first = true;
         let mut frame = eframe::Frame::_new_kittest();
@@ -1735,19 +1811,19 @@ mod tests {
     }
 
     #[test]
-    fn ddl_reuses_a_matching_editor_and_local_ctes_navigate_locally() {
+    fn ddl_leaves_the_editor_alone_and_local_ctes_navigate_locally() {
         let mut app = metadata_app("SELECT * FROM public.users;");
         let ctx = egui::Context::default();
         let original = app.consoles[0].text.clone();
         app.navigate_reference(&ctx, 1, 23, true);
-        assert!(app.consoles[0].text.starts_with(&original));
+        assert_eq!(app.consoles[0].text, original);
+        assert!(app.consoles[app.active].ddl.is_some());
         assert!(
             app.consoles[app.active]
                 .text
                 .to_ascii_uppercase()
                 .contains("CREATE TABLE")
         );
-        assert_eq!(app.active, 0);
         app.active = 0;
         app.consoles[0].text = "WITH totals AS (SELECT 1) SELECT * FROM totals;".into();
         app.navigate_reference(&ctx, 1, 42, true);
@@ -1819,6 +1895,134 @@ mod tests {
         drop(db);
         drop(h);
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Types in the WHERE bar of table `notes` (ids 1 to 3) and presses Enter.
+    fn filter_bar_reaches_the_server(cfg: ConnectionConfig, db: &str, schema: &str) {
+        let conn = cfg.id;
+        let mut app = crate::app::tests::tabs_app();
+        app.conns.push(ConnState::new(cfg));
+        app.object_browser.active = false;
+        app.open_table(&TableRef {
+            conn,
+            db: db.into(),
+            schema: schema.into(),
+            table: "notes".into(),
+        });
+        let index = app.active;
+        let bar = egui::Id::new(("where", app.consoles[index].id));
+        let mut h = harness(app);
+        let ids = |h: &mut egui_kittest::Harness<'static, DataCraftApp>| {
+            let deadline = Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                h.run_steps(2);
+                let c = &h.state().consoles[index];
+                if !c.is_busy() && c.pending.is_none() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the table did not load");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let c = &h.state().consoles[index];
+            c.results.last().map(|v| {
+                v.rs.rows
+                    .iter()
+                    .map(|r| r[0].clone().unwrap())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(ids(&mut h).unwrap(), ["1", "2", "3"]);
+        for (text, expected) in [("id > 1 and note <> 'c;d'", "2"), ("id = 3", "3")] {
+            h.ctx.memory_mut(|m| m.request_focus(bar));
+            h.run_steps(2);
+            h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            h.run_steps(1);
+            h.input_mut().events.push(egui::Event::Text(text.into()));
+            h.run_steps(1);
+            h.key_press(Key::Enter);
+            assert_eq!(ids(&mut h).unwrap(), [expected]);
+        }
+        // Alt+Down lists the filters used, the latest first.
+        h.ctx.memory_mut(|m| m.request_focus(bar));
+        h.run_steps(2);
+        h.key_press_modifiers(Modifiers::ALT, Key::ArrowDown);
+        h.run_steps(2);
+        h.get_by_label("id > 1 and note <> 'c;d'");
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert!(h.query_by_label("id > 1 and note <> 'c;d'").is_none());
+        assert!(
+            h.ctx.memory(|m| m.has_focus(bar)),
+            "Esc closed the list only"
+        );
+        h.key_press_modifiers(Modifiers::ALT, Key::ArrowDown);
+        h.run_steps(2);
+        h.key_press(Key::ArrowDown);
+        h.run_steps(1);
+        h.key_press(Key::Enter);
+        assert_eq!(ids(&mut h).unwrap(), ["2"]);
+        // The button opens it too; what was just used is now first.
+        h.get_by_label_contains("Filter History").click();
+        h.run_steps(3);
+        h.get_by_label("id = 3").click();
+        assert_eq!(ids(&mut h).unwrap(), ["3"]);
+        let recent = |h: &egui_kittest::Harness<'static, DataCraftApp>| {
+            h.state().recent_filters(index).len()
+        };
+        assert_eq!(recent(&h), 2);
+        // A wrong filter shows the server's error and keeps the text to correct.
+        h.ctx.memory_mut(|m| m.request_focus(bar));
+        h.run_steps(2);
+        h.input_mut()
+            .events
+            .push(egui::Event::Text(" and nope = 1".into()));
+        h.run_steps(1);
+        h.key_press(Key::Enter);
+        ids(&mut h);
+        let c = &h.state().consoles[index];
+        assert!(c.log.last().unwrap().is_error);
+        let bar = &c.table.as_ref().unwrap().filter_sort.bar;
+        assert_eq!(bar.where_text, "id = 3 and nope = 1");
+        assert_eq!(recent(&h), 2, "a filter the server refused is not kept");
+        h.get_by_label_contains("Filter History").click();
+        h.run_steps(3);
+        h.get_by_label("Clear history").click();
+        h.run_steps(3);
+        assert_eq!(recent(&h), 0);
+    }
+
+    #[test]
+    fn filter_bar_filters_through_the_real_sqlite_worker() {
+        let path =
+            std::env::temp_dir().join(format!("datacraft-filter-{}.db", uuid::Uuid::new_v4()));
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE notes(id INTEGER PRIMARY KEY, note TEXT);\
+                 INSERT INTO notes VALUES(1,'a'),(2,'b'),(3,'c;d');",
+            )
+            .unwrap();
+        let mut cfg = ConnectionConfig::new(7, Driver::Sqlite);
+        cfg.file_path = path.to_string_lossy().into_owned();
+        filter_bar_reaches_the_server(cfg, "main", "main");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Needs a database with `notes(id int primary key, note text)` holding (1,'a'), (2,'b')
+    /// and (3,'c;d').
+    #[test]
+    #[ignore = "Requires a MariaDB server (DATACRAFT_MARIA_HOST…)"]
+    fn filter_bar_filters_through_the_real_mariadb_worker() {
+        let env = |name: &str| std::env::var(format!("DATACRAFT_MARIA_{name}")).ok();
+        let Some(host) = env("HOST") else { return };
+        let mut cfg = ConnectionConfig::new(7, Driver::MariaDb);
+        cfg.host = host;
+        cfg.port = env("PORT").map_or(3306, |p| p.parse().unwrap());
+        cfg.user = env("USER").unwrap_or_else(|| "root".into());
+        cfg.password = env("PASSWORD").unwrap_or_default();
+        cfg.database = env("DB").unwrap_or_default();
+        let db = cfg.database.clone();
+        filter_bar_reaches_the_server(cfg, &db, &db);
     }
 
     #[test]

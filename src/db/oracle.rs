@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::sql::error_position::At;
 use anyhow::anyhow;
 use oracle::sql_type::OracleType;
 use oracle::{Connection, Connector, InitParams, Privilege, Row};
@@ -366,7 +367,14 @@ fn ora_error(e: oracle::Error) -> anyhow::Error {
     };
     match client_load_error_code(&raw) {
         Some(code) => anyhow!(client_missing_message(code, &raw)),
-        None => anyhow!(raw),
+        None => match e.db_error().map_or(0, |db| db.offset()) {
+            0 => anyhow!(raw),
+            offset => super::SqlError {
+                message: raw,
+                at: At::Byte(offset as usize),
+            }
+            .into(),
+        },
     }
 }
 

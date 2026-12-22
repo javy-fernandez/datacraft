@@ -4,11 +4,14 @@
 
 use crate::db::{ConnectionConfig, Environment};
 use crate::i18n::{tr, tr_ctx};
+use crate::sql;
+use crate::ui::custom_theme::CustomTheme;
 use crate::ui::icons::{self, Ico};
 use egui::{
     Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Rect, Response,
     Sense, Shadow, Stroke, TextStyle, Ui, Vec2, vec2,
 };
+use std::cell::Cell;
 use std::sync::Arc;
 
 const fn hex(rgb: u32) -> Color32 {
@@ -65,10 +68,14 @@ pub struct Palette {
     pub control_bg: Color32,
     /// Button.default.startBackground (control-brand-bg).
     pub accent: Color32,
+    /// Lines between toolbars and groups of controls (Separator.separatorColor).
+    pub separator: Color32,
     /// Table.gridColor.
     pub grid: Color32,
     /// Table header background.
     pub header_bg: Color32,
+    /// Behind the text a search found (SearchMatch.startBackground).
+    pub search_match: Color32,
     /// Popup.background.
     pub popup_bg: Color32,
     /// Popup.borderColor.
@@ -83,6 +90,7 @@ pub struct Palette {
     pub gutter_fg: Color32,
     pub gutter_fg_caret: Color32,
     pub caret_row: Color32,
+    pub indent_guide: Color32,
     pub editor_selection: Color32,
     /// DataGrip Islands editor scheme's CONSOLE_RANGE_TO_EXECUTE: unfilled BOXED effect.
     pub execution_scope_border: Color32,
@@ -117,7 +125,7 @@ pub const LIGHT: Palette = Palette {
     island_border: hex(0xE9EAEE),
     text: hex(0x000000),
     text_muted: hex(0x5F6269),
-    muted: hex(0x73767C),
+    muted: hex(0x666970),
     disabled: hex(0x9FA2A8),
     icon: hex(0x6C707E),
     hover: hexa(0x00000012),
@@ -130,17 +138,20 @@ pub const LIGHT: Palette = Palette {
     control_border: hex(0xD1D3D9),
     control_bg: hex(0xFFFFFF),
     accent: hex(0x3871E1),
+    separator: hex(0xDDDFE4),
     grid: hex(0xE9EAEE),
     header_bg: hex(0xF7F8F9),
+    search_match: hex(0xFFEB99),
     popup_bg: hex(0xFFFFFF),
     popup_border: hex(0xD1D3D9),
     stripe_selected: hex(0xDDDFE4),
     badge_bg: hex(0xEBECF0),
     badge_fg: hex(0x494B57),
     editor_bg: hex(0xFFFFFF),
-    gutter_fg: hex(0xAEB3C2),
+    gutter_fg: hex(0x8A8F9C),
     gutter_fg_caret: hex(0x767A8A),
     caret_row: hex(0xF5F8FE),
+    indent_guide: hex(0xEBECF0),
     editor_selection: hex(0xA6D2FF),
     execution_scope_border: hex(0xBAA8FF),
     error: hex(0xC54E58),
@@ -168,7 +179,7 @@ pub const DARK: Palette = Palette {
     island_border: hex(0x26282C),
     text: hex(0xD1D3D9),
     text_muted: hex(0x9FA2A8),
-    muted: hex(0x73767C),
+    muted: hex(0x93969D),
     disabled: hex(0x4C4F56),
     icon: hex(0xA4A7AE),
     hover: hexa(0xFFFFFF17),
@@ -181,17 +192,20 @@ pub const DARK: Palette = Palette {
     control_border: hex(0x40434A),
     control_bg: hex(0x191A1C),
     accent: hex(0x3871E1),
+    separator: hex(0x393B40),
     grid: hex(0x2B2D31),
     header_bg: hex(0x212326),
+    search_match: hex(0x6A5A2C),
     popup_bg: hex(0x26282C),
     popup_border: hex(0x33353B),
     stripe_selected: hex(0x40434A),
     badge_bg: hex(0x33353B),
     badge_fg: hex(0xB5B7BD),
     editor_bg: hex(0x191A1C),
-    gutter_fg: hex(0x4B5059),
+    gutter_fg: hex(0x6B6F78),
     gutter_fg_caret: hex(0xA1A3AB),
     caret_row: hex(0x26282E),
+    indent_guide: hex(0x313438),
     editor_selection: hex(0x214283),
     execution_scope_border: hex(0x3D7A49),
     error: hex(0xF57E84),
@@ -212,8 +226,67 @@ pub const DARK: Palette = Palette {
     row_deleted: hex(0x45282B),
 };
 
-pub fn palette(dark: bool) -> Palette {
+/// Height and corner radius of toolbar controls.
+pub const CONTROL_H: f32 = 26.0;
+pub const CONTROL_RADIUS: f32 = 6.0;
+
+impl Palette {
+    /// The color of a file's name for Git, as in JetBrains' IDEs.
+    pub fn change(&self, change: crate::git::Change) -> Color32 {
+        use crate::git::Change;
+        match change {
+            Change::Modified => self.db_icon,
+            Change::Added => self.ok,
+            Change::Untracked => self.routine_icon,
+            Change::Deleted => self.muted,
+            Change::Conflict => self.error,
+        }
+    }
+}
+
+/// The built-in Islands colors.
+pub fn islands(dark: bool) -> Palette {
     if dark { DARK } else { LIGHT }
+}
+
+thread_local! {
+    /// The imported theme in use, on the thread that paints.
+    static CUSTOM: Cell<Option<(Palette, sql::Palette)>> = const { Cell::new(None) };
+    static REVISION: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Uses an imported theme (`None` = Islands). Call [`apply`] afterwards.
+pub fn set_custom(theme: Option<&CustomTheme>) {
+    CUSTOM.set(theme.map(|t| (t.palette(), t.syntax())));
+    REVISION.set(REVISION.get() + 1);
+}
+
+/// Changes with the imported theme, for what keeps colored text between frames.
+pub fn revision() -> u64 {
+    REVISION.get()
+}
+
+fn custom(dark: bool) -> Option<(Palette, sql::Palette)> {
+    CUSTOM.get().filter(|(p, _)| p.dark == dark)
+}
+
+pub fn palette(dark: bool) -> Palette {
+    custom(dark).map_or_else(|| islands(dark), |(p, _)| p)
+}
+
+/// The SQL editor's text colors.
+pub fn syntax(dark: bool) -> sql::Palette {
+    custom(dark).map_or_else(|| sql::Palette::islands(dark), |(_, s)| s)
+}
+
+/// Contrast ratio of two opaque colors, as WCAG defines it.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let luminance = |c: Color32| {
+        let [r, g, b, _] = egui::Rgba::from(c).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// Palette for the `Ui`'s mode.
@@ -227,12 +300,35 @@ pub const FONT_BOLD: &str = "bold";
 pub const FONT_MONO_BOLD: &str = "mono-bold";
 pub const FONT_MONO_ITALIC: &str = "mono-italic";
 
+/// For the titles of dialogs. Panels, sections and lists use the regular weight (`title`).
 pub fn bold(size: f32) -> FontId {
     FontId::new(ui_px(size), FontFamily::Name(FONT_BOLD.into()))
 }
 
-pub fn mono_bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FONT_MONO_BOLD.into()))
+/// The title of a panel or section: regular weight, like in `JetBrains` IDEs.
+pub fn title(size: f32) -> FontId {
+    FontId::proportional(ui_px(size))
+}
+
+/// The editor font near `size`, for the SQL editor and the grid. At low scales the size is
+/// adjusted so that each character takes a whole number of pixels: otherwise glyphs land between
+/// pixels, and text looks uneven and heavy.
+pub fn mono(ui: &Ui, size: f32) -> FontId {
+    let font = FontId::monospace(size);
+    let ppp = ui.pixels_per_point();
+    if ppp >= 1.5 {
+        return font;
+    }
+    let cell = ui.fonts_mut(|f| f.glyph_width(&font, '0')) * ppp;
+    if cell < 1.0 {
+        return font;
+    }
+    FontId::monospace(size * cell.round() / cell)
+}
+
+/// Height of a line of SQL in the editor.
+pub fn code_line_height(font: &FontId) -> f32 {
+    (font.size * 1.65).round()
 }
 
 /// System fonts for the scripts Inter and JetBrains Mono lack (Chinese, Japanese, Korean,
@@ -288,10 +384,19 @@ pub const SEGOE_UI: &str = "Segoe UI";
 /// The interface's base text size, in points; [`ui_px`] scales the others with it.
 pub const DEFAULT_UI_FONT_SIZE: f32 = 13.0;
 
-/// The interface text size when none is picked: 12 pt on Windows, where grayscale text looks
-/// crisper smaller, as in Windows' own apps (#83); 13 pt elsewhere.
+/// Whether text uses the color stripes of the screen's pixels, as ClearType does.
+pub use egui::epaint::text::subpixel_rendering;
+
+/// Turns [`subpixel_rendering`] on or off; the fonts must be installed again and [`apply`] run.
+/// Only for a device where `egui_wgpu::supports_subpixel_text` holds.
+pub fn set_subpixel_rendering(on: bool) {
+    egui::epaint::text::set_subpixel_rendering(on);
+}
+
+/// The interface text size when none is picked: 12 pt on Windows in grayscale, where text looks
+/// crisper smaller, as in Windows' own apps (#83); 13 pt otherwise.
 pub fn default_ui_font_size() -> f32 {
-    if cfg!(windows) {
+    if cfg!(windows) && !subpixel_rendering() {
         12.0
     } else {
         DEFAULT_UI_FONT_SIZE
@@ -325,21 +430,25 @@ pub fn ui_px(size: f32) -> f32 {
     size * f32::from_bits(UI_SCALE.load(std::sync::atomic::Ordering::Relaxed))
 }
 
-/// On Windows, grid-fit stems horizontally too (egui's default keeps them where the outline
+/// With subpixel rendering, letters keep their shape: only their height is fitted to the grid.
+/// Otherwise, on Windows, grid-fit stems horizontally too (egui's default keeps them where the outline
 /// puts them), so text stays crisp at 100 % scale (#83). macOS and Linux keep egui's
-/// default rendering, which looks better there.
-fn tweaked(data: FontData) -> FontData {
-    if !cfg!(windows) {
+/// default rendering, which looks better there. The editor font has cells of whole pixels
+/// (see [`mono`]), so its glyphs need no positions between pixels, which blur them.
+fn tweaked(data: FontData, mono: bool) -> FontData {
+    let subpixels = subpixel_rendering();
+    if !cfg!(windows) && !subpixels {
         return data;
     }
     data.tweak(egui::epaint::text::FontTweak {
         hinting_target: egui::epaint::text::HintingTarget::Smooth(
             egui::epaint::text::SmoothHinting {
-                light: false,
+                light: subpixels,
                 symmetric_rendering: false,
                 preserve_linear_metrics: false,
             },
         ),
+        subpixel_binning: mono.then_some(false),
         ..Default::default()
     })
 }
@@ -390,9 +499,10 @@ pub fn install_fonts(ctx: &egui::Context) {
 pub fn install_fonts_with(ctx: &egui::Context, choice: &FontChoice) {
     let mut fonts = FontDefinitions::default();
     let mut add = |name: &str, data: FontData| {
-        fonts
-            .font_data
-            .insert(name.to_owned(), Arc::new(tweaked(data)));
+        fonts.font_data.insert(
+            name.to_owned(),
+            Arc::new(tweaked(data, name.starts_with("mono"))),
+        );
     };
 
     let ui_name = choice.ui.as_deref().unwrap_or(default_ui_font());
@@ -485,13 +595,51 @@ pub fn install_fonts_with(ctx: &egui::Context, choice: &FontChoice) {
 
 // ------------------------------------------------------------------ visuals
 
-/// How glyph coverage turns into opacity. Windows has no ClearType in egui, so dark text on a
-/// light background gets its edges strengthened, closer to native apps (#83); dark mode keeps
-/// egui's default, which already does that.
-fn text_contrast(dark: bool, windows: bool) -> egui::epaint::FontColorTransferFunction {
+/// How heavy text looks: Settings → Appearance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TextWeight {
+    Light,
+    #[default]
+    Normal,
+    Strong,
+}
+
+static TEXT_WEIGHT: std::sync::Mutex<TextWeight> = std::sync::Mutex::new(TextWeight::Normal);
+
+/// Takes effect with the next `apply`.
+pub fn set_text_weight(weight: TextWeight) {
+    *TEXT_WEIGHT.lock().unwrap() = weight;
+}
+
+/// `normal`, thinned or strengthened as picked in Settings.
+fn weighted(
+    normal: egui::epaint::FontColorTransferFunction,
+    weight: TextWeight,
+) -> egui::epaint::FontColorTransferFunction {
+    let factor = match weight {
+        TextWeight::Light => 1.25,
+        TextWeight::Normal => return normal,
+        TextWeight::Strong => 0.8,
+    };
+    egui::epaint::FontColorTransferFunction::Gamma(normal.to_gamma() * factor)
+}
+
+/// How glyph coverage turns into opacity. Subpixel text on a light background is thinned to the
+/// weight of `JetBrains` IDEs on Windows, measured on the same digits. In grayscale, Windows text would be paler than theirs, so dark text on a
+/// light background gets its edges strengthened, closer to native apps (#83). In dark mode
+/// egui's default does that so much that text looks bold, so Windows uses a lighter curve.
+fn text_contrast(
+    dark: bool,
+    windows: bool,
+    subpixels: bool,
+) -> egui::epaint::FontColorTransferFunction {
     use egui::epaint::FontColorTransferFunction as F;
+    if subpixels {
+        return F::Gamma(if dark { 0.9 } else { 1.2 });
+    }
     match (dark, windows) {
-        (true, _) => F::DARK_MODE_DEFAULT,
+        (true, true) => F::Gamma(0.8),
+        (true, false) => F::DARK_MODE_DEFAULT,
         (false, true) => F::Gamma(0.7),
         (false, false) => F::LIGHT_MODE_DEFAULT,
     }
@@ -536,8 +684,16 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.collapsing_header_frame = false;
     v.indent_has_left_vline = false;
     v.handle_shape = egui::style::HandleShape::Circle;
-    v.text_options.color_transfer_function = text_contrast(dark, cfg!(windows));
+    v.text_options.color_transfer_function = weighted(
+        text_contrast(dark, cfg!(windows), subpixel_rendering()),
+        *TEXT_WEIGHT.lock().unwrap(),
+    );
 
+    let hovered_border = match custom(dark) {
+        Some((p, _)) => blend(p.control_border, p.text.gamma_multiply(0.25)),
+        None if dark => hex(0x5F6269),
+        None => hex(0xB5B7BD),
+    };
     let r = CornerRadius::same(6);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.island_bg;
@@ -555,7 +711,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
 
     w.hovered.bg_fill = p.control_bg;
     w.hovered.weak_bg_fill = blend(p.control_bg, p.hover);
-    w.hovered.bg_stroke = Stroke::new(1.0, if dark { hex(0x5F6269) } else { hex(0xB5B7BD) });
+    w.hovered.bg_stroke = Stroke::new(1.0, hovered_border);
     w.hovered.fg_stroke = Stroke::new(1.0, p.text);
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
@@ -645,7 +801,7 @@ pub fn blend(base: Color32, over: Color32) -> Color32 {
 
 /// Toolbar icon button (ActionButton): 26x26, rounded hover.
 pub fn icon_button(ui: &mut Ui, ico: Ico, enabled: bool, tooltip: &str) -> Response {
-    icon_button_sized(ui, ico, enabled, tooltip, 26.0)
+    icon_button_sized(ui, ico, enabled, tooltip, CONTROL_H)
 }
 
 pub fn icon_button_sized(
@@ -689,6 +845,13 @@ pub fn icon_button_sized(
     } else {
         resp.on_hover_text(tooltip)
     }
+}
+
+/// The sign in front of a warning.
+pub fn warning_icon(ui: &mut Ui) {
+    let p = pal(ui);
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+    icons::paint(ui.painter(), rect, Ico::Problems, p.warn, &p, true);
 }
 
 /// Flat text button (with optional chevron) in the MainToolbar.Dropdown style.
@@ -783,7 +946,7 @@ fn text_tool_button(
         text_color,
     );
     let (rect, response) =
-        ui.allocate_exact_size(vec2(galley.size().x + 32.0, 24.0), Sense::click());
+        ui.allocate_exact_size(vec2(galley.size().x + 36.0, CONTROL_H), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
@@ -795,7 +958,7 @@ fn text_tool_button(
     if selected {
         ui.painter().rect(
             rect,
-            4.0,
+            CONTROL_RADIUS,
             p.tab_selected_bg,
             Stroke::new(1.0, p.tab_selected_border),
             egui::StrokeKind::Inside,
@@ -803,7 +966,7 @@ fn text_tool_button(
     } else if accented {
         ui.painter().rect(
             rect,
-            4.0,
+            CONTROL_RADIUS,
             blend(
                 p.island_bg,
                 p.accent
@@ -813,7 +976,7 @@ fn text_tool_button(
             egui::StrokeKind::Inside,
         );
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 4.0, p.hover);
+        ui.painter().rect_filled(rect, CONTROL_RADIUS, p.hover);
     }
     let color = if !ui.is_enabled() {
         p.disabled
@@ -824,14 +987,14 @@ fn text_tool_button(
     };
     icons::paint(
         ui.painter(),
-        Rect::from_min_size(rect.left_center() + vec2(6.0, -7.0), Vec2::splat(14.0)),
+        Rect::from_min_size(rect.left_center() + vec2(6.0, -8.0), Vec2::splat(16.0)),
         icon,
         color,
         &p,
         ui.is_enabled(),
     );
     ui.painter().galley(
-        rect.left_center() + vec2(25.0, -galley.size().y / 2.0),
+        rect.left_center() + vec2(28.0, -galley.size().y / 2.0),
         galley,
         p.text,
     );
@@ -840,7 +1003,7 @@ fn text_tool_button(
 
 pub fn icon_tab(ui: &mut Ui, icon: Ico, label: &str, selected: bool) -> Response {
     let p = pal(ui);
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(CONTROL_H), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
@@ -852,7 +1015,7 @@ pub fn icon_tab(ui: &mut Ui, icon: Ico, label: &str, selected: bool) -> Response
     if selected || response.hovered() {
         ui.painter().rect_filled(
             rect,
-            4.0,
+            CONTROL_RADIUS,
             if selected { p.tab_selected_bg } else { p.hover },
         );
     }
@@ -868,21 +1031,53 @@ pub fn icon_tab(ui: &mut Ui, icon: Ico, label: &str, selected: bool) -> Response
 }
 
 /// Thin vertical toolbar separator.
+/// A checkbox with square corners: with the ones of buttons it looks like a radio button.
+pub fn checkbox(ui: &mut Ui, value: &mut bool, text: impl Into<egui::WidgetText>) -> Response {
+    checkbox_of(ui, value, false, text)
+}
+
+/// `some`: of the things it stands for only some are checked.
+pub fn checkbox_of(
+    ui: &mut Ui,
+    value: &mut bool,
+    some: bool,
+    text: impl Into<egui::WidgetText>,
+) -> Response {
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for state in [
+            &mut widgets.noninteractive,
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            state.corner_radius = CornerRadius::same(3);
+        }
+        ui.add(egui::Checkbox::new(value, text.into()).indeterminate(some))
+    })
+    .inner
+}
+
 pub fn toolbar_separator(ui: &mut Ui) {
     let p = pal(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(9.0, 18.0), Sense::hover());
     ui.painter().vline(
         rect.center().x,
         rect.y_range(),
-        Stroke::new(1.0, if p.dark { hex(0x393B40) } else { hex(0xDDDFE4) }),
+        Stroke::new(1.0, p.separator),
     );
 }
 
 /// Blue primary button (Button.default).
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
     let p = pal(ui);
+    let color = if contrast(p.accent, Color32::WHITE) >= 2.5 {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
     ui.add(
-        egui::Button::new(egui::RichText::new(text).color(Color32::WHITE))
+        egui::Button::new(egui::RichText::new(text).color(color))
             .fill(p.accent)
             .stroke(Stroke::new(1.0, p.accent))
             .corner_radius(6)
@@ -941,7 +1136,7 @@ pub fn environment_badge(ui: &mut Ui, env: Environment, color: Color32) -> Respo
     let name = environment_name(env);
     let galley = ui
         .painter()
-        .layout_no_wrap(name.to_owned(), bold(11.0), color);
+        .layout_no_wrap(name.to_owned(), title(11.0), color);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 14.0, 20.0), Sense::hover());
     // Painted text: spelled out for screen readers (and UI tests).
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, name));
@@ -1044,13 +1239,34 @@ pub fn tab(
     text: &str,
     closable: bool,
 ) -> (Response, bool) {
+    let button = closable.then_some(TabButton::Close);
+    tab_with(ui, selected, ico, text, button, Sense::click())
+}
+
+/// What the button at the end of a tab does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TabButton {
+    Close,
+    /// Shown all the time: it also tells that the tab is pinned.
+    Unpin,
+}
+
+/// [`tab`] that can also be dragged or pinned. Returns whether its button was clicked.
+pub fn tab_with(
+    ui: &mut Ui,
+    selected: bool,
+    ico: Option<Ico>,
+    text: &str,
+    button: Option<TabButton>,
+    sense: Sense,
+) -> (Response, bool) {
     let p = pal(ui);
     let font = FontId::proportional(crate::ui::theme::ui_px(13.0));
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, p.text);
     let icon_w = if ico.is_some() { 22.0 } else { 0.0 };
-    let close_w = if closable { 22.0 } else { 0.0 };
+    let close_w = if button.is_some() { 22.0 } else { 0.0 };
     let w = 10.0 + icon_w + galley.size().x + close_w + 10.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), sense);
     // The text is painted, so screen readers (and UI tests) need it spelled out.
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, text)
@@ -1085,16 +1301,24 @@ pub fn tab(
     );
     x += galley.size().x + 4.0;
     let mut close = false;
-    if closable {
+    if let Some(button) = button {
         let cr = Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), Vec2::splat(16.0));
         let cresp = ui.interact(cr, resp.id.with("close"), Sense::click());
         if cresp.hovered() {
             ui.painter().rect_filled(cr.expand(1.0), 4.0, p.hover);
         }
-        if selected || resp.hovered() || cresp.hovered() {
+        if button == TabButton::Unpin {
+            icons::paint(ui.painter(), cr, Ico::Pin, p.muted, &p, true);
+            cresp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Unpin tab"))
+            });
+        } else if selected || resp.hovered() || cresp.hovered() {
             icons::paint(ui.painter(), cr.shrink(2.0), Ico::Close, p.muted, &p, true);
         }
         close = cresp.clicked();
+        if button == TabButton::Unpin {
+            cresp.on_hover_text(tr("Unpin tab"));
+        }
     }
     (resp, close)
 }
@@ -1112,6 +1336,30 @@ pub fn menu(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_characters_take_whole_pixels() {
+        for size in [11.0, 12.5, 13.0, 14.0, 17.0] {
+            let mut h = egui_kittest::Harness::new_ui(move |ui| {
+                let cell = |ui: &Ui, font: &FontId| ui.fonts_mut(|f| f.glyph_width(font, '0'));
+                let width = cell(ui, &mono(ui, size));
+                assert!((width - width.round()).abs() < 0.01, "{size}: {width}");
+            });
+            h.run_steps(2);
+        }
+    }
+
+    #[test]
+    fn secondary_text_is_readable_in_both_themes() {
+        for p in [LIGHT, DARK] {
+            for bg in [p.island_bg, p.main_bg, p.header_bg, p.popup_bg] {
+                assert!(contrast(p.muted, bg) >= 4.5, "dark: {}", p.dark);
+            }
+            for bg in [p.island_bg, p.editor_bg] {
+                assert!(contrast(p.gutter_fg, bg) >= 3.0, "dark: {}", p.dark);
+            }
+        }
+    }
 
     /// A picked font that isn't installed falls back to the bundled ones; an installed one
     /// replaces them, bold and italic included.

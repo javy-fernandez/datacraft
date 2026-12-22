@@ -4,6 +4,8 @@
 use crate::db::{Cell, ColumnInfo, ResultSet};
 use crate::i18n::{tr, trf};
 use crate::ui::editing::{EditState, EditTarget, RowRef};
+use crate::ui::filter_sort::{Condition, Operator};
+use crate::ui::grid_settings::GridSettings;
 use crate::ui::icons::{self, Ico};
 use crate::ui::theme::{self, pal};
 use egui::text::{CCursor, CCursorRange};
@@ -196,6 +198,8 @@ pub struct ResultView {
     /// An explain plan the result holds, shown as a tree unless `plan_as_text`.
     plan: Option<crate::db::plan::PlanNode>,
     plan_as_text: bool,
+    /// The rows are a table's, so a cell can narrow its filter (cell menu).
+    pub filterable: bool,
 }
 
 impl ResultView {
@@ -438,6 +442,7 @@ impl ResultView {
         Self {
             plan,
             plan_as_text: false,
+            filterable: false,
             cell_editor: None,
             rs,
             title,
@@ -779,6 +784,11 @@ impl ResultView {
     /// Opens the inline editor on visual cell `(vr, col)` (demo mode and shortcuts).
     pub fn begin_edit(&mut self, vr: usize, col: usize) -> bool {
         self.start_edit(vr, col)
+    }
+
+    #[cfg(test)]
+    pub fn is_editing(&self) -> bool {
+        self.edit.as_ref().is_some_and(|e| e.editing.is_some())
     }
 
     /// Commits the inline editor if one is open (before previewing or saving).
@@ -1294,15 +1304,17 @@ pub enum ExportFormat {
     #[default]
     Csv,
     Tsv,
+    Excel,
     Json,
     SqlInsert,
     Markdown,
 }
 
 impl ExportFormat {
-    pub const ALL: [ExportFormat; 5] = [
+    pub const ALL: [ExportFormat; 6] = [
         ExportFormat::Csv,
         ExportFormat::Tsv,
+        ExportFormat::Excel,
         ExportFormat::Json,
         ExportFormat::SqlInsert,
         ExportFormat::Markdown,
@@ -1312,16 +1324,23 @@ impl ExportFormat {
         match self {
             ExportFormat::Csv => "CSV",
             ExportFormat::Tsv => "TSV",
+            ExportFormat::Excel => "Excel",
             ExportFormat::Json => "JSON",
             ExportFormat::SqlInsert => tr("SQL Inserts"),
             ExportFormat::Markdown => "Markdown",
         }
     }
 
+    /// Whether it can be copied; the others are only files.
+    pub fn is_text(self) -> bool {
+        self != ExportFormat::Excel
+    }
+
     pub fn extension(self) -> &'static str {
         match self {
             ExportFormat::Csv => "csv",
             ExportFormat::Tsv => "tsv",
+            ExportFormat::Excel => "xlsx",
             ExportFormat::Json => "json",
             ExportFormat::SqlInsert => "sql",
             ExportFormat::Markdown => "md",
@@ -1353,6 +1372,50 @@ pub fn format_rows(view: &ResultView, fmt: ExportFormat, insert_target: &str) ->
     format_rows_masked(view, fmt, insert_target, None)
 }
 
+/// The visible rows, with each column's mask applied to the values.
+fn visible_rows(view: &ResultView, masks: Option<ExportMasks>) -> Vec<Vec<Cell>> {
+    let rows = view.order.iter().filter_map(|&r| view.rs.rows.get(r));
+    let mut owned: Vec<Vec<Cell>> = rows.cloned().collect();
+    if let Some(m) = masks {
+        for row in &mut owned {
+            for (cell, mask) in row.iter_mut().zip(m.masks) {
+                *cell = mask.apply(m.key.as_bytes(), cell.take(), None);
+            }
+        }
+    }
+    owned
+}
+
+/// The visible rows as an Excel file. Tells how many texts were cut.
+fn write_excel(
+    view: &ResultView,
+    sheet: &str,
+    masks: Option<ExportMasks>,
+    to: impl std::io::Write + std::io::Seek + Send,
+) -> anyhow::Result<u64> {
+    use crate::db::copy::Mask;
+    use crate::xlsx::{Book, Kind, Value, kind_of};
+    let rows = visible_rows(view, masks);
+    let kinds: Vec<_> = (0..view.rs.columns.len())
+        .map(|i| {
+            let mask = masks.and_then(|m| m.masks.get(i));
+            if mask.is_some_and(|m| *m != Mask::Keep) {
+                return Kind::Text;
+            }
+            kind_of(rows.iter().filter_map(|r| r.get(i)?.as_deref()))
+        })
+        .collect();
+    let mut book = Book::new(sheet, view.rs.columns.clone())?;
+    for row in &rows {
+        let cells = row.iter().zip(&kinds);
+        book.row(cells.map(|(cell, kind)| match cell {
+            Some(text) => Value::of(*kind, text),
+            None => Value::Empty,
+        }))?;
+    }
+    book.save(to)
+}
+
 /// `format_rows` with each column's mask applied to the values (never to the grid).
 pub fn format_rows_masked(
     view: &ResultView,
@@ -1361,22 +1424,12 @@ pub fn format_rows_masked(
     masks: Option<ExportMasks>,
 ) -> String {
     let cols = &view.rs.columns;
-    let mut owned: Vec<Vec<Cell>> = view
-        .order
-        .iter()
-        .filter_map(|&r| view.rs.rows.get(r).cloned())
-        .collect();
-    if let Some(m) = masks {
-        for row in &mut owned {
-            for (cell, mask) in row.iter_mut().zip(m.masks) {
-                *cell = mask.apply(m.key.as_bytes(), cell.take(), None);
-            }
-        }
-    }
+    let owned = visible_rows(view, masks);
     let rows: Vec<&Vec<Cell>> = owned.iter().collect();
     match fmt {
         ExportFormat::Csv => csv_text(cols, &rows),
-        ExportFormat::Tsv => {
+        // Excel pastes that.
+        ExportFormat::Tsv | ExportFormat::Excel => {
             let clean = |v: &str| v.replace(['\t', '\n', '\r'], " ");
             let mut out = cols.iter().map(|c| clean(c)).collect::<Vec<_>>().join("\t");
             out.push('\n');
@@ -1458,25 +1511,58 @@ pub fn format_rows_masked(
     }
 }
 
-/// Saves the visible rows to a file chosen by the user. Ok(false) if cancelled.
+/// Writes the visible rows to `path`, which keeps what it has if that fails.
+fn write_file(
+    path: &std::path::Path,
+    view: &ResultView,
+    fmt: ExportFormat,
+    insert_target: &str,
+    base_name: &str,
+    masks: Option<ExportMasks>,
+) -> anyhow::Result<u64> {
+    use anyhow::Context;
+    // Through a link, to the file itself.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let folder = path.parent().context("no folder")?;
+    let mut staged = tempfile::Builder::new();
+    staged.prefix(".datacraft-export-");
+    // Readable by those who could read any other new file.
+    #[cfg(unix)]
+    staged.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut file = staged.tempfile_in(folder)?;
+    let mut cut = 0;
+    if fmt == ExportFormat::Excel {
+        let mut to = std::io::BufWriter::new(&mut file);
+        cut = write_excel(view, base_name, masks, &mut to)?;
+        std::io::Write::flush(&mut to)?;
+    } else {
+        let text = format_rows_masked(view, fmt, insert_target, masks);
+        std::io::Write::write_all(&mut file, text.as_bytes())?;
+    }
+    file.persist(&path)?;
+    Ok(cut)
+}
+
+/// Saves the visible rows to a file chosen by the user, and tells how many texts were cut to
+/// fit in Excel. Ok(None) if cancelled.
 pub fn export_to_file(
     view: &ResultView,
     fmt: ExportFormat,
     insert_target: &str,
     base_name: &str,
     masks: Option<ExportMasks>,
-) -> Result<bool, String> {
+) -> Result<Option<u64>, String> {
     let Some(path) = rfd::FileDialog::new()
         .set_title(trf("Export to {format}", &[("format", &fmt.label())]))
         .add_filter(fmt.label(), &[fmt.extension()])
         .set_file_name(format!("{base_name}.{}", fmt.extension()))
         .save_file()
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    std::fs::write(&path, format_rows_masked(view, fmt, insert_target, masks))
-        .map(|_| true)
-        .map_err(|e| e.to_string())
+    write_file(&path, view, fmt, insert_target, base_name, masks)
+        .map(Some)
+        .map_err(|e| format!("{e:#}"))
 }
 
 pub fn export_csv(view: &ResultView) -> Result<bool, String> {
@@ -1494,7 +1580,6 @@ pub fn export_csv(view: &ResultView) -> Result<bool, String> {
 }
 
 /// Grid row and header height.
-const ROW_H: f32 = 24.0;
 const HEADER_H: f32 = 30.0;
 
 /// The follow button of a foreign-key cell, at the edge away from the value.
@@ -1541,6 +1626,7 @@ enum GridAction {
     ViewValue(usize, usize, egui::Pos2),
     Copy(String),
     Jump(crate::ui::fk_nav::Jump),
+    FilterBy(Condition),
 }
 
 #[derive(Default)]
@@ -1549,6 +1635,45 @@ pub struct GridResponse {
     pub submit: bool,
     /// A foreign-key navigation for the app.
     pub jump: Option<crate::ui::fk_nav::Jump>,
+    /// A condition to add to the table's filter.
+    pub filter: Option<Condition>,
+}
+
+/// "Filter by" of a cell's menu.
+fn filter_by_menu(ui: &mut Ui, column: &str, value: &Cell) -> Option<Condition> {
+    let mut picked = None;
+    ui.menu_button(tr("Filter by"), |ui| {
+        crate::ui::theme::menu(ui);
+        let text = value.as_deref().unwrap_or_default();
+        // A long or many-line value would stretch the menu.
+        let mut short: String = text.chars().take(32).collect();
+        if short.len() < text.len() {
+            short.push('…');
+        }
+        let short = short.replace(['\n', '\r'], " ");
+        let whole = value.is_some() && !crate::edit::is_lossy_display(value);
+        for (operator, label, enabled) in [
+            (Operator::Equal, format!("{column} = {short}"), whole),
+            (Operator::NotEqual, format!("{column} <> {short}"), whole),
+            (
+                Operator::Contains,
+                format!("{column} LIKE %{short}%"),
+                whole && !text.is_empty(),
+            ),
+            (Operator::Null, format!("{column} IS NULL"), true),
+            (Operator::NotNull, format!("{column} IS NOT NULL"), true),
+        ] {
+            if enabled && ui.button(label).clicked() {
+                let value = match operator {
+                    Operator::Null | Operator::NotNull => String::new(),
+                    _ => text.to_owned(),
+                };
+                picked = Some(Condition::comparing(column.to_owned(), operator, value));
+                ui.close();
+            }
+        }
+    });
+    picked
 }
 
 /// Draws a result set as a DataGrip-style data grid. `columns_info` marks primary keys in
@@ -1591,6 +1716,7 @@ pub fn show_result(
 
     let mut actions: Vec<GridAction> = Vec::new();
     let mut jump = None;
+    let mut filter = None;
     let links = view.links.clone();
     let previous_row = view.selected_row();
     if ui.is_enabled()
@@ -1657,7 +1783,9 @@ pub fn show_result(
     let filters_active: Vec<usize> = view.filters.keys().copied().collect();
     let editing_now = view.edit.as_ref().is_some_and(|e| e.editing.is_some());
     let edit_id = egui::Id::new(("cell_edit", view.salt));
-    let page_rows = (area_rect.height() / ROW_H).floor().max(1.0) as usize;
+    let grid = GridSettings::load(ui.ctx());
+    let row_h = grid.row_height();
+    let page_rows = (area_rect.height() / row_h).floor().max(1.0) as usize;
     let owns_focus = ui.memory(|m| m.focused().is_none() || m.has_focus(edit_id));
     let editor_pending_focus = view
         .edit
@@ -1838,7 +1966,7 @@ pub fn show_result(
     let n_rows = view.n_view_rows();
     let n_cols = view.rs.columns.len();
     let digits = n_rows.max(1).to_string().len() as f32;
-    let cell_font = FontId::monospace(12.5);
+    let cell_font = grid.font();
     let char_w = ui.fonts_mut(|f| f.glyph_width(&cell_font, '0'));
     let index_width = 22.0 + digits * char_w;
 
@@ -1858,8 +1986,8 @@ pub fn show_result(
                 })
                 .max()
                 .unwrap_or(0);
-            // Header: icon (24) + bold name + funnel and sort (44).
-            let header_w = header as f32 * (char_w + 0.6) + 72.0;
+            // Header: key (24) + name + funnel and sort (44).
+            let header_w = header as f32 * char_w + 72.0;
             let content_w = content.min(40) as f32 * char_w + 22.0;
             header_w.max(content_w).clamp(60.0, 380.0)
         })
@@ -1943,62 +2071,65 @@ pub fn show_result(
                             );
                             let painter = ui.painter_at(r);
                             let cy = r.center().y;
-                            let ico = if pk_of(i, name) {
-                                Ico::Key
-                            } else {
-                                Ico::Column
-                            };
-                            icons::paint(
-                                &painter,
-                                Rect::from_min_size(
-                                    pos2(r.left() + 6.0, cy - 7.0),
-                                    egui::Vec2::splat(14.0),
-                                ),
-                                ico,
-                                p.icon,
-                                &p,
-                                true,
-                            );
-                            let text_right = r.right() - 40.0;
-                            let galley = painter.layout_no_wrap(
-                                name.clone(),
-                                theme::mono_bold(12.5),
-                                p.text,
-                            );
-                            let tp = pos2(r.left() + 24.0, cy - galley.size().y / 2.0);
+                            let mut text_left = r.left() + 7.0;
+                            if pk_of(i, name) {
+                                icons::paint(
+                                    &painter,
+                                    Rect::from_min_size(
+                                        pos2(r.left() + 6.0, cy - 7.0),
+                                        egui::Vec2::splat(14.0),
+                                    ),
+                                    Ico::Key,
+                                    p.icon,
+                                    &p,
+                                    true,
+                                );
+                                text_left += 17.0;
+                            }
+                            // Filter and sort show under the pointer or while in use.
+                            let hovered = ui.rect_contains_pointer(r);
+                            let filtered = filters_active.contains(&i);
+                            let sorted = matches!(sort, Some((c, _)) if c == i);
+                            let text_right = r.right()
+                                - if hovered || filtered {
+                                    40.0
+                                } else if sorted {
+                                    24.0
+                                } else {
+                                    6.0
+                                };
+                            let galley =
+                                painter.layout_no_wrap(name.clone(), cell_font.clone(), p.text);
+                            let tp = pos2(text_left, cy - galley.size().y / 2.0);
                             painter
                                 .with_clip_rect(Rect::from_min_max(
                                     r.min,
-                                    pos2(text_right.max(r.left() + 24.0), r.max.y),
+                                    pos2(text_right.max(text_left), r.max.y),
                                 ))
                                 .galley(tp, galley, p.text);
                             let funnel = Rect::from_min_size(
-                                pos2(r.right() - 36.0, cy - 6.5),
-                                egui::Vec2::splat(13.0),
+                                pos2(r.right() - 38.0, cy - 7.0),
+                                egui::Vec2::splat(14.0),
                             );
                             funnel_hit = funnel.expand(4.0);
-                            let funnel_color = if filters_active.contains(&i) {
-                                p.accent
-                            } else {
-                                p.disabled
-                            };
-                            icons::paint(&painter, funnel, Ico::Filter, funnel_color, &p, true);
+                            if hovered || filtered {
+                                let color = if filtered { p.accent } else { p.icon };
+                                icons::paint(&painter, funnel, Ico::Filter, color, &p, true);
+                            }
                             let sort_ico = match sort {
                                 Some((c, SortDir::Asc)) if c == i => Ico::SortAsc,
                                 Some((c, SortDir::Desc)) if c == i => Ico::SortDesc,
                                 _ => Ico::Sort,
                             };
-                            let sort_color = if matches!(sort, Some((c, _)) if c == i) {
-                                p.accent
-                            } else {
-                                p.disabled
-                            };
                             let sr = Rect::from_min_size(
-                                pos2(r.right() - 20.0, cy - 6.5),
-                                egui::Vec2::splat(13.0),
+                                pos2(r.right() - 20.0, cy - 7.0),
+                                egui::Vec2::splat(14.0),
                             );
                             sort_hit = sr.expand(2.0);
-                            icons::paint(&painter, sr, sort_ico, sort_color, &p, true);
+                            if hovered || sorted {
+                                let color = if sorted { p.accent } else { p.icon };
+                                icons::paint(&painter, sr, sort_ico, color, &p, true);
+                            }
                         });
                         let on_funnel =
                             resp.hover_pos().is_some_and(|pos| funnel_hit.contains(pos));
@@ -2029,7 +2160,7 @@ pub fn show_result(
                     }
                 })
                 .body(|body| {
-                    body.rows(ROW_H, n_rows, |mut row| {
+                    body.rows(row_h, n_rows, |mut row| {
                         let vr = row.index();
                         let Some(rref) = view.row_ref(vr) else { return };
                         let edit = view.edit.as_ref();
@@ -2041,7 +2172,7 @@ pub fn show_result(
                         } else if is_new {
                             Some(p.row_added)
                         } else {
-                            None
+                            (grid.striped && vr % 2 == 1).then(|| p.text.gamma_multiply(0.035))
                         };
                         let (_, gresp) = row.col(|ui| {
                             let r = ui.max_rect();
@@ -2227,7 +2358,7 @@ pub fn show_result(
                                     Some(None) => painter.text(
                                         pos2(r.left() + 7.0, r.center().y),
                                         egui::Align2::LEFT_CENTER,
-                                        "<null>",
+                                        &grid.null_text,
                                         cell_font.clone(),
                                         p.disabled,
                                     ),
@@ -2458,6 +2589,13 @@ pub fn show_result(
                                         ui.close();
                                     }
                                 }
+                                if view.filterable
+                                    && let (Some(column), Some(value)) =
+                                        (view.rs.columns.get(c), &value)
+                                    && let Some(condition) = filter_by_menu(ui, column, value)
+                                {
+                                    actions.push(GridAction::FilterBy(condition));
+                                }
                                 if ui.button(tr("Copy value")).clicked() {
                                     actions.push(GridAction::Copy(
                                         value.clone().flatten().unwrap_or_default(),
@@ -2667,6 +2805,7 @@ pub fn show_result(
                 }
             }
             GridAction::Copy(t) => ui.ctx().copy_text(t),
+            GridAction::FilterBy(condition) => filter = Some(condition),
             GridAction::Jump(j) => jump = Some(j),
         }
     }
@@ -2675,9 +2814,9 @@ pub fn show_result(
     } else if view.drag_anchor.is_some()
         && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
     {
-        let direction = if pos.y > area_rect.bottom() - ROW_H {
+        let direction = if pos.y > area_rect.bottom() - row_h {
             Some(Key::ArrowDown)
-        } else if pos.y < area_rect.top() + HEADER_H + ROW_H {
+        } else if pos.y < area_rect.top() + HEADER_H + row_h {
             Some(Key::ArrowUp)
         } else if pos.x > area_rect.right() - 12.0 {
             Some(Key::ArrowRight)
@@ -2712,6 +2851,7 @@ pub fn show_result(
     }
     GridResponse {
         error,
+        filter,
         submit: save_on_row_change && view.row_change_needs_save(previous_row),
         jump,
     }
@@ -2724,7 +2864,7 @@ fn value_popup_ui(ui: &Ui, view: &mut ResultView) {
         return;
     };
     let p = pal(ui);
-    let font = FontId::monospace(12.5);
+    let font = GridSettings::load(ui.ctx()).font();
     let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
     let longest = popup
         .shown
@@ -3123,7 +3263,7 @@ fn filter_popup_ui(ui: &Ui, view: &mut ResultView) {
                 ui.set_width(260.0);
                 ui.label(
                     RichText::new(trf("Filter “{column}”", &[("column", &col_name)]))
-                        .font(theme::bold(13.0))
+                        .font(theme::title(13.0))
                         .color(p.text),
                 );
                 ui.add_space(4.0);
@@ -4758,6 +4898,12 @@ mod keyboard_tests {
         h.drop_at(pos2(215.0, 20.0));
         h.run_steps(3);
         assert!(h.state().view.sort == Some((1, SortDir::Asc)));
+        assert!(h.state().view.filter_popup.is_none());
+        h.hover_at(pos2(197.0, 20.0));
+        h.drag_at(pos2(197.0, 20.0));
+        h.drop_at(pos2(197.0, 20.0));
+        h.run_steps(3);
+        assert!(h.state().view.filter_popup.is_some());
     }
 
     #[test]
@@ -4869,6 +5015,61 @@ mod export_tests {
             format_rows_masked(&v, ExportFormat::Tsv, "", None),
             format_rows(&v, ExportFormat::Tsv, "")
         );
+    }
+
+    #[test]
+    fn excel_gets_the_rows_in_sight_with_their_types() {
+        use crate::db::copy::Mask;
+        let cell = |v: &str| (v != "NULL").then(|| v.to_owned());
+        let rows = [
+            ["1", "2024-01-31", "007", "ana@example.org", "NULL"],
+            ["20", "NULL", "12", "dan@example.org", "=1+1"],
+            ["3", "2024-02-01 08:30:00", "5", "NULL", "x"],
+        ];
+        let rs = ResultSet {
+            columns: ["id", "day", "code", "email", "note"]
+                .map(Into::into)
+                .into(),
+            rows: rows.map(|r| r.map(cell).into()).into(),
+            ..Default::default()
+        };
+        let mut v = ResultView::new(rs, 1);
+        v.order = vec![2, 0];
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("result.xlsx");
+        std::fs::write(&path, "old").unwrap();
+        let masks = [Mask::Keep, Mask::Keep, Mask::Keep, Mask::Hash, Mask::Keep];
+        let masks = Some(ExportMasks {
+            masks: &masks,
+            key: "k",
+        });
+        let save =
+            |v: &ResultView, masks| write_file(&path, v, ExportFormat::Excel, "", "orders", masks);
+        assert_eq!(save(&v, None).unwrap(), 0);
+        let sheets = crate::xlsx::tests::read(&std::fs::read(&path).unwrap());
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(sheets[0].0, "orders");
+        assert_eq!(
+            sheets[0].1[0],
+            ["t:id", "t:day", "t:code", "t:email", "t:note"]
+        );
+        assert_eq!(sheets[0].1[1][0], "n:3 0");
+        assert!(sheets[0].1[1][1].ends_with(" yyyy-mm-dd hh:mm:ss"));
+        assert_eq!(sheets[0].1[1][2..], ["t:5", "t:x"]);
+        let ana = "t:ana@example.org";
+        assert_eq!(
+            sheets[0].1[2],
+            ["n:1 0", "n:45322 yyyy-mm-dd", "t:007", ana]
+        );
+        save(&v, masks).unwrap();
+        let masked = crate::xlsx::tests::read(&std::fs::read(&path).unwrap());
+        assert!(masked[0].1[2][3].starts_with("t:") && masked[0].1[2][3] != ana);
+        // What cannot be written leaves the file there, and nothing beside it.
+        let before = std::fs::read(&path).unwrap();
+        v.rs.columns = vec!["c".into(); 16_385];
+        assert!(save(&v, None).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]

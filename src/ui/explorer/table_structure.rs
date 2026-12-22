@@ -226,7 +226,7 @@ pub(super) fn show(
                         icon: match group {
                             Group::Indexes => Ico::Index,
                             Group::Keys => Ico::Key,
-                            Group::ForeignKeys => Ico::FollowKey,
+                            Group::ForeignKeys => Ico::ForeignKey,
                         },
                         label: &object.name,
                         badge: None,

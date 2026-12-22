@@ -66,8 +66,10 @@ Use **List** for catalog statistics or **Grid** for compact names arranged from 
 - Select multiple objects with Shift, Ctrl/Command or a mouse rectangle. Drag them into local groups and assign colors to tables or folders.
 - Right-click a table in the explorer tree or in **Objects** to get the same menu in both places.
 - Open a database's **Procedures** or **Functions** in **Objects** to list them with their parameters and return types. From there you can execute, edit or generate DDL for a routine.
+- Keep each project apart in its own [workspace](docs/workspaces.md), with its connections, tabs, dashboards and folders of `.sql` files. `datacraft <folder>` opens it.
+- Press Shift twice to search everywhere: tables, columns, routines, consoles, open tabs, settings and actions.
 - Use **Find in Schema…** to search accessible SQL tables across a selected database or schema.
-- Close tabs individually, to either side, or in bulk from their context menu.
+- Close tabs individually, to either side, or in bulk from their context menu. Drag a tab to move it, pin the ones to keep, and bring back a closed one with Command/Ctrl+Shift+T.
 
 Groups and colors are local preferences; they do not change the database. See [object browsing](docs/object-browser.md) and [navigation, search and organization](docs/navigation-search.md).
 
@@ -131,7 +133,7 @@ Click a column, key, index, or foreign key to focus its matching column in an op
 
 ## Move, export and back up data
 
-- **Import and export:** import CSV/TSV into tables; export results as CSV, TSV, JSON, SQL inserts or Markdown.
+- **Import and export:** import CSV/TSV into tables; export results as CSV, TSV, Excel, JSON, SQL inserts or Markdown.
 - **Copy tables:** transfer selected data between connections, databases or schemas, translate column types between engines and optionally include related rows through foreign keys.
 - **Mask values:** apply consistent per-column masking during table copies or exports.
 - **Manage objects:** create and modify tables and views, review generated DDL, and manage MySQL/MariaDB users or PostgreSQL roles and privileges.
@@ -154,9 +156,9 @@ A table's context menu has the same actions in the explorer tree and in **Object
 
 | Action | What it does |
 | --- | --- |
-| **Show DDL** | Reads the table's definition from the catalog. When the catalog can't be read, the script is built from cached columns, and the status message says so. |
+| **Show DDL** | Reads the table's definition from the catalog and shows it in a read-only tab; **Open in console** makes a copy to edit. A middle click on a table, view, procedure or function does the same without opening the menu. When the catalog can't be read, the script is built from cached columns, and the status message says so. |
 | **Duplicate Table** | Copies the structure, or the structure and data, to a new name in the same schema. An existing table is never overwritten. Tables the engine can't copy faithfully, such as those with triggers, are refused. |
-| **Export Table…** | Writes the complete table as CSV, TSV or JSON on its own connection, ignoring the grid's page and filters. An existing file is replaced only if you allow it, and only after the export succeeds. |
+| **Export Table…** | Writes the complete table as CSV, TSV, Excel or JSON on its own connection, ignoring the grid's page and filters. An existing file is replaced only if you allow it, and only after the export succeeds. |
 | **Dump SQL File** | Writes structure and data, structure only, or data only as SQL, with full binary and long values. |
 | **Print Table…** | Creates an HTML report of the schema, and optionally all the data, and opens it in your browser to print or save as PDF. |
 | **Reverse Tables to Model…** | Draws the selected tables, their direct neighbours and their declared foreign keys. Drag cards to arrange them, then save the model as JSON or export it as SVG. |
@@ -266,7 +268,8 @@ Support varies by engine, server version and account privileges. [Oracle Instant
 
 - **macOS, Windows and Linux:** native macOS menus and window controls, a unified application header on Windows, and a native Wayland/X11 window on Linux.
 - **Light and dark themes:** adjustable interface zoom and editor font size.
-- **Fonts:** **Settings → Fonts** picks the interface and editor fonts from the ones installed (only monospaced ones for the editor) and the size of each. The defaults are Inter (13 pt, or 12 pt on Windows) and JetBrains Mono; a font that is later uninstalled falls back to them.
+- **JetBrains themes:** **Settings → Theme → Import JetBrains theme…** takes theme plugins (`.jar`, `.zip`), `.theme.json` themes and `.icls` editor color schemes. See [Themes](docs/themes.md).
+- **Fonts:** **Settings → Appearance** and **Settings → Editor** pick the interface and editor fonts from the ones installed (only monospaced ones for the editor) and the size of each; **Data grid** has its own text size and row height. See [Settings](docs/settings.md). The defaults are Inter (13 pt) and JetBrains Mono; a font that is later uninstalled falls back to them. **Antialiasing: Subpixel** makes text sharper on screens at 100 % scale, as ClearType does; it is on by default on Windows, and is only offered where the graphics support it.
 - **Eight interface languages:** English, Spanish, French, Brazilian Portuguese, German, Polish, Simplified Chinese and Japanese. Follow the system language or choose one in Settings.
 - **OS credential storage:** saved passwords use macOS Keychain, Windows Credential Manager or the Linux Secret Service (GNOME Keyring, KWallet), rather than the connections file.
 - **Dialogs that fit small windows:** backup, schema search, routine and scheduler dialogs scroll their content, while their action buttons stay visible at the bottom.

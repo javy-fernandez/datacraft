@@ -40,6 +40,7 @@ impl DataCraftApp {
         self.active = index;
         self.object_browser.active = false;
         self.dashboards.active = None;
+        self.commit.hide_diff();
         if self.consoles[index]
             .table
             .as_ref()

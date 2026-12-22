@@ -698,7 +698,7 @@ impl SessionMonitor {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(trf("Session {id}", &[("id", &row.label())]))
-                            .font(theme::bold(13.0))
+                            .font(theme::title(13.0))
                             .color(p.text),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -173,6 +173,11 @@ pub struct Bookmark {
 pub struct Saved {
     pub bookmarks: Vec<Bookmark>,
     pub line_numbers: bool,
+    pub word_wrap: bool,
+    /// Information about the name under the pointer.
+    pub hover: bool,
+    /// Completions insert keywords and functions in lowercase.
+    pub lowercase_keywords: bool,
     pub word_end: bool,
     pub stop_at_line_break: bool,
     pub highest_priority: bool,
@@ -184,6 +189,11 @@ pub struct Saved {
 #[serde(default)]
 pub struct Settings {
     pub line_numbers: bool,
+    pub word_wrap: bool,
+    /// Information about the name under the pointer.
+    pub hover: bool,
+    /// Completions insert keywords and functions in lowercase.
+    pub lowercase_keywords: bool,
     pub word_end: bool,
     pub stop_at_line_break: bool,
     pub highest_priority: bool,
@@ -195,6 +205,9 @@ impl From<&Saved> for Settings {
     fn from(saved: &Saved) -> Self {
         Self {
             line_numbers: saved.line_numbers,
+            word_wrap: saved.word_wrap,
+            hover: saved.hover,
+            lowercase_keywords: saved.lowercase_keywords,
             word_end: saved.word_end,
             stop_at_line_break: saved.stop_at_line_break,
             highest_priority: saved.highest_priority,
@@ -212,6 +225,9 @@ impl Default for Settings {
 impl Saved {
     pub fn apply_settings(&mut self, settings: &Settings) {
         self.line_numbers = settings.line_numbers;
+        self.word_wrap = settings.word_wrap;
+        self.hover = settings.hover;
+        self.lowercase_keywords = settings.lowercase_keywords;
         self.word_end = settings.word_end;
         self.stop_at_line_break = settings.stop_at_line_break;
         self.highest_priority = settings.highest_priority;
@@ -386,6 +402,9 @@ impl Default for Saved {
         Self {
             bookmarks: Vec::new(),
             line_numbers: true,
+            word_wrap: false,
+            hover: true,
+            lowercase_keywords: false,
             word_end: true,
             stop_at_line_break: true,
             highest_priority: false,
@@ -952,24 +971,23 @@ impl Console {
                 let highest = self.navigation.saved.highest_priority;
                 let problems = self.navigation.problems(&self.text, driver);
                 let errors_only = highest && problems.iter().any(|p| p.error);
-                let problems: Vec<_> = problems
-                    .iter()
+                let mut problems: Vec<usize> = (problems.iter())
                     .filter(|p| !errors_only || p.error)
+                    .map(|p| p.position)
                     .collect();
+                problems.extend(self.execution.failure().map(|f| f.range.start));
+                problems.sort_unstable();
+                problems.dedup();
                 let next = if cmd == NextIssue {
-                    problems
-                        .iter()
-                        .find(|p| p.position > pos)
-                        .or(problems.first())
+                    problems.iter().find(|p| **p > pos).or(problems.first())
                 } else {
                     problems
                         .iter()
                         .rev()
-                        .find(|p| p.position < pos)
+                        .find(|p| **p < pos)
                         .or(problems.last())
                 };
-                let next = next.map(|p| p.position);
-                if let Some(position) = next {
+                if let Some(&position) = next {
                     self.navigate_to(ctx, position, None);
                 }
             }
@@ -1720,6 +1738,7 @@ mod tests {
                 results: 0..0,
                 elapsed: std::time::Duration::from_millis(12),
                 failed: false,
+                error: None,
             }],
         );
         h.run_steps(2);
@@ -1753,6 +1772,7 @@ mod tests {
                 results: 0..0,
                 elapsed: std::time::Duration::from_millis(12),
                 failed: false,
+                error: None,
             })
             .collect();
         c.execution_finished(&[], &executions);
@@ -1778,7 +1798,7 @@ mod tests {
         fn run_icons(shape: &egui::Shape) -> usize {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().map(run_icons).sum(),
-                egui::Shape::Text(t) => usize::from(t.galley.text() == "▶"),
+                egui::Shape::Mesh(_) => 1,
                 _ => 0,
             }
         }
@@ -1854,8 +1874,15 @@ mod tests {
                 );
                 let plain =
                     sql::highlight_for(text, Driver::Postgres, dark, FontId::monospace(14.0));
+                let colors = |job: &egui::text::LayoutJob| {
+                    job.sections
+                        .iter()
+                        .map(|s| (s.byte_range.clone(), s.format.color))
+                        .collect::<Vec<_>>()
+                };
                 assert_eq!(
-                    galley.job.sections, plain.sections,
+                    colors(&galley.job),
+                    colors(&plain),
                     "Execution scope must preserve the syntax colors"
                 );
             }

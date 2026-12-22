@@ -5,7 +5,7 @@ most Remote Desktop sessions, DirectX 12 runs on WARP (the "Microsoft Basic Rend
 Driver"), which rasterizes every frame on the CPU; RDP then encodes every frame again.
 Both costs grow with the number of frames drawn.
 
-At startup DataCraft reads the adapter wgpu selected. **Settings → Rendering** shows it,
+At startup DataCraft reads the adapter wgpu selected. **Settings → Appearance → Rendering** shows it,
 marks a software adapter as "software (CPU)" and notes a Remote Desktop session
 (`GetSystemMetrics(SM_REMOTESESSION)`).
 
