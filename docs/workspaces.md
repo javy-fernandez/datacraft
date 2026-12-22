@@ -8,6 +8,11 @@ The current workspace is in the title bar, with its initials on a color of its o
 changes to another workspace, creates one (**New Workspace…**) and manages them (**Manage Workspaces…**).
 Both commands are also in the search (Shift twice).
 
+A new workspace gets a folder with its name, for its files. It is made in `DataCraftProjects`, in
+your home folder, or in the **Location** you choose, which is proposed again the next time. If the
+folder is already there, it is used as it is. With the location empty, the workspace has no folder.
+Deleting the workspace leaves the folder where it is.
+
 ## Files
 
 The **Files** panel, on the right (the folder icon under the bell), shows folders of your disk

@@ -318,6 +318,7 @@ impl DataCraftApp {
         self.zoom = settings.zoom;
         self.lang = settings.lang;
         self.main_menu = settings.main_menu;
+        self.projects_folder = settings.projects_folder;
         self.perf.mode = settings.render_mode;
         self.perf.show_stats = settings.show_frame_stats;
         self.check_updates = settings.check_updates;

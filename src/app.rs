@@ -513,6 +513,7 @@ pub struct DataCraftApp {
     /// Language chosen by the user (`None` = follow the system).
     lang: Option<Lang>,
     main_menu: MainMenu,
+    projects_folder: Option<String>,
     /// Low-power rendering for software adapters and Remote Desktop.
     perf: crate::ui::performance::Performance,
 }
@@ -804,6 +805,7 @@ impl DataCraftApp {
             demo_window: None,
             lang: settings.lang,
             main_menu: settings.main_menu,
+            projects_folder: settings.projects_folder,
             perf: crate::ui::performance::Performance::new(
                 None,
                 settings.render_mode,
@@ -7927,6 +7929,7 @@ mod tests {
             demo_window: None,
             lang: None,
             main_menu: Default::default(),
+            projects_folder: None,
             perf: crate::ui::performance::Performance::new(None, Default::default(), false),
             modify: None,
             table_grants: Default::default(),

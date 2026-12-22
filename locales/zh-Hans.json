@@ -2155,6 +2155,14 @@
     "Main menu": "主菜单",
     "Hamburger button": "汉堡按钮",
     "Merged with main toolbar": "合并到主工具栏",
-    "Separate toolbar": "独立工具栏"
+    "Separate toolbar": "独立工具栏",
+    "Location": "位置",
+    "Location: none, without a folder": "位置：无，不使用文件夹",
+    "Choose the location": "选择位置",
+    "Files can be added later. Without a folder it is not in the recent projects": "文件可稍后添加。没有文件夹时，它不会出现在最近的项目中",
+    "{path} will be created": "将创建 {path}",
+    "{path} exists and will be used": "{path} 已存在，将直接使用",
+    "“{name}” already has this folder": "“{name}”已使用此文件夹",
+    "{path} is not a full path to a folder": "{path} 不是文件夹的完整路径"
   }
 }

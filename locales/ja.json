@@ -2155,6 +2155,14 @@
     "Main menu": "メインメニュー",
     "Hamburger button": "ハンバーガーボタン",
     "Merged with main toolbar": "メインツールバーに統合",
-    "Separate toolbar": "独立したツールバー"
+    "Separate toolbar": "独立したツールバー",
+    "Location": "場所",
+    "Location: none, without a folder": "場所: なし（フォルダーなし）",
+    "Choose the location": "場所を選択",
+    "Files can be added later. Without a folder it is not in the recent projects": "ファイルは後から追加できます。フォルダーがないと最近のプロジェクトに表示されません",
+    "{path} will be created": "{path} が作成されます",
+    "{path} exists and will be used": "{path} は既に存在するため、そのまま使用されます",
+    "“{name}” already has this folder": "「{name}」が既にこのフォルダーを使用しています",
+    "{path} is not a full path to a folder": "{path} はフォルダーの完全なパスではありません"
   }
 }

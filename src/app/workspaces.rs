@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::workspace::{self, Store};
+use std::path::PathBuf;
 
 /// Settings shared by the workspaces.
 #[derive(Serialize, Deserialize)]
@@ -57,6 +58,8 @@ pub(super) struct Settings {
     pub keep_queries: bool,
     /// Where another workspace opens.
     pub open_workspace_in: workspace_tabs::OpenIn,
+    /// Where the folders of new workspaces go, if not in the usual place; empty for none.
+    pub projects_folder: Option<String>,
 }
 
 impl Settings {
@@ -106,6 +109,7 @@ impl Default for Settings {
             reopen_tabs: true,
             keep_queries: true,
             open_workspace_in: Default::default(),
+            projects_folder: None,
         }
     }
 }
@@ -211,9 +215,68 @@ struct Row {
 }
 
 enum View {
-    New { connections: Vec<ConnId> },
-    Manage { selected: u64 },
-    Delete { workspace: u64 },
+    New {
+        connections: Vec<ConnId>,
+        folder: NewFolder,
+    },
+    Manage {
+        selected: u64,
+    },
+    Delete {
+        workspace: u64,
+    },
+}
+
+/// The project's folder of a new workspace: named after it, in the place where projects are.
+#[derive(Default)]
+struct NewFolder {
+    /// Empty: the workspace has no folder.
+    location: String,
+    /// The folder as it was looked at last, and what was found.
+    seen: (PathBuf, Found),
+}
+
+#[derive(Clone, Default, PartialEq)]
+enum Found {
+    #[default]
+    Free,
+    Exists,
+    /// It is the folder of this workspace.
+    Used(String),
+    /// Not a full path, or a file.
+    Wrong,
+}
+
+impl NewFolder {
+    fn path(&self, name: &str) -> Option<PathBuf> {
+        let location = self.location.trim();
+        (!location.is_empty())
+            .then(|| std::path::Path::new(location).join(crate::saved_consoles::file_stem(name)))
+    }
+
+    fn look(&mut self, name: &str, store: &Store) -> Option<&(PathBuf, Found)> {
+        let path = self.path(name)?;
+        if path != self.seen.0 {
+            let used = store.all().iter().find(|w| {
+                let first = w.folders.first();
+                first.is_some_and(|f| workspace::same_folder(f, &path))
+            });
+            let found = match used {
+                _ if !path.is_absolute() || path.is_file() => Found::Wrong,
+                Some(w) => Found::Used(w.name.clone()),
+                None if path.is_dir() => Found::Exists,
+                None => Found::Free,
+            };
+            self.seen = (path, found);
+        }
+        Some(&self.seen)
+    }
+}
+
+/// Where the folders of new workspaces go, unless another place was chosen.
+fn projects_folder() -> String {
+    let home = dirs::home_dir().map(|home| home.join("DataCraftProjects"));
+    home.map_or_else(String::new, |f| f.display().to_string())
 }
 
 /// "New Workspace…" and "Manage Workspaces…".
@@ -294,6 +357,7 @@ impl DataCraftApp {
             reopen_tabs: self.reopen_tabs,
             keep_queries: self.keep_queries,
             open_workspace_in: self.tabs.open_in,
+            projects_folder: self.projects_folder.clone(),
         }
     }
 
@@ -643,10 +707,18 @@ impl DataCraftApp {
     }
 
     pub(super) fn new_workspace(&mut self) {
-        let view = View::New {
+        self.workspace_window = Some(Window::new(self.new_workspace_view(), String::new()));
+    }
+
+    fn new_workspace_view(&self) -> View {
+        let location = self.projects_folder.clone();
+        View::New {
             connections: Vec::new(),
-        };
-        self.workspace_window = Some(Window::new(view, String::new()));
+            folder: NewFolder {
+                location: location.unwrap_or_else(projects_folder),
+                ..Default::default()
+            },
+        }
     }
 
     pub(super) fn manage_workspaces(&mut self) {
@@ -671,7 +743,7 @@ impl DataCraftApp {
                     _ => width.min(420.0),
                 });
                 let act = match window.view {
-                    View::New { .. } => new_view(ui, &mut window),
+                    View::New { .. } => new_view(ui, &mut window, &self.workspaces),
                     View::Manage { selected } => self.manage_view(ui, &mut window, selected),
                     View::Delete { workspace } => self.delete_view(ui, workspace),
                 };
@@ -708,21 +780,37 @@ impl DataCraftApp {
                     return false;
                 }
             },
-            Act::NewView => {
-                *window = Window::new(
-                    View::New {
-                        connections: vec![],
-                    },
-                    String::new(),
-                )
-            }
+            Act::NewView => *window = Window::new(self.new_workspace_view(), String::new()),
             Act::Create => {
-                if let View::New { connections } = &mut window.view {
-                    let connections = std::mem::take(connections);
-                    let id = self.workspaces.add(&window.name, connections);
-                    self.write_connections(&[], &[]);
-                    self.open_workspace(id);
+                let View::New {
+                    connections,
+                    folder,
+                } = &mut window.view
+                else {
+                    return false;
+                };
+                let path = folder.path(&window.name);
+                if let Some(path) = &path
+                    && let Err(e) = std::fs::create_dir_all(path)
+                {
+                    window.error = Some(trf(
+                        "Could not create {path}: {error}",
+                        &[("path", &path.display()), ("error", &e)],
+                    ));
+                    return true;
                 }
+                let location = folder.location.trim().to_owned();
+                self.projects_folder = Some(location).filter(|l| *l != projects_folder());
+                let connections = std::mem::take(connections);
+                let id = self.workspaces.add(&window.name, connections);
+                if let Some(path) = path
+                    && let Some(w) = self.workspaces.get_mut(id)
+                {
+                    w.folders.push(path);
+                    self.show_files = true;
+                }
+                self.write_connections(&[], &[]);
+                self.open_workspace(id);
                 return false;
             }
             Act::Select(id) => {
@@ -866,17 +954,21 @@ impl DataCraftApp {
     }
 }
 
-fn new_view(ui: &mut Ui, window: &mut Window) -> Option<Act> {
+fn new_view(ui: &mut Ui, window: &mut Window, store: &Store) -> Option<Act> {
     let mut act = None;
     ui.label(RichText::new(tr("New workspace")).font(theme::bold(15.0)));
     ui.add_space(10.0);
     let field = name_field(ui, window);
-    let named = !window.name.trim().is_empty();
-    if field.lost_focus() && named && ui.input(|i| i.key_pressed(Key::Enter)) {
+    let mut ready = !window.name.trim().is_empty();
+    if let View::New { folder, .. } = &mut window.view {
+        ui.add_space(8.0);
+        ready &= folder_field(ui, folder, &window.name, store);
+    }
+    if field.lost_focus() && ready && ui.input(|i| i.key_pressed(Key::Enter)) {
         act = Some(Act::Create);
     }
     ui.add_space(10.0);
-    if let View::New { connections } = &mut window.view
+    if let View::New { connections, .. } = &mut window.view
         && !window.connections.is_empty()
     {
         ui.allocate_ui(vec2(ui.available_width(), 220.0), |ui| {
@@ -892,7 +984,7 @@ fn new_view(ui: &mut Ui, window: &mut Window) -> Option<Act> {
     ui.add_space(14.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.add_enabled_ui(named, |ui| {
+        ui.add_enabled_ui(ready, |ui| {
             if theme::primary_button(ui, tr("Create")).clicked() {
                 act = Some(Act::Create);
             }
@@ -902,6 +994,63 @@ fn new_view(ui: &mut Ui, window: &mut Window) -> Option<Act> {
         }
     });
     act
+}
+
+/// Where the folder goes, and what is there; `false` if it cannot go there.
+fn folder_field(ui: &mut Ui, folder: &mut NewFolder, name: &str, store: &Store) -> bool {
+    let p = theme::pal(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let field = egui::TextEdit::singleline(&mut folder.location)
+            .hint_text(tr("Location: none, without a folder"))
+            .desired_width(ui.available_width() - 32.0)
+            .margin(vec2(8.0, 5.0));
+        ui.add(field).on_hover_text(tr("Location"));
+        let browse =
+            theme::icon_button_sized(ui, Ico::Folder, true, tr("Choose the location"), 28.0);
+        if browse.clicked() {
+            let mut dialog = rfd::FileDialog::new().set_title(tr("Choose the location"));
+            // The place may not have been made yet.
+            let there = std::path::Path::new(folder.location.trim());
+            if let Some(there) = there.ancestors().find(|f| f.is_dir()) {
+                dialog = dialog.set_directory(there);
+            }
+            if let Some(picked) = dialog.pick_folder() {
+                folder.location = picked.display().to_string();
+            }
+        }
+    });
+    ui.add_space(4.0);
+    let small = |text: String, color| RichText::new(text).size(theme::ui_px(12.0)).color(color);
+    if name.trim().is_empty() && !folder.location.trim().is_empty() {
+        // The line stays, for the window not to jump at the first letter.
+        ui.label(small(" ".into(), p.muted));
+        return true;
+    }
+    let Some((path, found)) = folder.look(name, store) else {
+        let text =
+            tr("Files can be added later. Without a folder it is not in the recent projects");
+        ui.label(small(text.into(), p.muted));
+        return true;
+    };
+    let at = path.display();
+    let (text, color) = match found {
+        Found::Free => (trf("{path} will be created", &[("path", &at)]), p.muted),
+        Found::Exists => (
+            trf("{path} exists and will be used", &[("path", &at)]),
+            p.muted,
+        ),
+        Found::Used(name) => (
+            trf("“{name}” already has this folder", &[("name", name)]),
+            p.error,
+        ),
+        Found::Wrong => (
+            trf("{path} is not a full path to a folder", &[("path", &at)]),
+            p.error,
+        ),
+    };
+    ui.label(small(text, color));
+    !matches!(found, Found::Used(_) | Found::Wrong)
 }
 
 fn name_field(ui: &mut Ui, window: &mut Window) -> egui::Response {
@@ -1099,7 +1248,8 @@ pub(super) mod tests {
         let shop = store.add("Shop", vec![conns[1]]);
         store.save().unwrap();
         let ctx = egui::Context::default();
-        let app = DataCraftApp::open(&ctx, Settings::default(), store, workspace::FIRST, false);
+        let mut app = DataCraftApp::open(&ctx, Settings::default(), store, workspace::FIRST, false);
+        app.projects_folder = Some(folder.0.join("projects").display().to_string());
         (app, conns, shop)
     }
 
@@ -1339,6 +1489,9 @@ pub(super) mod tests {
         let billing = h.state().workspace;
         assert_eq!(h.state().workspaces.get(billing).unwrap().name, "Billing");
         assert!(h.state().conns.is_empty() && h.state().workspace_window.is_none());
+        let made = folder.0.join("projects").join("Billing");
+        assert!(made.is_dir());
+        assert_eq!(h.state().folders(), [made]);
 
         h.state_mut().manage_workspaces();
         h.run_steps(3);
@@ -1353,5 +1506,27 @@ pub(super) mod tests {
         h.get_by_label(tr("Close")).click();
         h.run_steps(3);
         assert!(h.state().workspace_window.is_none());
+    }
+
+    #[test]
+    fn a_new_workspace_says_what_is_in_its_folder() {
+        let dir = Folder::new();
+        let mut store = dir.store(&[]);
+        let mut folder = NewFolder {
+            location: dir.0.display().to_string(),
+            ..Default::default()
+        };
+        let mut found = |name: &str, store: &Store| folder.look(name, store).cloned().unwrap();
+        assert!(found("a/b", &store) == (dir.0.join("a_b"), Found::Free));
+        std::fs::create_dir(dir.0.join("shop")).unwrap();
+        assert!(found("shop", &store).1 == Found::Exists);
+        store.of_folder(&dir.0.join("store"));
+        assert!(found("store", &store).1 == Found::Used("store".into()));
+        std::fs::write(dir.0.join("file"), "").unwrap();
+        assert!(found("file", &store).1 == Found::Wrong);
+        folder.location = "projects".into();
+        assert!(folder.look("shop", &store).unwrap().1 == Found::Wrong);
+        folder.location = " ".into();
+        assert!(folder.look("shop", &store).is_none());
     }
 }

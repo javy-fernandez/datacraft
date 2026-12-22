@@ -2155,6 +2155,14 @@
     "Main menu": "Menu główne",
     "Hamburger button": "Przycisk hamburgera",
     "Merged with main toolbar": "Połączone z głównym paskiem",
-    "Separate toolbar": "Osobny pasek"
+    "Separate toolbar": "Osobny pasek",
+    "Location": "Lokalizacja",
+    "Location: none, without a folder": "Lokalizacja: brak, bez folderu",
+    "Choose the location": "Wybierz lokalizację",
+    "Files can be added later. Without a folder it is not in the recent projects": "Pliki można dodać później. Bez folderu nie ma go w ostatnich projektach",
+    "{path} will be created": "{path} zostanie utworzony",
+    "{path} exists and will be used": "{path} istnieje i zostanie użyty",
+    "“{name}” already has this folder": "„{name}” ma już ten folder",
+    "{path} is not a full path to a folder": "{path} nie jest pełną ścieżką do folderu"
   }
 }

@@ -2155,6 +2155,14 @@
     "Main menu": "Hauptmenü",
     "Hamburger button": "Hamburger-Schaltfläche",
     "Merged with main toolbar": "In die Hauptsymbolleiste integriert",
-    "Separate toolbar": "Separate Symbolleiste"
+    "Separate toolbar": "Separate Symbolleiste",
+    "Location": "Speicherort",
+    "Location: none, without a folder": "Speicherort: keiner, ohne Ordner",
+    "Choose the location": "Speicherort auswählen",
+    "Files can be added later. Without a folder it is not in the recent projects": "Dateien können später hinzugefügt werden. Ohne Ordner erscheint er nicht in den zuletzt geöffneten Projekten",
+    "{path} will be created": "{path} wird erstellt",
+    "{path} exists and will be used": "{path} ist vorhanden und wird verwendet",
+    "“{name}” already has this folder": "„{name}“ verwendet diesen Ordner bereits",
+    "{path} is not a full path to a folder": "{path} ist kein vollständiger Ordnerpfad"
   }
 }

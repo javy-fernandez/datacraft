@@ -2155,6 +2155,14 @@
     "Main menu": "Menu principal",
     "Hamburger button": "Botão de hambúrguer",
     "Merged with main toolbar": "Unido à barra principal",
-    "Separate toolbar": "Barra separada"
+    "Separate toolbar": "Barra separada",
+    "Location": "Local",
+    "Location: none, without a folder": "Local: nenhum, sem pasta",
+    "Choose the location": "Escolher o local",
+    "Files can be added later. Without a folder it is not in the recent projects": "Os arquivos podem ser adicionados depois. Sem uma pasta, ele não aparece nos projetos recentes",
+    "{path} will be created": "{path} será criada",
+    "{path} exists and will be used": "{path} já existe e será usada",
+    "“{name}” already has this folder": "“{name}” já tem esta pasta",
+    "{path} is not a full path to a folder": "{path} não é um caminho completo para uma pasta"
   }
 }
