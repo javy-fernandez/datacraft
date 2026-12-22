@@ -73,6 +73,7 @@ impl Page {
             ],
             Self::General => vec![
                 tr("Reopen the last tabs at startup"),
+                tr("Open a workspace in"),
                 tr("Keep the query history"),
                 tr("Check for updates at startup"),
             ],
@@ -413,6 +414,13 @@ impl DataCraftApp {
                 check(ui, &query, &mut self.reopen_tabs, name).on_hover_text(tr(
                     "Consoles whose text is not saved to a file are always reopened",
                 ));
+                if self.workspaces.kept() {
+                    option(ui, &query, tr("Open a workspace in"), |ui| {
+                        for (open_in, name) in workspace_tabs::OpenIn::choices() {
+                            ui.radio_value(&mut self.tabs.open_in, open_in, name);
+                        }
+                    });
+                }
                 let name = tr("Keep the query history");
                 let mut keep = self.keep_queries;
                 check(ui, &query, &mut keep, name).on_hover_text(tr(
@@ -643,6 +651,7 @@ impl DataCraftApp {
             Page::Explorer => self.explorer.settings = defaults.explorer_settings,
             Page::General => {
                 self.reopen_tabs = defaults.reopen_tabs;
+                self.tabs.open_in = defaults.open_workspace_in;
                 self.set_keep_queries(defaults.keep_queries);
                 self.check_updates = defaults.check_updates;
             }

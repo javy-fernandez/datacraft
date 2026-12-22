@@ -54,6 +54,8 @@ pub(super) struct Settings {
     pub reopen_tabs: bool,
     /// Keep the statements that ran (`query_history::QueryHistory`) between sessions.
     pub keep_queries: bool,
+    /// Where another workspace opens.
+    pub open_workspace_in: workspace_tabs::OpenIn,
 }
 
 impl Settings {
@@ -101,6 +103,7 @@ impl Default for Settings {
             text_weight: Default::default(),
             reopen_tabs: true,
             keep_queries: true,
+            open_workspace_in: Default::default(),
         }
     }
 }
@@ -140,7 +143,7 @@ impl WorkspaceState {
 #[derive(Default)]
 pub(super) struct Written {
     state: String,
-    settings: String,
+    pub settings: String,
 }
 
 /// The saved workspaces. What versions without them saved goes to the first one, and stays
@@ -286,6 +289,7 @@ impl DataCraftApp {
             text_weight: self.text_weight,
             reopen_tabs: self.reopen_tabs,
             keep_queries: self.keep_queries,
+            open_workspace_in: self.tabs.open_in,
         }
     }
 
@@ -317,6 +321,31 @@ impl DataCraftApp {
     /// Writes what changed in the workspace and in the settings. Without its tabs written
     /// (`false`) the workspace must stay open.
     pub(super) fn save_workspace(&mut self) -> bool {
+        let saved = self.save_state();
+        let mut errors = Vec::new();
+        if let Some(file) = self.workspaces.settings_file() {
+            let settings = self.settings();
+            errors.extend(workspace::write(&file, &settings, &mut self.written.settings).err());
+        }
+        errors.extend(self.workspaces.save().err());
+        self.not_saved(errors);
+        saved
+    }
+
+    fn not_saved(&mut self, errors: Vec<anyhow::Error>) {
+        for e in &errors {
+            eprintln!("{e:#}");
+        }
+        if let Some(e) = errors.first() {
+            self.error(trf(
+                "Could not save: {error}",
+                &[("error", &format!("{e:#}"))],
+            ));
+        }
+    }
+
+    /// Writes what changed in the workspace alone.
+    pub(super) fn save_state(&mut self) -> bool {
         self.autosave_consoles(None, true);
         let mut saved = true;
         let mut errors = Vec::new();
@@ -327,20 +356,7 @@ impl DataCraftApp {
                 errors.push(e);
             }
         }
-        if let Some(file) = self.workspaces.settings_file() {
-            let settings = self.settings();
-            errors.extend(workspace::write(&file, &settings, &mut self.written.settings).err());
-        }
-        errors.extend(self.workspaces.save().err());
-        for e in &errors {
-            eprintln!("{e:#}");
-        }
-        if let Some(e) = errors.first() {
-            self.error(trf(
-                "Could not save: {error}",
-                &[("error", &format!("{e:#}"))],
-            ));
-        }
+        self.not_saved(errors);
         if let Some(e) = self.dashboards.save_if_dirty() {
             eprintln!("{e}");
             saved = false;
@@ -390,6 +406,15 @@ impl DataCraftApp {
         }
     }
 
+    /// Closes this workspace for another.
+    pub(super) fn give_way(&mut self, id: u64) {
+        self.next_workspace = Some(workspace_tabs::Next {
+            id,
+            keep: false,
+            then: workspace_tabs::Then::Nothing,
+        });
+    }
+
     /// Changes once nothing runs and no transaction is open.
     pub(super) fn leave_for(&mut self, id: u64) {
         if let Some(c) = self.consoles.iter().find(|c| c.is_busy() && !c.ending_tx) {
@@ -401,41 +426,8 @@ impl DataCraftApp {
         }
         let consoles = self.consoles.iter().map(|c| c.id).collect();
         if self.tx_guard(consoles, transactions::TxThen::Workspace(id)) {
-            self.next_workspace = Some(id);
+            self.give_way(id);
         }
-    }
-
-    /// Between frames: this workspace is saved and the next one takes its place.
-    pub(super) fn change_workspace(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.next_workspace.take() else {
-            return;
-        };
-        if self.workspaces.get(id).is_none() || !self.save_workspace() {
-            return;
-        }
-        let mut store = std::mem::take(&mut self.workspaces);
-        store.set_active(id);
-        let mut next = Self::open(ctx, self.settings(), store, id, self.subpixel_supported);
-        // What belongs to the window stays.
-        std::mem::swap(&mut next.perf, &mut self.perf);
-        std::mem::swap(&mut next.native_menu, &mut self.native_menu);
-        std::mem::swap(&mut next.themes, &mut self.themes);
-        std::mem::swap(&mut next.query_history, &mut self.query_history);
-        std::mem::swap(&mut next.update_check, &mut self.update_check);
-        std::mem::swap(&mut next.update, &mut self.update);
-        next.custom_theme = self.custom_theme.take();
-        next.subpixel_text = self.subpixel_text;
-        next.applied_dark = self.applied_dark;
-        next.applied_zoom = self.applied_zoom;
-        next.applied_fonts = self.applied_fonts.take();
-        next.written.settings = std::mem::take(&mut self.written.settings);
-        std::mem::swap(&mut next.instance, &mut self.instance);
-        self.pass_on_asked(&mut next);
-        *self = next;
-        if let Err(e) = self.workspaces.save() {
-            eprintln!("{e:#}");
-        }
-        ctx.request_repaint();
     }
 
     // ---------------------------------------------------------- connections
@@ -492,6 +484,24 @@ impl DataCraftApp {
 
     /// Adds a connection to a workspace or takes it out; says why it cannot.
     fn set_connection(&mut self, workspace: u64, conn: ConnId, on: bool) -> Option<String> {
+        if workspace != self.workspace
+            && let Some(error) = self.in_hidden(workspace, |app| {
+                // A question would be asked where nobody sees it.
+                let tab = app
+                    .consoles
+                    .iter()
+                    .find(|c| c.conn == Some(conn) && c.may_hold_tx());
+                match tab.filter(|_| !on) {
+                    Some(c) => Some(trf(
+                        "“{console}” has unsaved changes or is still running",
+                        &[("console", &c.title)],
+                    )),
+                    None => app.set_connection(workspace, conn, on),
+                }
+            })
+        {
+            return error;
+        }
         if workspace == self.workspace {
             if !on {
                 self.status_msg = None;
@@ -557,13 +567,16 @@ impl DataCraftApp {
         egui::Popup::menu(&resp).show(|ui| {
             crate::ui::theme::menu(ui);
             ui.set_min_width(220.0);
-            let mut chosen = None;
+            let (mut chosen, mut in_tab) = (None, None);
             egui::ScrollArea::vertical()
                 .max_height(400.0)
                 .show(ui, |ui| {
                     for w in self.workspaces.all() {
-                        if workspace_row(ui, w, w.id == self.workspace).clicked() {
+                        let row = workspace_row(ui, w, w.id == self.workspace);
+                        if row.clicked() {
                             chosen = Some(w.id);
+                        } else if row.middle_clicked() {
+                            in_tab = Some(w.id);
                         }
                     }
                 });
@@ -582,7 +595,11 @@ impl DataCraftApp {
             }
             if let Some(id) = chosen {
                 ui.close();
-                self.switch_workspace(id);
+                self.open_workspace(id);
+            }
+            if let Some(id) = in_tab {
+                ui.close();
+                self.show_workspace(id, workspace_tabs::Then::Nothing);
             }
         });
     }
@@ -666,7 +683,7 @@ impl DataCraftApp {
                     let connections = std::mem::take(connections);
                     let id = self.workspaces.add(&window.name, connections);
                     self.write_connections(&[], &[]);
-                    self.switch_workspace(id);
+                    self.open_workspace(id);
                 }
                 return false;
             }
@@ -760,10 +777,13 @@ impl DataCraftApp {
             if theme::secondary_button(ui, tr("New Workspace…")).clicked() {
                 act = Some(Act::NewView);
             }
-            ui.add_enabled_ui(selected != self.workspace, |ui| {
+            ui.add_enabled_ui(!self.tabs.ids.contains(&selected), |ui| {
                 let button = theme::secondary_button(ui, tr("Delete…"));
-                let button =
-                    button.on_disabled_hover_text(tr("Change to another workspace to delete it"));
+                let button = button.on_disabled_hover_text(if selected == self.workspace {
+                    tr("Change to another workspace to delete it")
+                } else {
+                    tr("Close its tab to delete it")
+                });
                 if button.clicked() {
                     act = Some(Act::AskDelete(selected));
                 }
@@ -1004,6 +1024,10 @@ pub(super) mod tests {
             let folder = std::env::temp_dir().join(name);
             std::fs::create_dir_all(&folder).unwrap();
             Self(folder)
+        }
+
+        pub fn reopen(&self) -> Store {
+            self.store(&[])
         }
 
         fn store(&self, connections: &[ConnId]) -> Store {
@@ -1259,6 +1283,7 @@ pub(super) mod tests {
     fn a_workspace_is_created_and_managed_in_its_windows() {
         let folder = Folder::new();
         let (mut app, _, shop) = app(&folder);
+        app.tabs.open_in = workspace_tabs::OpenIn::ThisWindow;
         app.new_workspace();
         let mut h = navigation::tests::harness(app);
         h.run_steps(3);

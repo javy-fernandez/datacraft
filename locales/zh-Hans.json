@@ -2133,6 +2133,16 @@
     "A tab of this file is still running or has an open transaction": "此文件的标签页仍在运行或有未结束的事务",
     "Hide the list of consoles": "隐藏控制台列表",
     "Show the list of consoles": "显示控制台列表",
-    "open transaction": "未结束的事务"
+    "open transaction": "未结束的事务",
+    "Ask": "询问",
+    "This window": "当前窗口",
+    "New tab": "新标签页",
+    "Close workspace": "关闭工作区",
+    "Open workspace": "打开工作区",
+    "Where do you want to open “{name}”?": "要在哪里打开“{name}”？",
+    "Don't ask again": "不再询问",
+    "It can be changed in Settings → General": "可在 设置 → 常规 中更改",
+    "Open a workspace in": "打开工作区的位置",
+    "Close its tab to delete it": "关闭其标签页后才能删除"
   }
 }

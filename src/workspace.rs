@@ -33,6 +33,8 @@ struct List {
     workspaces: Vec<Workspace>,
     /// The one used last.
     active: u64,
+    /// Those open in the window, in the order of their tabs.
+    open: Vec<u64>,
     /// The highest id given.
     last_id: u64,
 }
@@ -55,6 +57,7 @@ impl Default for Store {
             list: List {
                 workspaces: vec![first(Vec::new())],
                 active: FIRST,
+                open: Vec::new(),
                 last_id: FIRST,
             },
             written: String::new(),
@@ -148,6 +151,7 @@ impl Store {
             last_id: workspaces.iter().map(|w| w.id).max().unwrap_or(FIRST),
             workspaces,
             active: FIRST,
+            open: Vec::new(),
         }
     }
 
@@ -202,6 +206,16 @@ impl Store {
         if let Some(w) = self.get_mut(id) {
             w.opened = chrono::Utc::now().timestamp_millis();
         }
+    }
+
+    pub fn set_open(&mut self, ids: Vec<u64>) {
+        self.list.open = ids;
+    }
+
+    /// Those that were open the last time.
+    pub fn open_at_start(&self) -> Vec<u64> {
+        let open = self.list.open.iter().copied();
+        open.filter(|id| self.get(*id).is_some()).collect()
     }
 
     /// The workspace of a project's folder; made, with its name, if there is none.

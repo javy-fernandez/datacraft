@@ -88,6 +88,7 @@ mod table_shortcuts;
 mod table_structure;
 mod transactions;
 mod views;
+mod workspace_tabs;
 mod workspaces;
 
 #[cfg(test)]
@@ -479,7 +480,9 @@ pub struct DataCraftApp {
     workspace: u64,
     workspace_window: Option<workspaces::Window>,
     /// The workspace to change to at the next frame.
-    next_workspace: Option<u64>,
+    next_workspace: Option<workspace_tabs::Next>,
+    /// The open workspaces.
+    tabs: workspace_tabs::Tabs,
     /// The state and the settings as they are in their files.
     written: workspaces::Written,
     /// Last connection id handed out (so ids are monotonic).
@@ -557,7 +560,18 @@ impl DataCraftApp {
             _ => store.startup(None),
         };
         store.set_active(workspace);
+        // The others that were open, unless a project that wasn't is opened in their place.
+        let mut open = store.open_at_start();
+        let wanted = settings.open_workspace_in == workspace_tabs::OpenIn::NewTab;
+        if !settings.reopen_tabs || !open.contains(&workspace) && !wanted {
+            open.clear();
+        }
+        if !open.contains(&workspace) {
+            open.push(workspace);
+        }
+        store.set_open(open.clone());
         let mut app = Self::open(&cc.egui_ctx, settings, store, workspace, subpixel_supported);
+        app.tabs.ids = open;
         app.perf = crate::ui::performance::Performance::new(
             cc.wgpu_render_state.as_ref(),
             app.perf.mode,
@@ -738,6 +752,7 @@ impl DataCraftApp {
             workspace,
             workspace_window: None,
             next_workspace: None,
+            tabs: workspace_tabs::Tabs::new(workspace, settings.open_workspace_in),
             written: Default::default(),
             last_conn_id,
             startup_table: None,
@@ -4072,6 +4087,15 @@ impl DataCraftApp {
         if cfg.read_only {
             self.revoke_editing(id);
         }
+        // In the other open workspaces its sessions go on; the next one connects as it is now.
+        self.with_hidden(|app| {
+            if let Some(c) = app.conn_mut(id) {
+                c.cfg = cfg.clone();
+                if cfg.read_only {
+                    app.revoke_editing(id);
+                }
+            }
+        });
         if let Some(existing) = self.conn_mut(id) {
             existing.cfg = cfg;
             if existing.status != ConnStatus::Disconnected {
@@ -4108,14 +4132,22 @@ impl DataCraftApp {
     }
 
     fn delete_connection(&mut self, id: ConnId) {
+        self.drop_connection(id);
+        self.with_hidden(|app| app.drop_connection(id));
+        config::delete_secrets(id);
+        self.query_history.clear(&[id]);
+        self.workspaces.forget_connection(id);
+        self.write_connections(&[], &[id]);
+    }
+
+    /// Takes a deleted connection out of this workspace.
+    fn drop_connection(&mut self, id: ConnId) {
         self.cancel_startup_table(id);
         self.drop_transactions(id);
         self.worker.send(Request::Disconnect(id));
         self.conns.retain(|c| c.cfg.id != id);
         self.object_browser.organizations.retain(|o| o.conn != id);
-        config::delete_secrets(id);
         self.filter_history.forget_connection(id);
-        self.query_history.clear(&[id]);
         self.closed_tabs.forget_connection(id);
         for c in self.consoles.iter_mut().filter(|c| c.conn == Some(id)) {
             c.conn = None;
@@ -4131,8 +4163,6 @@ impl DataCraftApp {
             .and_then(|id| self.consoles.iter().position(|c| c.id == id))
             .unwrap_or(0)
             .min(self.consoles.len().saturating_sub(1));
-        self.workspaces.forget_connection(id);
-        self.write_connections(&[], &[id]);
     }
 
     // ---------------------------------------------------------------- files
@@ -4615,6 +4645,7 @@ impl DataCraftApp {
             || self.dialog.is_some()
             || self.confirm_delete.is_some()
             || self.workspace_window.is_some()
+            || self.tabs.asking()
             || self.files.dialog.is_some()
             || self.has_file_conflict()
             || self.console_file_dialog.is_some()
@@ -6770,6 +6801,7 @@ impl DataCraftApp {
         }
         self.settings_window(ctx, frame);
         self.show_workspace_window(ctx, frame);
+        self.open_in_dialog(ctx, frame);
         self.files_dialogs(ctx, frame);
     }
 }
@@ -7550,6 +7582,7 @@ impl eframe::App for DataCraftApp {
         self.asked_from_outside(ctx);
         self.change_workspace(ctx);
         self.check_open_files(ctx);
+        self.run_hidden(ctx);
         self.handle_responses();
         self.autosave_consoles(Some(ctx), false);
         self.guard_quit(ctx);
@@ -7594,6 +7627,7 @@ impl eframe::App for DataCraftApp {
             .show_separator_line(false)
             .frame(bar)
             .show(ui, |ui| self.title_bar(ui));
+        self.workspace_tabs(ui, bar);
         egui::Panel::bottom("status_bar")
             .exact_size(30.0)
             .resizable(false)
@@ -7675,6 +7709,9 @@ impl eframe::App for DataCraftApp {
     /// The window's place goes to eframe's own file, everything else to the workspace's.
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {
         self.save_workspace();
+        self.with_hidden(|app| {
+            app.save_state();
+        });
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -7768,6 +7805,7 @@ mod tests {
             workspace: crate::workspace::FIRST,
             workspace_window: None,
             next_workspace: None,
+            tabs: Default::default(),
             written: Default::default(),
             last_conn_id: 0,
             demo_pending: false,

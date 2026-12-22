@@ -71,13 +71,29 @@ A connection can be in several workspaces. Changing it in one changes it in all.
   others. Its consoles stay in their files.
 - **Delete…** deletes it everywhere, and says from which other workspaces.
 
+## Several at a time
+
+Opening another workspace asks where: in **This window**, instead of the current one, or in a
+**New tab**. **Don't ask again** keeps the answer, which is also in **Settings → General → Open a
+workspace in**. A middle click in the workspace menu always opens a tab.
+
+With several open, their tabs are under the title bar. The ones not shown go on: a long statement
+finishes there, and its results wait. Their tab has a dot while something runs, orange for a
+transaction still open.
+
+Closing a tab, or quitting, goes first to the workspace that has something to ask about: grid
+changes not sent, an open transaction or a statement still running. The tabs open again at the next
+start, if **Reopen the last tabs at startup** is on.
+
+A connection in two open workspaces has a session on the server in each.
+
 ## Changing and deleting
 
-Changing to another workspace saves the tabs of the current one and closes its connections. It
+Changing workspace in this window saves the tabs of the current one and closes its connections. It
 asks first about grid changes not sent to the server and about open transactions, and waits for
 statements that are still running.
 
-Deleting a workspace deletes its tabs and dashboards. Its connections, passwords and `.sql` files
+A workspace is deleted once it is not open. Deleting it deletes its tabs and dashboards. Its connections, passwords and `.sql` files
 are kept, and the text of a tab that was in no file is written to one first.
 
 ## Where it is kept

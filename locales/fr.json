@@ -2133,6 +2133,16 @@
     "A tab of this file is still running or has an open transaction": "Un onglet de ce fichier est encore en cours d'exécution ou a une transaction ouverte",
     "Hide the list of consoles": "Masquer la liste des consoles",
     "Show the list of consoles": "Afficher la liste des consoles",
-    "open transaction": "transaction ouverte"
+    "open transaction": "transaction ouverte",
+    "Ask": "Demander",
+    "This window": "Cette fenêtre",
+    "New tab": "Nouvel onglet",
+    "Close workspace": "Fermer l'espace de travail",
+    "Open workspace": "Ouvrir l'espace de travail",
+    "Where do you want to open “{name}”?": "Où voulez-vous ouvrir « {name} » ?",
+    "Don't ask again": "Ne plus demander",
+    "It can be changed in Settings → General": "Modifiable dans Réglages → Général",
+    "Open a workspace in": "Ouvrir un espace de travail dans",
+    "Close its tab to delete it": "Fermez son onglet pour le supprimer"
   }
 }

@@ -2133,6 +2133,16 @@
     "A tab of this file is still running or has an open transaction": "Karta tego pliku nadal działa lub ma otwartą transakcję",
     "Hide the list of consoles": "Ukryj listę konsol",
     "Show the list of consoles": "Pokaż listę konsol",
-    "open transaction": "otwarta transakcja"
+    "open transaction": "otwarta transakcja",
+    "Ask": "Pytaj",
+    "This window": "To okno",
+    "New tab": "Nowa karta",
+    "Close workspace": "Zamknij obszar roboczy",
+    "Open workspace": "Otwórz obszar roboczy",
+    "Where do you want to open “{name}”?": "Gdzie otworzyć „{name}”?",
+    "Don't ask again": "Nie pytaj ponownie",
+    "It can be changed in Settings → General": "Można to zmienić w Ustawienia → Ogólne",
+    "Open a workspace in": "Otwieraj obszar roboczy w",
+    "Close its tab to delete it": "Zamknij kartę, aby go usunąć"
   }
 }

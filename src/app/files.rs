@@ -39,6 +39,13 @@ pub(super) struct State {
     table: Option<crate::table_shortcut::Target>,
 }
 
+impl State {
+    /// The workspace was not opened, so what was asked of it is not done.
+    pub fn forget_asked(&mut self) {
+        self.table = None;
+    }
+}
+
 pub(super) enum Kind {
     NewFile,
     NewFolder,
@@ -274,7 +281,7 @@ impl DataCraftApp {
         let id = self.workspaces.of_folder(&folder);
         self.show_files = true;
         self.write_connections(&[], &[]);
-        self.switch_workspace(id);
+        self.open_workspace(id);
     }
 
     /// Takes what other starts of DataCraft asked for, and comes to the front.
@@ -313,7 +320,7 @@ impl DataCraftApp {
                         && there.is_some_and(|w| w.connections.contains(&target.connection))
                     {
                         self.files.table = Some(target);
-                        self.switch_workspace(id);
+                        self.open_workspace(id);
                     } else {
                         self.start_table_shortcut(target);
                     }
@@ -668,6 +675,7 @@ mod tests {
         let folder = Folder::new();
         let project = project(&folder);
         let (mut app, _, _) = app(&folder);
+        app.tabs.open_in = workspace_tabs::OpenIn::ThisWindow;
         app.open_asked(Asked::Path(project.clone()));
         change(&mut app);
         let id = app.workspace;
