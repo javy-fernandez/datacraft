@@ -11,6 +11,7 @@ pub mod dashboard;
 pub mod drop_dialog;
 pub mod editing;
 pub mod explorer;
+pub mod files;
 pub mod filter_history;
 pub mod filter_sort;
 pub mod fk_nav;

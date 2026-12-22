@@ -19,6 +19,12 @@ pub struct Workspace {
     /// The ids of its connections, in the explorer's order.
     #[serde(default)]
     pub connections: Vec<u64>,
+    /// The folders of its files. The first is the project's, which opens the workspace.
+    #[serde(default)]
+    pub folders: Vec<PathBuf>,
+    /// When it was opened last, in milliseconds since 1970.
+    #[serde(default)]
+    pub opened: i64,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -38,6 +44,8 @@ pub struct Store {
     list: List,
     /// The list as it is in the file.
     written: String,
+    /// The recent projects as they are in theirs.
+    recent: String,
 }
 
 impl Default for Store {
@@ -50,6 +58,7 @@ impl Default for Store {
                 last_id: FIRST,
             },
             written: String::new(),
+            recent: String::new(),
         }
     }
 }
@@ -59,7 +68,26 @@ fn first(connections: Vec<u64>) -> Workspace {
         id: FIRST,
         name: crate::i18n::tr("Default").into(),
         connections,
+        folders: Vec::new(),
+        opened: 0,
     }
+}
+
+/// Whether two paths are the same folder, also through links or another spelling.
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    a == b
+        || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+}
+
+/// An entry of `recent-projects.json`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Recent<'a> {
+    path: &'a Path,
+    opened_at_ms: i64,
 }
 
 impl Store {
@@ -113,6 +141,8 @@ impl Store {
             id,
             name: format!("{} {}", crate::i18n::tr("Workspace"), i + 2),
             connections: connections.to_vec(),
+            folders: Vec::new(),
+            opened: 0,
         }));
         List {
             last_id: workspaces.iter().map(|w| w.id).max().unwrap_or(FIRST),
@@ -169,6 +199,31 @@ impl Store {
 
     pub fn set_active(&mut self, id: u64) {
         self.list.active = id;
+        if let Some(w) = self.get_mut(id) {
+            w.opened = chrono::Utc::now().timestamp_millis();
+        }
+    }
+
+    /// The workspace of a project's folder; made, with its name, if there is none.
+    pub fn of_folder(&mut self, folder: &Path) -> u64 {
+        let has = |w: &&Workspace, only_first: bool| {
+            let folders = w
+                .folders
+                .iter()
+                .take(if only_first { 1 } else { usize::MAX });
+            folders.into_iter().any(|f| same_folder(f, folder))
+        };
+        let all = &self.list.workspaces;
+        let found = all.iter().find(|w| has(w, true));
+        if let Some(w) = found.or_else(|| all.iter().find(|w| has(w, false))) {
+            return w.id;
+        }
+        let name = folder.file_name().unwrap_or(folder.as_os_str());
+        let id = self.add(&name.to_string_lossy(), Vec::new());
+        if let Some(w) = self.get_mut(id) {
+            w.folders.push(folder.to_owned());
+        }
+        id
     }
 
     /// Adds a workspace after the others. Ids are never used twice, as for connections: what
@@ -181,6 +236,8 @@ impl Store {
             id,
             name: name.trim().to_owned(),
             connections,
+            folders: Vec::new(),
+            opened: 0,
         });
         id
     }
@@ -211,10 +268,25 @@ impl Store {
 
     /// Writes the list if it changed.
     pub fn save(&mut self) -> anyhow::Result<()> {
-        match &self.dir {
-            Some(dir) => write(&dir.join("workspaces.json"), &self.list, &mut self.written),
-            None => Ok(()),
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        write(&dir.join("workspaces.json"), &self.list, &mut self.written)?;
+        // For launchers, such as OpenIDEA Toolbox: what `datacraft <folder>` opens.
+        let mut recent: Vec<Recent> = (self.list.workspaces.iter())
+            .filter_map(|w| {
+                Some(Recent {
+                    path: w.folders.first()?,
+                    opened_at_ms: w.opened,
+                })
+            })
+            .collect();
+        recent.sort_by_key(|r| std::cmp::Reverse(r.opened_at_ms));
+        let file = dir.join("recent-projects.json");
+        if let Err(e) = write(&file, &recent, &mut self.recent) {
+            eprintln!("could not write the recent projects: {e:#}");
         }
+        Ok(())
     }
 }
 

@@ -2904,14 +2904,20 @@ fn redact(message: String, password: &str) -> String {
 
 fn open_table_report(path: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     let path = report_path(path)?;
+    open_outside(&path)?;
+    Ok(path)
+}
+
+/// Opens a file or a folder with the program the system has for it.
+pub fn open_outside(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     let mut command = std::process::Command::new("explorer.exe");
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let mut command = std::process::Command::new("xdg-open");
-    command.arg(&path).spawn()?;
-    Ok(path)
+    command.arg(path).spawn()?;
+    Ok(())
 }
 
 async fn connect_and_load(

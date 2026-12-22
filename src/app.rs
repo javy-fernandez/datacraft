@@ -68,6 +68,7 @@ use workspaces::{Settings, WorkspaceState};
 
 mod dashboards;
 mod ddl_tab;
+mod files;
 mod fk_nav;
 mod hover;
 mod navigation;
@@ -320,6 +321,9 @@ struct PersistedConsole {
     /// The `.sql` the console is saved to, and whether it is in DataCraft's consoles folder.
     #[serde(default)]
     file: Option<(std::path::PathBuf, bool)>,
+    /// The file was changed elsewhere and `text` here (`ConsoleFile::conflict`).
+    #[serde(default)]
+    conflict: bool,
     #[serde(default)]
     pinned: bool,
 }
@@ -344,6 +348,7 @@ impl PersistedConsole {
             table_view: c.table.as_ref().map(|t| t.view).unwrap_or_default(),
             db: c.db.clone(),
             file: c.file.as_ref().map(|f| (f.path.clone(), f.managed)),
+            conflict: c.file.as_ref().is_some_and(|f| f.conflict),
             pinned: c.pinned,
         }
     }
@@ -353,7 +358,9 @@ impl PersistedConsole {
         self.table.is_none()
             && self.ddl.is_none()
             && match &self.file {
-                Some((path, _)) => !path.exists() && !self.text.trim().is_empty(),
+                Some((path, _)) => {
+                    (self.conflict || !path.exists()) && !self.text.trim().is_empty()
+                }
                 None => !self.text.trim().is_empty(),
             }
     }
@@ -443,6 +450,10 @@ pub struct DataCraftApp {
     native_menu: Option<crate::native_menu::NativeMenu>,
     show_explorer: bool,
     show_results: bool,
+    show_files: bool,
+    files: files::State,
+    /// Hears the other starts of DataCraft.
+    instance: Option<crate::instance::Instance>,
     dark: bool,
     applied_dark: Option<bool>,
     /// Imported JetBrains themes, and the one in use.
@@ -499,13 +510,18 @@ pub struct DataCraftApp {
 }
 
 impl DataCraftApp {
-    /// Opens the workspace used last, or one with the connection asked for.
-    pub fn new(cc: &eframe::CreationContext<'_>, conn: Option<ConnId>) -> Self {
+    /// Opens the workspace of what was asked for, or the one used last.
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        asked: crate::instance::Request,
+        instance: Option<crate::instance::Instance>,
+    ) -> Self {
+        use crate::instance::Request as Asked;
         let demo = std::env::var("DATACRAFT_DEMO")
             .ok()
             .filter(|s| !s.is_empty());
         // Demo mode never touches what the user saved.
-        let store = if demo.is_some() {
+        let mut store = if demo.is_some() {
             Default::default()
         } else {
             workspaces::open_store(cc.storage)
@@ -528,7 +544,17 @@ impl DataCraftApp {
         theme::set_ui_font_size(settings.ui_font_size());
         theme::install_fonts_with(&cc.egui_ctx, &settings.fonts);
         let custom_theme = settings.custom_theme.clone();
-        let workspace = store.startup(conn);
+        let workspace = match &asked {
+            Asked::Path(path) if store.kept() && path.is_dir() && path.to_str().is_some() => {
+                store.of_folder(path)
+            }
+            Asked::Table(payload) => {
+                let target = crate::table_shortcut::decode(payload).ok();
+                store.startup(target.map(|t| t.connection))
+            }
+            _ => store.startup(None),
+        };
+        store.set_active(workspace);
         let mut app = Self::open(&cc.egui_ctx, settings, store, workspace, subpixel_supported);
         app.perf = crate::ui::performance::Performance::new(
             cc.wgpu_render_state.as_ref(),
@@ -543,6 +569,16 @@ impl DataCraftApp {
         theme::set_text_weight(app.text_weight);
         if custom_theme.is_some() {
             app.pick_theme(app.dark, custom_theme);
+        }
+        if demo.is_none() {
+            if let Err(e) = app.workspaces.save() {
+                eprintln!("{e:#}");
+            }
+            if let Some(instance) = instance {
+                instance.wake(cc.egui_ctx.clone());
+                app.instance = Some(instance);
+            }
+            app.open_asked(asked);
         }
         if app.check_updates && demo.is_none() {
             app.update_check = Some((
@@ -671,6 +707,14 @@ impl DataCraftApp {
             native_menu: None,
             show_explorer: settings.show_explorer,
             show_results: settings.show_results,
+            show_files: settings.show_files,
+            files: {
+                let mut files = files::State::default();
+                files.panel.all = settings.show_all_files;
+                files.used_with = state.used_with;
+                files
+            },
+            instance: None,
             dark: settings.islands_dark,
             applied_dark: None,
             themes: Vec::new(),
@@ -756,6 +800,8 @@ impl DataCraftApp {
                 {
                     // The file wins: it may have been edited outside DataCraft.
                     let saved = match std::fs::read_to_string(&path) {
+                        // Which one stays was not chosen yet.
+                        Ok(on_disk) if pc.conflict => crate::saved_consoles::text_hash(&on_disk),
                         Ok(on_disk) => {
                             text = on_disk;
                             crate::saved_consoles::text_hash(&text)
@@ -766,6 +812,7 @@ impl DataCraftApp {
                         path,
                         managed,
                         saved,
+                        conflict: pc.conflict && saved != 0,
                     });
                 }
                 let mut c = Console::new(id, pc.title, text, conn);
@@ -4092,34 +4139,7 @@ impl DataCraftApp {
         else {
             return;
         };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-                let (conn, db) = self
-                    .consoles
-                    .get(self.active)
-                    .map(|c| (c.conn, c.db.clone()))
-                    .unwrap_or_default();
-                if let Some(i) = self.console_of_file(&path) {
-                    self.active = i;
-                    self.object_browser.active = false;
-                    self.dashboards.active = None;
-                    return;
-                }
-                let saved = crate::saved_consoles::text_hash(&text);
-                let i = self.new_console(conn, title, text);
-                self.consoles[i].db = db;
-                self.consoles[i].file = Some(crate::saved_consoles::ConsoleFile {
-                    path,
-                    managed: false,
-                    saved,
-                });
-            }
-            Err(e) => self.error(trf(
-                "Could not open {path}: {error}",
-                &[("path", &path.display()), ("error", &e)],
-            )),
-        }
+        self.open_file(&path);
     }
 
     fn save_console_as(&mut self) {
@@ -4149,6 +4169,7 @@ impl DataCraftApp {
                     path,
                     managed: false,
                     saved,
+                    conflict: false,
                 });
                 self.refresh_saved_consoles();
             }
@@ -4258,6 +4279,7 @@ impl DataCraftApp {
                     managed: path.starts_with(crate::saved_consoles::root()),
                     path,
                     saved,
+                    conflict: false,
                 });
             }
             Err(e) => self.error(trf(
@@ -4413,8 +4435,14 @@ impl DataCraftApp {
     fn remove_console(&mut self, idx: usize, keep: bool) {
         if idx < self.consoles.len() {
             let mut c = self.consoles.remove(idx);
+            self.files.used_with.extend(files::used_with(&c));
             if keep && c.table.is_none() && c.routine.is_none() && c.ddl.is_none() {
                 let result = save_console_file(&mut c);
+                if c.file.as_ref().is_some_and(|f| f.conflict) {
+                    // Asked about first: closing would lose this text.
+                    self.consoles.insert(idx, c);
+                    return;
+                }
                 if let Some(file) = c.file.as_ref().filter(|f| f.managed)
                     && c.text.trim().is_empty()
                 {
@@ -4581,6 +4609,8 @@ impl DataCraftApp {
             || self.dialog.is_some()
             || self.confirm_delete.is_some()
             || self.workspace_window.is_some()
+            || self.files.dialog.is_some()
+            || self.has_file_conflict()
             || self.console_file_dialog.is_some()
             || self.confirm_analyze.is_some()
             || self.create.is_some()
@@ -4685,6 +4715,7 @@ impl DataCraftApp {
             M::Settings => self.open_settings(settings::Page::default()),
             M::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             M::NewConnection if !modal => self.open_new_connection_dialog(),
+            M::OpenFolder if !modal && self.workspaces.kept() => self.pick_workspace_folder(),
             M::NewWorkspace if !modal && self.workspaces.kept() => self.new_workspace(),
             M::ManageWorkspaces if !modal && self.workspaces.kept() => self.manage_workspaces(),
             M::NewConsole if !modal => self.new_console_here(),
@@ -5330,6 +5361,9 @@ impl DataCraftApp {
             crate::ui::theme::menu(ui);
             ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
             ui.checkbox(&mut self.show_results, tr("Services"));
+            if self.workspaces.kept() {
+                ui.checkbox(&mut self.show_files, tr("Files"));
+            }
         });
 
         let mut bottom = ui.new_child(
@@ -5411,6 +5445,11 @@ impl DataCraftApp {
             let c = bell.rect.right_top() + vec2(-9.0, 9.0);
             top.painter()
                 .circle_filled(c, 3.0, palette(self.dark).accent);
+        }
+        if self.workspaces.kept()
+            && stripe_button(&mut top, Ico::Folder, self.show_files, tr("Files")).clicked()
+        {
+            self.show_files = !self.show_files;
         }
         let structure = stripe_button(&mut top, Ico::Structure, false, tr("Tab structure"));
         let sql_editor = self.console_shown()
@@ -6765,6 +6804,7 @@ impl DataCraftApp {
         }
         self.settings_window(ctx, frame);
         self.show_workspace_window(ctx, frame);
+        self.files_dialogs(ctx, frame);
     }
 }
 
@@ -7494,6 +7534,7 @@ fn save_console_file(c: &mut Console) -> std::io::Result<bool> {
             path,
             managed: true,
             saved: hash,
+            conflict: false,
         });
         return Ok(true);
     };
@@ -7518,7 +7559,15 @@ fn save_console_file(c: &mut Console) -> std::io::Result<bool> {
             listed = true;
         }
     }
-    if file.saved != hash {
+    if file.saved != hash && !file.conflict {
+        // Another program may have written it since; without a hash it was not there.
+        file.conflict = file.saved != 0
+            && std::fs::read_to_string(&file.path).is_ok_and(|on_disk| {
+                let on_disk = saved::text_hash(&on_disk);
+                on_disk != file.saved && on_disk != hash
+            });
+    }
+    if file.saved != hash && !file.conflict {
         saved::write(&file.path, &c.text)?;
         file.saved = hash;
         listed |= file.managed;
@@ -7531,7 +7580,9 @@ impl eframe::App for DataCraftApp {
         self.perf.begin_frame();
         // First of all: the menu's edit commands are injected as events of this frame.
         self.menu_commands(ctx);
+        self.asked_from_outside(ctx);
         self.change_workspace(ctx);
+        self.check_open_files(ctx);
         self.handle_responses();
         self.autosave_consoles(Some(ctx), false);
         self.guard_quit(ctx);
@@ -7625,6 +7676,7 @@ impl eframe::App for DataCraftApp {
                 .inner;
             self.handle_explorer(&ctx, explorer_actions);
         }
+        self.files_panel(ui, bar);
         let left = if self.show_explorer {
             theme::ISLAND_GAP
         } else {
@@ -7726,6 +7778,9 @@ mod tests {
             native_menu: None,
             show_explorer: true,
             show_results: true,
+            show_files: false,
+            files: Default::default(),
+            instance: None,
             dark: true,
             applied_dark: None,
             themes: Vec::new(),
@@ -7926,6 +7981,7 @@ mod tests {
         let app = h.state_mut();
         app.restore_tabs(
             vec![PersistedConsole {
+                conflict: false,
                 pinned: false,
                 ddl: None,
                 editor_navigation: Default::default(),
@@ -8097,6 +8153,7 @@ mod tests {
         let managed = c.file.take().unwrap();
         std::fs::remove_file(&managed.path).unwrap();
         c.file = Some(saved::ConsoleFile {
+            conflict: false,
             path: elsewhere.clone(),
             managed: false,
             saved: 0,

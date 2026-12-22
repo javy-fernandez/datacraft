@@ -8,13 +8,53 @@ The current workspace is in the title bar, with its initials on a color of its o
 changes to another workspace, creates one (**New Workspace…**) and manages them (**Manage Workspaces…**).
 Both commands are also in the search (Shift twice).
 
+## Files
+
+The **Files** panel, on the right (the folder icon under the bell), shows folders of your disk
+with their `.sql` files. **+** adds one to the workspace. Only its path is kept: the files stay
+where they are, and the same folder can be in several workspaces.
+
+- A double click opens a file in a tab, which saves straight to it. The first time it takes the
+  connection of the tab in use; from then on it opens with the connection and database it had last.
+- The menu of a file or folder creates, renames, copies the path, shows it in the system's file
+  manager and deletes, to the system's trash.
+- **⋮ → Show all files** also lists the others. A double click opens those with the program the
+  system has for them. Hidden files are never listed.
+- The search (Shift twice) finds the `.sql` files too, except those in `node_modules`, `vendor` and
+  `target`.
+- An open file that another program changes is loaded again. If it was changed in both places,
+  DataCraft asks which one to keep and writes nothing until then.
+
+## Opening a folder
+
+**Open Folder…**, in the workspace menu, or from the command line:
+
+```
+datacraft /projects/shop
+```
+
+This opens the workspace that has that folder or, the first time, makes one with its name. A
+`.sql` file can be given instead: it opens in the workspace used last.
+
+Only one DataCraft runs for each data folder. If it is already open, it comes to the front and
+opens what was asked there, after the usual questions about unsaved changes.
+
+### Launchers
+
+`recent-projects.json`, in DataCraft's data folder, lists the workspaces that have a folder, the
+last opened first. A workspace is known by its first folder; those without one are not listed.
+
+```json
+[{ "path": "/projects/shop", "openedAtMs": 1797944323917 }]
+```
+
 ## What each one has
 
 | In each workspace | Shared by all |
 | --- | --- |
 | Which connections it shows, and their groups in the Database Explorer | The connections themselves: address, password, options |
 | Open tabs, and which one is shown | Saved consoles (`.sql` files), listed under their connection |
-| Dashboards | Settings, theme and fonts |
+| Dashboards, and the folders of **Files** | Settings, theme and fonts |
 | The filters used on each table, object groups, the lists of backups and restores | Scheduled tasks |
 
 The query history shows the statements of the workspace's connections. A connection that is in
@@ -40,13 +80,15 @@ statements that are still running.
 Deleting a workspace deletes its tabs and dashboards. Its connections, passwords and `.sql` files
 are kept, and the text of a tab that was in no file is written to one first.
 
-## Files
+## Where it is kept
 
 In DataCraft's data folder:
 
 | File | Has |
 | --- | --- |
-| `workspaces.json` | The workspaces: name and connections of each |
+| `workspaces.json` | The workspaces: name, connections and folders of each |
+| `recent-projects.json` | The folders that open a workspace, for launchers |
+| `instance.lock`, `instance.json` | Which DataCraft is running |
 | `workspaces/<id>/state.json` | Its tabs, connection groups and filters |
 | `workspaces/<id>/dashboards.json` | Its dashboards |
 | `settings.json` | The shared settings |

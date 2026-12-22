@@ -41,6 +41,7 @@ pub enum MenuCommand {
     NewDashboard,
     NewWorkspace,
     ManageWorkspaces,
+    OpenFolder,
     OpenSql,
     SaveSqlAs,
     ImportDataGripConsoles,
@@ -77,7 +78,7 @@ pub enum MenuCommand {
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 38] = [
+    const ALL: [MenuCommand; 39] = [
         Self::About,
         Self::CheckUpdates,
         Self::Settings,
@@ -87,6 +88,7 @@ impl MenuCommand {
         Self::NewDashboard,
         Self::NewWorkspace,
         Self::ManageWorkspaces,
+        Self::OpenFolder,
         Self::OpenSql,
         Self::SaveSqlAs,
         Self::ImportDataGripConsoles,
@@ -382,6 +384,7 @@ fn build() -> muda::Result<Built> {
                 acc(cmd | Modifiers::SHIFT, Code::KeyN),
             ),
             &item(MenuCommand::NewDashboard, || tr("New Dashboard…"), None),
+            &item(MenuCommand::OpenFolder, || tr("Open Folder…"), None),
             &item(MenuCommand::NewWorkspace, || tr("New Workspace…"), None),
             &item(
                 MenuCommand::ManageWorkspaces,

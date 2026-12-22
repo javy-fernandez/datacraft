@@ -32,6 +32,9 @@ pub(super) struct Settings {
     pub auto_complete: bool,
     pub show_explorer: bool,
     pub show_results: bool,
+    /// The Files panel, and whether it has more than `.sql` files.
+    pub show_files: bool,
+    pub show_all_files: bool,
     /// IDE zoom (1.0 = 100%).
     pub zoom: f32,
     /// Interface language (`None` = the system one).
@@ -82,6 +85,8 @@ impl Default for Settings {
             auto_complete: true,
             show_explorer: true,
             show_results: true,
+            show_files: false,
+            show_all_files: false,
             zoom: 1.0,
             lang: None,
             render_mode: Default::default(),
@@ -114,6 +119,8 @@ pub(super) struct WorkspaceState {
     pub restores: Vec<crate::db::restore::RestoreRecord>,
     /// Filters used on each table.
     pub filter_history: crate::ui::filter_history::FilterHistory,
+    /// The connection and database each file was used with last.
+    pub used_with: std::collections::BTreeMap<String, (ConnId, Option<String>)>,
 }
 
 impl WorkspaceState {
@@ -262,6 +269,8 @@ impl DataCraftApp {
             auto_complete: self.auto_complete,
             show_explorer: self.show_explorer,
             show_results: self.show_results,
+            show_files: self.show_files,
+            show_all_files: self.files.panel.all,
             zoom: self.zoom,
             lang: self.lang,
             render_mode: self.perf.mode,
@@ -297,6 +306,7 @@ impl DataCraftApp {
             backups: self.explorer.backups.clone(),
             restores: self.explorer.restores.clone(),
             filter_history: self.filter_history.clone(),
+            used_with: self.files_used_with(),
         }
     }
 
@@ -415,6 +425,8 @@ impl DataCraftApp {
         next.applied_zoom = self.applied_zoom;
         next.applied_fonts = self.applied_fonts.take();
         next.written.settings = std::mem::take(&mut self.written.settings);
+        std::mem::swap(&mut next.instance, &mut self.instance);
+        self.pass_on_asked(&mut next);
         *self = next;
         if let Err(e) = self.workspaces.save() {
             eprintln!("{e:#}");
@@ -552,6 +564,10 @@ impl DataCraftApp {
                     }
                 });
             ui.separator();
+            if ui.button(tr("Open Folder…")).clicked() {
+                ui.close();
+                self.pick_workspace_folder();
+            }
             if ui.button(tr("New Workspace…")).clicked() {
                 self.new_workspace();
                 ui.close();
@@ -955,7 +971,7 @@ fn connection_list(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::ui::console::navigation::{Binding, Command};
     use egui_kittest::kittest::Queryable as _;
@@ -976,10 +992,10 @@ mod tests {
         fn flush(&mut self) {}
     }
 
-    struct Folder(std::path::PathBuf);
+    pub(in crate::app) struct Folder(pub std::path::PathBuf);
 
     impl Folder {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let name = format!("datacraft-app-workspaces-{}", uuid::Uuid::new_v4());
             let folder = std::env::temp_dir().join(name);
             std::fs::create_dir_all(&folder).unwrap();
@@ -998,7 +1014,7 @@ mod tests {
     }
 
     /// Two connections in the first workspace, the second one also in "Shop".
-    fn app(folder: &Folder) -> (DataCraftApp, [ConnId; 2], u64) {
+    pub(in crate::app) fn app(folder: &Folder) -> (DataCraftApp, [ConnId; 2], u64) {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let base = NEXT.fetch_add(10, std::sync::atomic::Ordering::Relaxed) + 700_000;
         let conns = [base, base + 1];

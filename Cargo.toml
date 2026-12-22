@@ -52,6 +52,8 @@ libloading = "0.8"
 sha2 = "0.10"
 # Dashboards: "Export PNG…" encodes the widget's screenshot (already in the tree through eframe and muda).
 png = "0.18"
+# Files deleted in the "Files" panel go to the system's trash.
+trash = "5"
 tar = { version = "0.4", default-features = false }
 muda = { version = "0.21.2", default-features = false }
 sys-locale = "0.3.2"

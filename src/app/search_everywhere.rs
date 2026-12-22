@@ -98,6 +98,7 @@ enum Item {
     Object(navigation::Definition),
     Tab(u64),
     SavedConsole(ConnId, std::path::PathBuf),
+    File(std::path::PathBuf),
     Dashboard(u64),
     Connection(ConnId),
     Database(ConnId, String),
@@ -217,6 +218,7 @@ fn actions() -> Vec<(MenuCommand, &'static str, &'static str)> {
         (M::NewConnection, tr("New data source…"), ""),
         (M::NewConsole, tr("New console"), "⇧⌘N"),
         (M::NewDashboard, tr("New Dashboard…"), ""),
+        (M::OpenFolder, tr("Open Folder…"), ""),
         (M::NewWorkspace, tr("New Workspace…"), ""),
         (M::ManageWorkspaces, tr("Manage Workspaces…"), ""),
         (M::OpenSql, tr("Open SQL script…"), ""),
@@ -266,6 +268,7 @@ impl DataCraftApp {
     }
 
     pub(super) fn open_search(&mut self, ctx: &egui::Context) {
+        self.files.panel.look_for_files(ctx, &self.folders());
         self.search = Some(Search {
             focus_before: ctx.memory(|m| m.focused()),
             ..Default::default()
@@ -456,6 +459,21 @@ impl DataCraftApp {
                 });
             }
         }
+        let folders = self.folders();
+        for path in &self.files.panel.index {
+            if self.console_of_file(path).is_some() {
+                continue;
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            f.add(1, None, &name, &[], || {
+                // From the project's folder on.
+                let from = folders.iter().find(|d| path.starts_with(d));
+                let from = from.and_then(|d| d.parent());
+                let place = from.and_then(|d| path.strip_prefix(d).ok()).unwrap_or(path);
+                let place = place.parent().unwrap_or(place).display().to_string();
+                (Item::File(path.clone()), Ico::Console, place, String::new())
+            });
+        }
         for (id, name) in self.dashboards.list() {
             f.add(3, None, &name, &[], || {
                 let item = Item::Dashboard(id);
@@ -499,6 +517,7 @@ impl DataCraftApp {
             }
             Item::Object(object) => self.open_definition(ctx, object, true),
             Item::Tab(id) => self.show_tab(ctx, id),
+            Item::File(path) => self.open_file(&path),
             Item::SavedConsole(conn, path) => self.open_saved_console(conn, path),
             Item::Dashboard(id) => self.open_dashboard(id),
             Item::Connection(id) => {
@@ -534,7 +553,8 @@ impl DataCraftApp {
         let Some(mut search) = self.search.take() else {
             return;
         };
-        let loaded = self.loaded_objects();
+        self.files.panel.poll_index();
+        let loaded = self.loaded_objects() + self.files.panel.index.len();
         let input = (search.query.clone(), search.category, loaded);
         if search.looked_up.as_ref() != Some(&input) {
             (search.hits, search.more) = self.look_up(&search.query, search.category);

@@ -928,6 +928,7 @@ mod tests {
         );
         let editor = app.consoles[first].routine.as_ref().unwrap();
         let persisted = crate::app::PersistedConsole {
+            conflict: false,
             pinned: false,
             ddl: None,
             editor_navigation: Default::default(),
