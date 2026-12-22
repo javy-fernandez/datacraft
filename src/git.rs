@@ -20,6 +20,8 @@ pub enum Change {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Repo {
     pub root: PathBuf,
+    /// The workspace's folders in it, from the root.
+    within: Vec<PathBuf>,
     /// The branch, or the start of the commit when it is not on one.
     pub head: String,
     pub on_branch: bool,
@@ -28,6 +30,8 @@ pub struct Repo {
     pub behind: u32,
     /// The changed files of the workspace's folders.
     pub changes: BTreeMap<PathBuf, Change>,
+    /// Where a renamed file was before.
+    renamed: BTreeMap<PathBuf, PathBuf>,
     /// Those with a changed file somewhere in them.
     folders: HashSet<PathBuf>,
     /// Why Git could not say.
@@ -85,8 +89,15 @@ impl Repo {
                 }
                 "1" => (path(7), of_letters(rest)),
                 "2" => {
-                    lines.next(); // Where it was before.
-                    (path(8), of_letters(rest))
+                    let before = lines.next();
+                    let path = path(8);
+                    if let (Some(path), Some(before)) = (path, before)
+                        && rest.starts_with('R')
+                    {
+                        let before = repo.root.join(before);
+                        repo.renamed.insert(repo.root.join(path), before);
+                    }
+                    (path, of_letters(rest))
                 }
                 "u" => (path(9), Change::Conflict),
                 "?" => (Some(rest), Change::Untracked),
@@ -157,33 +168,144 @@ pub fn read(folders: &[PathBuf]) -> Option<Vec<Repo>> {
             None => roots.push((root, vec![within.to_owned()])),
         }
     }
-    let repos = roots.into_iter().map(|(root, within)| {
-        let mut command = git(root);
-        command.args(["status", "--porcelain=v2", "--branch", "-z", "--"]);
-        for folder in within {
-            // Not a pattern, whatever its name has.
-            let mut path = std::ffi::OsString::from(":(top,literal)");
-            path.push(folder);
-            command.arg(path);
-        }
-        let output = match command.output() {
-            Ok(output) => output,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                return Some(Repo {
-                    root: root.to_owned(),
-                    error: Some(e.to_string()),
-                    ..Default::default()
-                });
+    let repos = roots.into_iter();
+    repos.map(|(root, w)| status(root, w, false)).collect()
+}
+
+/// `each`: the files of a folder that is not in Git, one by one.
+fn status(root: &Path, within: Vec<PathBuf>, each: bool) -> Option<Repo> {
+    let mut command = git(root);
+    command.args(["status", "--porcelain=v2", "--branch", "-z"]);
+    if each {
+        command.arg("--untracked-files=all");
+    }
+    command.arg("--");
+    for folder in &within {
+        // Not a pattern, whatever its name has.
+        let mut path = std::ffi::OsString::from(":(top,literal)");
+        path.push(folder);
+        command.arg(path);
+    }
+    let mut repo = match command.output() {
+        Ok(output) => {
+            let mut repo = Repo::parse(root.to_owned(), &output.stdout);
+            if !output.status.success() {
+                repo.error = Some(said(&output));
             }
-        };
-        let mut repo = Repo::parse(root.to_owned(), &output.stdout);
-        if !output.status.success() {
-            repo.error = Some(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+            repo
         }
-        Some(repo)
-    });
-    repos.collect()
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => Repo {
+            root: root.to_owned(),
+            error: Some(e.to_string()),
+            ..Default::default()
+        },
+    };
+    repo.within = within;
+    Some(repo)
+}
+
+/// Why it did not work: a hook may say it on either.
+fn said(output: &std::process::Output) -> String {
+    let text = |bytes| String::from_utf8_lossy(bytes).trim().to_owned();
+    let texts = [text(&output.stderr), text(&output.stdout)];
+    let texts: Vec<_> = texts.into_iter().filter(|t| !t.is_empty()).collect();
+    if texts.is_empty() {
+        return output.status.to_string();
+    }
+    texts.join("\n")
+}
+
+impl Repo {
+    /// Asks again, with every file that is not in Git.
+    pub fn every_file(&self) -> Option<Self> {
+        status(&self.root, self.within.clone(), true)
+    }
+
+    /// The file as it is in the last commit; empty when it is not there.
+    pub fn committed(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let before = self.renamed.get(path).map_or(path, |p| p);
+        if self.changes.get(path) == Some(&Change::Untracked) {
+            return Ok(Vec::new());
+        }
+        let mut command = git(&self.root);
+        command.args(["ls-tree", "-z", "--object-only", "HEAD", "--"]);
+        let output = command.arg(self.name(before)).output();
+        let output = output.map_err(|e| e.to_string())?;
+        let id = String::from_utf8_lossy(&output.stdout);
+        let id = id.trim_matches('\0');
+        if id.is_empty() {
+            return Ok(Vec::new()); // New, or nothing was committed yet.
+        }
+        let mut command = git(&self.root);
+        let output = command.args(["cat-file", "blob", id]).output();
+        let output = output.map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(said(&output));
+        }
+        Ok(output.stdout)
+    }
+
+    /// As Git writes it, from the root.
+    fn name(&self, path: &Path) -> String {
+        let path = path.strip_prefix(&self.root).unwrap_or(path);
+        let name = path.to_string_lossy();
+        if cfg!(windows) {
+            name.replace('\\', "/")
+        } else {
+            name.into_owned()
+        }
+    }
+
+    /// Commits these files as they are on the disk, and nothing else, even if it is staged.
+    /// Gives the start of the commit.
+    pub fn commit(&self, paths: &[PathBuf], message: &str) -> Result<String, String> {
+        let new: Vec<_> = (paths.iter())
+            .filter(|p| self.changes.get(*p) == Some(&Change::Untracked))
+            .map(|p| self.name(p))
+            .collect();
+        let mut names: Vec<_> = paths.iter().map(|p| self.name(p)).collect();
+        // Of a renamed file, that it is no longer where it was.
+        let before = paths.iter().filter_map(|p| self.renamed.get(p));
+        names.extend(before.map(|p| self.name(p)));
+        if !new.is_empty() {
+            self.with_names(&["add", "--intent-to-add"], &new)?;
+        }
+        let message = format!("--message={message}");
+        // `--only` is what leaves the rest of what is staged as it is.
+        let done = self.with_names(&["commit", "--quiet", "--only", &message], &names);
+        if let Err(e) = done {
+            if !new.is_empty() {
+                // Not in Git, as before. The files stay.
+                let _ = self.with_names(&["rm", "--cached", "--quiet", "--force"], &new);
+            }
+            return Err(e);
+        }
+        let output = git(&self.root)
+            .args(["rev-parse", "--short", "HEAD"])
+            .output();
+        let output = output.map_err(|e| e.to_string())?;
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    /// Runs `git` on files, given apart: there may be more than a command line can have.
+    fn with_names(&self, args: &[&str], names: &[String]) -> Result<(), String> {
+        use std::io::Write as _;
+        let mut command = git(&self.root);
+        command.arg("--literal-pathspecs").args(args);
+        command.args(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        command.stdin(Stdio::piped());
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
+        let input = child.stdin.take();
+        // It reads all the names before it says anything.
+        let written = input.map_or(Ok(()), |mut i| i.write_all(names.join("\0").as_bytes()));
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(said(&output));
+        }
+        written.map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -261,6 +383,65 @@ pub mod tests {
 
         std::fs::write(dir.join(".git/HEAD"), "broken").unwrap();
         assert!(read(std::slice::from_ref(&dir))[0].error.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_files_asked_for_are_committed() {
+        let dir = std::env::temp_dir().join(format!("datacraft-git-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("new")).unwrap();
+        run(&dir, &["init", "-q", "-b", "main"]);
+        run(&dir, &["config", "user.name", "Test"]);
+        run(&dir, &["config", "user.email", "test@example.com"]);
+        run(&dir, &["config", "commit.gpgsign", "false"]);
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let at = |name: &str| dir.join(name);
+        let every = || {
+            let repo = read(std::slice::from_ref(&dir)).unwrap().remove(0);
+            repo.every_file().unwrap()
+        };
+        write("a.sql", "1");
+        write("*.sql", "1");
+        // The first commit, of one of the two.
+        assert_eq!(every().committed(&at("a.sql")), Ok(Vec::new()));
+        every().commit(&[at("*.sql")], "# first").unwrap();
+        assert_eq!(every().change(&at("*.sql")), None);
+        assert_eq!(every().change(&at("a.sql")), Some(Change::Untracked));
+        every().commit(&[at("a.sql")], "second").unwrap();
+
+        write("a.sql", "2");
+        write("staged.sql", "s");
+        run(&dir, &["add", "staged.sql"]);
+        run(&dir, &["mv", "*.sql", "ț.sql"]);
+        write("new/one.sql", "1");
+        write("new/two.sql", "2");
+        let repo = every();
+        assert_eq!(repo.changes.len(), 5);
+        assert_eq!(repo.committed(&at("a.sql")), Ok(b"1".to_vec()));
+        assert_eq!(repo.committed(&at("ț.sql")), Ok(b"1".to_vec()));
+        assert_eq!(repo.committed(&at("staged.sql")), Ok(Vec::new()));
+        // One that cannot be done changes nothing.
+        let one = [at("new/one.sql")];
+        assert!(repo.commit(&one, "").is_err());
+        assert_eq!(every().changes, repo.changes);
+
+        let id = repo
+            .commit(&[at("new/one.sql"), at("ț.sql")], "third\n\nmore")
+            .unwrap();
+        assert!(!id.is_empty());
+        let left = every().changes;
+        let expected = [
+            (at("a.sql"), Change::Modified),
+            (at("new/two.sql"), Change::Untracked),
+            (at("staged.sql"), Change::Added),
+        ];
+        assert_eq!(left, BTreeMap::from(expected));
+
+        std::fs::remove_file(at("ț.sql")).unwrap();
+        let repo = every();
+        assert_eq!(repo.change(&at("ț.sql")), Some(Change::Deleted));
+        repo.commit(&[at("ț.sql")], "gone").unwrap();
+        assert_eq!(every().changes, left);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

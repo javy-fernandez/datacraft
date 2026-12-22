@@ -8,6 +8,7 @@ pub mod copy_dialog;
 pub mod create_dialog;
 pub mod custom_theme;
 pub mod dashboard;
+pub mod diff;
 pub mod drop_dialog;
 pub mod editing;
 pub mod explorer;

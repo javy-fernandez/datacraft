@@ -2172,6 +2172,16 @@
     "Git: a commit, not a branch": "Git: ブランチではなくコミット",
     "Changed files": "変更されたファイル",
     "Commits to push: {count}": "プッシュ待ちのコミット: {count}",
-    "Commits to pull: {count}": "プル待ちのコミット: {count}"
+    "Commits to pull: {count}": "プル待ちのコミット: {count}",
+    "Commit…": "コミット…",
+    "Commit to {branch}": "{branch} にコミット",
+    "Commit message": "コミットメッセージ",
+    "Committed: {commit}": "コミットしました: {commit}",
+    "Show changes…": "変更を表示…",
+    "The text is the same": "テキストは同じです",
+    "{count} unchanged lines": "変更のない行: {count}",
+    "Not a text file, or too big to compare": "テキストファイルではないか、比較するには大きすぎます",
+    "Git was not found": "Git が見つかりません",
+    "The workspace has no folder in a Git repository": "ワークスペースに Git リポジトリ内のフォルダーがありません"
   }
 }

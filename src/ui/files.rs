@@ -35,6 +35,8 @@ pub enum FilesAction {
     NewFolder(PathBuf),
     Rename(PathBuf),
     Delete(PathBuf),
+    /// Show what changed since the last commit.
+    Changes(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -380,13 +382,13 @@ impl Files {
         let repo = (self.repos.iter()).find(|r| entry.path.starts_with(&r.root));
         let change = repo.and_then(|r| r.change(&entry.path));
         // An open folder shows which of its files changed.
-        let change = change.filter(|c| !open || *c != Change::Modified);
+        let color = change.filter(|c| !open || *c != Change::Modified);
         let name = painter.text(
             pos2(mark.right() + 6.0, y),
             egui::Align2::LEFT_CENTER,
             &entry.name,
             font,
-            change.map_or(p.text, |c| p.change(c)),
+            color.map_or(p.text, |c| p.change(c)),
         );
         let missing = matches!(self.read.get(&entry.path), Some(None));
         if root || missing {
@@ -430,13 +432,13 @@ impl Files {
         }
         resp.context_menu(|ui| {
             theme::menu(ui);
-            row_menu(ui, entry, root, actions);
+            row_menu(ui, entry, root, change.is_some(), actions);
         });
         resp.on_hover_text(entry.path.display().to_string());
     }
 }
 
-fn row_menu(ui: &mut Ui, entry: &Entry, root: bool, actions: &mut Vec<FilesAction>) {
+fn row_menu(ui: &mut Ui, entry: &Entry, root: bool, changed: bool, actions: &mut Vec<FilesAction>) {
     let path = &entry.path;
     let mut item = |ui: &mut Ui, label: &str, action: fn(PathBuf) -> FilesAction, at: &Path| {
         if ui.button(label).clicked() {
@@ -464,6 +466,9 @@ fn row_menu(ui: &mut Ui, entry: &Entry, root: bool, actions: &mut Vec<FilesActio
     item(ui, tr("New SQL file…"), FilesAction::NewFile, folder);
     item(ui, tr("New folder…"), FilesAction::NewFolder, folder);
     ui.separator();
+    if changed {
+        item(ui, tr("Show changes…"), FilesAction::Changes, path);
+    }
     if ui.button(tr("Copy path")).clicked() {
         ui.ctx().copy_text(path.display().to_string());
         ui.close();

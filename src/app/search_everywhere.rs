@@ -221,6 +221,7 @@ fn actions() -> Vec<(MenuCommand, &'static str, &'static str)> {
         (M::OpenFolder, tr("Open Folder…"), ""),
         (M::NewWorkspace, tr("New Workspace…"), ""),
         (M::ManageWorkspaces, tr("Manage Workspaces…"), ""),
+        (M::Commit, tr("Commit…"), ""),
         (M::OpenSql, tr("Open SQL script…"), ""),
         (
             M::ImportDataGripConsoles,

@@ -2172,6 +2172,16 @@
     "Git: a commit, not a branch": "Git: ein Commit, kein Branch",
     "Changed files": "Geänderte Dateien",
     "Commits to push: {count}": "Zu pushende Commits: {count}",
-    "Commits to pull: {count}": "Zu pullende Commits: {count}"
+    "Commits to pull: {count}": "Zu pullende Commits: {count}",
+    "Commit…": "Commit…",
+    "Commit to {branch}": "Commit auf {branch}",
+    "Commit message": "Commit-Nachricht",
+    "Committed: {commit}": "Commit erstellt: {commit}",
+    "Show changes…": "Änderungen anzeigen…",
+    "The text is the same": "Der Text ist gleich",
+    "{count} unchanged lines": "{count} unveränderte Zeilen",
+    "Not a text file, or too big to compare": "Keine Textdatei oder zu groß zum Vergleichen",
+    "Git was not found": "Git wurde nicht gefunden",
+    "The workspace has no folder in a Git repository": "Der Arbeitsbereich hat keinen Ordner in einem Git-Repository"
   }
 }

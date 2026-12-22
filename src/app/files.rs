@@ -131,11 +131,11 @@ impl DataCraftApp {
             })
         });
         for action in actions.inner {
-            self.files_action(action);
+            self.files_action(ui.ctx(), action);
         }
     }
 
-    fn files_action(&mut self, action: FilesAction) {
+    fn files_action(&mut self, ctx: &egui::Context, action: FilesAction) {
         let dialog = |kind, path: PathBuf, name: String| Dialog {
             kind,
             path,
@@ -171,6 +171,7 @@ impl DataCraftApp {
                 }
                 self.write_connections(&[], &[]);
             }
+            FilesAction::Changes(path) => self.commit_at(ctx, Some(path)),
             FilesAction::Open(path) => self.open_file(&path),
             FilesAction::OpenOutside(path) => {
                 let result = crate::worker::open_outside(&path).map_err(|e| e.to_string());

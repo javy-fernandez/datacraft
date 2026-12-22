@@ -34,7 +34,7 @@ where they are, and the same folder can be in several workspaces.
 
 When a folder of the workspace is in a Git repository, the title bar has its branch, with the
 commits to push (↑) and to pull (↓), as of the last fetch. A click lists the changed files, and a
-click on a `.sql` file opens it. With several repositories, it is the one of the file in the tab
+click on one shows what changed in it. With several repositories, it is the one of the file in the tab
 in use.
 
 In **Files**, the names have the colors of JetBrains' IDEs: blue for modified, green for added,
@@ -42,7 +42,19 @@ orange for those not in Git, red for a merge conflict. A closed folder is blue i
 changed.
 
 DataCraft asks the `git` installed on the computer, every few seconds while its window is in use.
-It only reads: nothing is fetched, committed or changed. Without `git`, none of this is shown.
+Nothing is fetched. Without `git`, none of this is shown.
+
+**Commit…**, in the list of the branch, in the **File** menu and in *Search everywhere*, opens the
+window with the changed files. What a file was is on the left and what it is now on the right; the
+line ends are not compared. **Show changes…**, in the menu of a file in **Files**, opens it at that
+file.
+
+- Only the checked files are committed, whole and as they are on the disk, even if others are
+  staged. Those not in Git start unchecked.
+- `Ctrl+Enter` commits. The hooks, the signature and the name are those of your `git`, and if it
+  refuses, its message is shown and nothing is committed.
+- With the window closed before the commit, the message is kept until DataCraft closes.
+- Files with a merge conflict are left out; the conflict has to be solved elsewhere.
 
 ## Opening a folder
 

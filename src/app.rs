@@ -67,6 +67,7 @@ use std::time::Instant;
 pub use windows::OpenElsewhere;
 use workspaces::{Settings, WorkspaceState};
 
+mod commit;
 mod dashboards;
 mod ddl_tab;
 mod files;
@@ -513,6 +514,7 @@ pub struct DataCraftApp {
     demo_window: Option<egui::Vec2>,
     /// Language chosen by the user (`None` = follow the system).
     lang: Option<Lang>,
+    commit: commit::State,
     git: git::State,
     main_menu: MainMenu,
     projects_folder: Option<String>,
@@ -806,6 +808,7 @@ impl DataCraftApp {
             demo_explorer_w: None,
             demo_window: None,
             lang: settings.lang,
+            commit: Default::default(),
             git: Default::default(),
             main_menu: settings.main_menu,
             projects_folder: settings.projects_folder,
@@ -4706,6 +4709,7 @@ impl DataCraftApp {
             || self.user_dialog.is_some()
             || self.show_about
             || self.show_settings
+            || self.commit.is_open()
             || self.preview.as_ref().is_some_and(|p| p.visible)
             || self.confirm_discard.is_some()
             || self.safety.confirm.is_some()
@@ -4795,6 +4799,7 @@ impl DataCraftApp {
             M::OpenFolder if !modal && self.workspaces.kept() => self.pick_workspace_folder(),
             M::NewWorkspace if !modal && self.workspaces.kept() => self.new_workspace(),
             M::ManageWorkspaces if !modal && self.workspaces.kept() => self.manage_workspaces(),
+            M::Commit if !modal => self.commit_at(ctx, None),
             M::NewConsole if !modal => self.new_console_here(),
             M::OpenSql if !modal => self.open_sql_file(),
             M::NewDashboard if !modal => self.dashboards.new_dashboard(),
@@ -6865,6 +6870,7 @@ impl DataCraftApp {
             }
         }
         self.settings_window(ctx, frame);
+        self.commit_window(ctx, frame);
         self.show_workspace_window(ctx, frame);
         self.open_in_dialog(ctx, frame);
         self.files_dialogs(ctx, frame);
@@ -7676,6 +7682,7 @@ impl eframe::App for DataCraftApp {
         self.check_open_files(ctx);
         self.run_hidden(ctx);
         self.share();
+        self.poll_commit();
         self.poll_git(ctx);
         self.handle_responses();
         self.autosave_consoles(Some(ctx), false);
@@ -7933,6 +7940,7 @@ mod tests {
             demo_explorer_w: None,
             demo_window: None,
             lang: None,
+            commit: Default::default(),
             git: Default::default(),
             main_menu: Default::default(),
             projects_folder: None,

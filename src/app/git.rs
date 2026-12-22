@@ -1,7 +1,7 @@
 //! Git in the window: the branch in the title bar and the colors of the changed files.
 
 use super::*;
-use crate::git::{self, Change, Repo};
+use crate::git::{self, Repo};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -21,7 +21,29 @@ pub(super) struct State {
     wait: Duration,
 }
 
+impl State {
+    /// Something was changed in Git: what is shown is old.
+    pub fn ask_again(&mut self) {
+        self.asked_at = None;
+        // An answer on its way may be older than the change.
+        self.reading = None;
+    }
+}
+
 impl DataCraftApp {
+    /// Opens the "Commit" window for a file, or for the repository of the tab shown.
+    pub(super) fn commit_at(&mut self, ctx: &egui::Context, path: Option<PathBuf>) {
+        let repos = &self.files.panel.repos;
+        let repo = match &path {
+            Some(path) => repos.iter().find(|r| path.starts_with(&r.root)),
+            None => self.shown_repo(),
+        };
+        match repo.cloned() {
+            Some(repo) => self.open_commit(ctx, repo, path),
+            None => self.info(tr("The workspace has no folder in a Git repository")),
+        }
+    }
+
     /// Asks Git about the workspace's folders, in the background.
     pub(super) fn poll_git(&mut self, ctx: &egui::Context) {
         if !self.workspaces.kept() {
@@ -127,6 +149,13 @@ impl DataCraftApp {
                 ui.label(RichText::new(error).color(p.error));
                 return;
             }
+            let changed = !repo.changes.is_empty();
+            let label = tr("Commit…");
+            if ui.add_enabled(changed, egui::Button::new(label)).clicked() {
+                open = Some(None);
+                ui.close();
+            }
+            ui.separator();
             let title = if repo.changes.is_empty() {
                 tr("No changes").to_owned()
             } else {
@@ -141,29 +170,17 @@ impl DataCraftApp {
                         let text = RichText::new(shown.display().to_string());
                         let text = text.color(p.change(*change));
                         let button = egui::Button::new(text).truncate();
-                        let opens = crate::ui::files::is_sql(path) && *change != Change::Deleted;
-                        // Of a disabled button the color would be lost.
-                        let button = if opens {
-                            button
-                        } else {
-                            button.sense(Sense::hover()).frame(false)
-                        };
-                        let resp = ui.add(button).on_hover_text(match change {
-                            Change::Modified => tr("Modified"),
-                            Change::Added => tr("Added"),
-                            Change::Deleted => tr("Deleted"),
-                            Change::Conflict => tr("Merge conflict"),
-                            Change::Untracked => tr("Not in Git"),
-                        });
-                        if opens && resp.clicked() {
-                            open = Some(path.clone());
+                        let resp = ui.add(button).on_hover_text(commit::about(*change));
+                        if resp.clicked() {
+                            open = Some(Some(path.clone()));
                             ui.close();
                         }
                     }
                 });
         });
         if let Some(path) = open {
-            self.open_file(&path);
+            let repo = repo.clone();
+            self.open_commit(ui.ctx(), repo, path);
         }
     }
 }
@@ -202,7 +219,8 @@ mod tests {
         // The first is in Files.
         h.get_all_by_label("prices.sql").last().unwrap().click();
         h.run_steps(3);
-        assert_eq!(h.state().consoles[0].text, "SELECT 1");
+        assert!(h.state().commit.is_open());
+        h.state_mut().commit = Default::default();
 
         // Without folders there is nothing to say.
         let app = h.state_mut();

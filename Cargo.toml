@@ -54,6 +54,8 @@ sha2 = "0.10"
 png = "0.18"
 # Files deleted in the "Files" panel go to the system's trash.
 trash = "5"
+# The lines that differ, in the "Commit" window.
+similar = "3"
 tar = { version = "0.4", default-features = false }
 muda = { version = "0.21.2", default-features = false }
 sys-locale = "0.3.2"
