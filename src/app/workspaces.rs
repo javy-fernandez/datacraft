@@ -41,6 +41,7 @@ pub(super) struct Settings {
     pub zoom: f32,
     /// Interface language (`None` = the system one).
     pub lang: Option<Lang>,
+    pub main_menu: MainMenu,
     pub render_mode: crate::ui::performance::RenderMode,
     pub show_frame_stats: bool,
     /// Look for a newer release on GitHub a little after launch.
@@ -94,6 +95,7 @@ impl Default for Settings {
             show_all_files: false,
             zoom: 1.0,
             lang: None,
+            main_menu: Default::default(),
             render_mode: Default::default(),
             show_frame_stats: false,
             check_updates: true,
@@ -281,6 +283,7 @@ impl DataCraftApp {
             show_all_files: self.files.panel.all,
             zoom: self.zoom,
             lang: self.lang,
+            main_menu: self.main_menu,
             render_mode: self.perf.mode,
             show_frame_stats: self.perf.show_stats,
             check_updates: self.check_updates,

@@ -2151,6 +2151,10 @@
     "It is open in another window: change it there": "Está abierto en otra ventana: cámbielo allí",
     "Close its window to delete it": "Cierre su ventana para eliminarlo",
     "Middle click: in a new tab. Shift+click: in a new window": "Clic central: en una pestaña nueva. Mayús+clic: en una ventana nueva",
-    "Middle click: in a new tab": "Clic central: en una pestaña nueva"
+    "Middle click: in a new tab": "Clic central: en una pestaña nueva",
+    "Main menu": "Menú principal",
+    "Hamburger button": "Botón de hamburguesa",
+    "Merged with main toolbar": "Unido a la barra principal",
+    "Separate toolbar": "Barra separada"
   }
 }

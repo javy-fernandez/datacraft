@@ -459,6 +459,21 @@ impl DataCraftApp {
         option(ui, query, &language, |ui| {
             picker(ui, i18n::lang().native_name(), |ui| self.language_menu(ui));
         });
+        if !cfg!(target_os = "macos") {
+            option(ui, query, tr("Main menu"), |ui| {
+                let choices = MainMenu::choices();
+                let current = choices.iter().find(|(menu, _)| *menu == self.main_menu);
+                picker(ui, current.map_or("", |(_, name)| name), |ui| {
+                    theme::menu(ui);
+                    for (menu, name) in choices {
+                        if ui.radio(self.main_menu == menu, name).clicked() {
+                            self.main_menu = menu;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
         option(ui, query, tr("Zoom"), |ui| {
             picker(ui, &zoom_label(self.zoom), |ui| self.zoom_menu(ui));
         });
@@ -625,6 +640,7 @@ impl DataCraftApp {
         match self.settings.page {
             Page::Appearance => {
                 self.pick_theme(defaults.islands_dark, None);
+                self.main_menu = defaults.main_menu;
                 self.zoom = defaults.zoom;
                 self.fonts.ui = None;
                 self.subpixel_text = SUBPIXEL_TEXT_DEFAULT && self.subpixel_supported;

@@ -317,6 +317,7 @@ impl DataCraftApp {
         self.files.panel.all = settings.show_all_files;
         self.zoom = settings.zoom;
         self.lang = settings.lang;
+        self.main_menu = settings.main_menu;
         self.perf.mode = settings.render_mode;
         self.perf.show_stats = settings.show_frame_stats;
         self.check_updates = settings.check_updates;

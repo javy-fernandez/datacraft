@@ -2151,6 +2151,10 @@
     "It is open in another window: change it there": "別のウィンドウで開かれています。そちらで変更してください",
     "Close its window to delete it": "削除するにはそのウィンドウを閉じてください",
     "Middle click: in a new tab. Shift+click: in a new window": "中クリック: 新しいタブ。Shift+クリック: 新しいウィンドウ",
-    "Middle click: in a new tab": "中クリック: 新しいタブ"
+    "Middle click: in a new tab": "中クリック: 新しいタブ",
+    "Main menu": "メインメニュー",
+    "Hamburger button": "ハンバーガーボタン",
+    "Merged with main toolbar": "メインツールバーに統合",
+    "Separate toolbar": "独立したツールバー"
   }
 }

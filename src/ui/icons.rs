@@ -102,6 +102,8 @@ pub enum Ico {
     MoreVert,
     Pin,
     Close,
+    /// The main menu.
+    Menu,
     /// To a window of its own.
     NewWindow,
 }
@@ -197,6 +199,7 @@ fn source(ico: Ico, small: bool) -> (&'static str, &'static [u8]) {
         Ico::Pin => svg!("pin_16_regular"),
         Ico::Close if small => svg!("dismiss_12_regular"),
         Ico::Close => svg!("dismiss_16_regular"),
+        Ico::Menu => svg!("navigation_16_regular"),
         Ico::NewWindow => svg!("open_16_regular"),
     }
 }
@@ -395,6 +398,7 @@ mod tests {
         Ico::MoreVert,
         Ico::Pin,
         Ico::Close,
+        Ico::Menu,
         Ico::NewWindow,
     ];
 

@@ -2151,6 +2151,10 @@
     "It is open in another window: change it there": "它已在另一个窗口中打开：请在那里更改",
     "Close its window to delete it": "关闭其窗口后才能删除",
     "Middle click: in a new tab. Shift+click: in a new window": "中键单击：在新标签页中打开。Shift+单击：在新窗口中打开",
-    "Middle click: in a new tab": "中键单击：在新标签页中打开"
+    "Middle click: in a new tab": "中键单击：在新标签页中打开",
+    "Main menu": "主菜单",
+    "Hamburger button": "汉堡按钮",
+    "Merged with main toolbar": "合并到主工具栏",
+    "Separate toolbar": "独立工具栏"
   }
 }

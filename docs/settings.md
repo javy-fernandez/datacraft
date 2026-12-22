@@ -6,7 +6,7 @@ apply at once, in every [workspace](workspaces.md), and are kept between session
 
 | Page | Options |
 |---|---|
-| Appearance | [Theme](themes.md), language, zoom, interface font and size, antialiasing, text weight, [rendering](low-power-rendering.md) |
+| Appearance | [Theme](themes.md), language, where the main menu is (under a button, in the title bar or in a row of its own; on macOS it is in the system's menu bar), zoom, interface font and size, antialiasing, text weight, [rendering](low-power-rendering.md) |
 | Editor | Editor font and size, completions while typing, line numbers, wrapping of long lines, information on hover, keywords inserted in lowercase |
 | Data grid | Font size (12.5 pt by default) and row height of tables and results, striped rows, the text for NULL, rows per page, whether tables open with the Information panel, Save on row change |
 | Database Explorer | Row height, opening tables with a single click, the number of objects |

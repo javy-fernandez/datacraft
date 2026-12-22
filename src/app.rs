@@ -512,8 +512,31 @@ pub struct DataCraftApp {
     demo_window: Option<egui::Vec2>,
     /// Language chosen by the user (`None` = follow the system).
     lang: Option<Lang>,
+    main_menu: MainMenu,
     /// Low-power rendering for software adapters and Remote Desktop.
     perf: crate::ui::performance::Performance,
+}
+
+/// Where the main menu is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum MainMenu {
+    /// Under a button, over the left stripe.
+    #[default]
+    Hamburger,
+    /// In the title bar, before the workspace.
+    Merged,
+    /// In a row above it.
+    Separate,
+}
+
+impl MainMenu {
+    fn choices() -> [(Self, &'static str); 3] {
+        [
+            (Self::Hamburger, tr("Hamburger button")),
+            (Self::Merged, tr("Merged with main toolbar")),
+            (Self::Separate, tr("Separate toolbar")),
+        ]
+    }
 }
 
 impl DataCraftApp {
@@ -780,6 +803,7 @@ impl DataCraftApp {
             demo_explorer_w: None,
             demo_window: None,
             lang: settings.lang,
+            main_menu: settings.main_menu,
             perf: crate::ui::performance::Performance::new(
                 None,
                 settings.render_mode,
@@ -4827,11 +4851,15 @@ impl DataCraftApp {
         }
     }
 
-    /// Main application menu (under the "DataCraft ⌄" project widget).
+    /// The main menu under its button.
     fn app_menu(&mut self, ui: &mut Ui) {
         crate::ui::theme::menu(ui);
         ui.set_min_width(220.0);
-        ui.menu_button(tr("File"), |ui| {
+        self.main_menus(ui);
+    }
+
+    fn main_menus(&mut self, ui: &mut Ui) -> [egui::Response; 4] {
+        let file = ui.menu_button(tr("File"), |ui| {
             crate::ui::theme::menu(ui);
             if ui.button(tr("New data source…")).clicked() {
                 self.open_new_connection_dialog();
@@ -4905,8 +4933,8 @@ impl DataCraftApp {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
-        ui.menu_button(tr("View"), |ui| self.view_menu(ui));
-        ui.menu_button(tr("Navigate"), |ui| {
+        let view = ui.menu_button(tr("View"), |ui| self.view_menu(ui));
+        let navigate = ui.menu_button(tr("Navigate"), |ui| {
             crate::ui::theme::menu(ui);
             let item = egui::Button::new(tr("Search everywhere…"))
                 .shortcut_text(crate::shortcuts::format("⇧⇧"));
@@ -4925,7 +4953,7 @@ impl DataCraftApp {
                 }
             }
         });
-        ui.menu_button(tr("Help"), |ui| {
+        let help = ui.menu_button(tr("Help"), |ui| {
             crate::ui::theme::menu(ui);
             if ui.button(tr("Keyboard shortcuts…")).clicked() {
                 self.open_settings(settings::Page::Keymap);
@@ -4940,6 +4968,12 @@ impl DataCraftApp {
                 ui.close();
             }
         });
+        [
+            file.response,
+            view.response,
+            navigate.response,
+            help.response,
+        ]
     }
 
     /// Islands (`None`) or an imported theme; one that is gone falls back to Islands.
@@ -5146,7 +5180,9 @@ impl DataCraftApp {
 
     /// Top bar unified with the title (main toolbar).
     fn title_bar(&mut self, ui: &mut Ui) {
+        use MainMenu::Separate;
         let p = palette(self.dark);
+        let menu = self.shown_menu();
         let rect = ui.max_rect();
         let mut drag_left = rect.left();
         let mut drag_right = rect.right();
@@ -5156,61 +5192,40 @@ impl DataCraftApp {
                 theme::Side::Left => {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     // Reserve traffic-light space only on macOS, independent of IDE zoom.
-                    let zoom = ui.ctx().zoom_factor().max(0.1);
-                    ui.add_space(crate::ui::window_chrome::leading_space(
-                        cfg!(target_os = "macos"),
-                        fullscreen,
-                        zoom,
-                    ));
-
-                    // Project widget uses the same mark as the native window and executable.
-                    let font = theme::title(13.0);
-                    let galley = ui
-                        .painter()
-                        .layout_no_wrap("DataCraft".into(), font, p.text);
-                    // Next to the workspace's name, the mark is enough.
-                    let named = !self.workspaces.kept();
-                    let name_w = if named { 8.0 + galley.size().x } else { 0.0 };
-                    let w = 8.0 + 20.0 + name_w + 4.0 + 14.0 + 8.0;
-                    let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-                    resp.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "DataCraft")
-                    });
-                    if resp.hovered() || resp.is_pointer_button_down_on() {
-                        ui.painter().rect_filled(
-                            r,
-                            6.0,
-                            if resp.is_pointer_button_down_on() {
-                                p.pressed
-                            } else {
-                                p.hover
-                            },
-                        );
+                    let lights = cfg!(target_os = "macos") && !fullscreen;
+                    if lights {
+                        let zoom = ui.ctx().zoom_factor().max(0.1);
+                        ui.add_space(crate::ui::window_chrome::leading_space(true, false, zoom));
                     }
-                    let sq = Rect::from_min_size(
-                        pos2(r.left() + 8.0, r.center().y - 10.0),
-                        vec2(20.0, 20.0),
-                    );
-                    crate::ui::branding::paint(ui, sq);
-                    if named {
-                        ui.painter().galley(
-                            pos2(sq.right() + 8.0, r.center().y - galley.size().y / 2.0),
-                            galley.clone(),
-                            p.text,
-                        );
+                    // What comes first is centered over the icons of the left stripe.
+                    match menu {
+                        MainMenu::Hamburger => {
+                            if !lights {
+                                ui.add_space(5.0);
+                            }
+                            let name = tr("Main menu");
+                            let resp = stripe_button(ui, Ico::Menu, false, name);
+                            resp.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+                            });
+                            egui::Popup::menu(&resp).show(|ui| self.app_menu(ui));
+                            ui.add_space(6.0);
+                        }
+                        MainMenu::Merged => {
+                            self.menu_bar(ui);
+                            ui.add_space(6.0);
+                        }
+                        Separate => ui.add_space(4.0),
                     }
-                    icons::paint(
-                        ui.painter(),
-                        Rect::from_min_size(
-                            pos2(sq.right() + name_w + 4.0, r.center().y - 7.0),
-                            vec2(14.0, 14.0),
-                        ),
-                        Ico::ChevronDown,
-                        p.muted,
-                        &p,
-                        true,
-                    );
-                    egui::Popup::menu(&resp).show(|ui| self.app_menu(ui));
+                    // Without workspaces (demo mode), the name of the app is in their place.
+                    if !self.workspaces.kept() {
+                        let (mark, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                        crate::ui::branding::paint(ui, mark);
+                        ui.add_space(4.0);
+                        let name = RichText::new("DataCraft").font(theme::title(13.0));
+                        ui.label(name.color(p.text));
+                        ui.add_space(4.0);
+                    }
 
                     if self.workspaces.kept() {
                         self.workspace_button(ui);
@@ -5290,11 +5305,8 @@ impl DataCraftApp {
                     drag_left = ui.min_rect().right();
                 }
                 theme::Side::Right => {
-                    if cfg!(target_os = "windows") {
-                        if let Some(command) = crate::ui::window_chrome::controls(ui) {
-                            ui.ctx().send_viewport_cmd(command);
-                        }
-                        ui.add_space(8.0);
+                    if menu != Separate {
+                        window_controls(ui);
                     }
                     ui.add_space(5.0);
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -5332,23 +5344,58 @@ impl DataCraftApp {
                 }
             });
         });
-        if drag_right > drag_left {
-            let drag_rect =
-                Rect::from_min_max(pos2(drag_left, rect.top()), pos2(drag_right, rect.bottom()));
-            let drag = ui.interact(
-                drag_rect,
-                egui::Id::new("title_bar_drag"),
-                Sense::click_and_drag(),
-            );
-            if drag.drag_started_by(egui::PointerButton::Primary) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if drag.double_clicked() {
-                let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-            }
+        drag_area(ui, "title_bar_drag", rect, drag_left, drag_right);
+    }
+
+    /// The main menu as it is shown: macOS has it in its own bar, so here it stays out of the way.
+    fn shown_menu(&self) -> MainMenu {
+        if cfg!(target_os = "macos") {
+            MainMenu::Hamburger
+        } else {
+            self.main_menu
         }
+    }
+
+    /// The mark of the app, over the left stripe, and its menus.
+    fn menu_bar(&mut self, ui: &mut Ui) {
+        ui.add_space(10.0);
+        let (mark, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+        crate::ui::branding::paint(ui, mark);
+        ui.add_space(6.0);
+        ui.scope(|ui| {
+            egui::containers::menu::menu_style(ui.style_mut());
+            ui.spacing_mut().button_padding = vec2(8.0, 4.0);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let menus = self.main_menus(ui);
+            // With one open, the pointer goes from one to the next.
+            let open = |menu: &egui::Response| {
+                egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(menu))
+            };
+            if menus.iter().any(open)
+                && let Some(menu) = menus.iter().find(|m| m.hovered() && !open(m))
+            {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(menu));
+            }
+        });
+    }
+
+    /// The main menu in a row of its own, which is the title bar then.
+    fn menu_row(&mut self, ui: &mut Ui) {
+        let rect = ui.max_rect();
+        let (mut left, mut right) = (rect.left(), rect.right());
+        ui.horizontal_centered(|ui| {
+            theme::split_row(ui, |ui, side| match side {
+                theme::Side::Left => {
+                    self.menu_bar(ui);
+                    left = ui.min_rect().right();
+                }
+                theme::Side::Right => {
+                    window_controls(ui);
+                    right = ui.min_rect().left();
+                }
+            });
+        });
+        drag_area(ui, "menu_row_drag", rect, left, right);
     }
 
     /// Changes the active console's connection (if it is not busy).
@@ -7351,6 +7398,33 @@ fn ddl(driver: Driver, table: &str, columns: &[ColumnInfo]) -> String {
 }
 
 /// Tool window stripe button (37x40 in DataGrip; here 30x30 within a 40 wide stripe).
+/// The part of the title bar with nothing on it moves the window.
+fn drag_area(ui: &Ui, id: &str, rect: Rect, drag_left: f32, drag_right: f32) {
+    if drag_right > drag_left {
+        let drag_rect =
+            Rect::from_min_max(pos2(drag_left, rect.top()), pos2(drag_right, rect.bottom()));
+        let drag = ui.interact(drag_rect, egui::Id::new(id), Sense::click_and_drag());
+        if drag.drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag.double_clicked() {
+            let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+    }
+}
+
+/// Minimize, maximize and close, where the system leaves them to the app.
+fn window_controls(ui: &mut Ui) {
+    if cfg!(target_os = "windows") {
+        if let Some(command) = crate::ui::window_chrome::controls(ui) {
+            ui.ctx().send_viewport_cmd(command);
+        }
+        ui.add_space(8.0);
+    }
+}
+
 fn stripe_button(ui: &mut Ui, ico: Ico, active: bool, tooltip: &str) -> egui::Response {
     let p = theme::pal(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
@@ -7634,6 +7708,14 @@ impl eframe::App for DataCraftApp {
 
         // With zoom < 100% the bar doesn't go below 32 screen pt (macOS traffic lights).
         let title_h = 40.0_f32.max(32.0 / ctx.zoom_factor().max(0.1));
+        if self.shown_menu() == MainMenu::Separate {
+            egui::Panel::top("menu_row")
+                .exact_size(32.0)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(bar)
+                .show(ui, |ui| self.menu_row(ui));
+        }
         egui::Panel::top("title_bar")
             .exact_size(title_h)
             .resizable(false)
@@ -7844,6 +7926,7 @@ mod tests {
             demo_explorer_w: None,
             demo_window: None,
             lang: None,
+            main_menu: Default::default(),
             perf: crate::ui::performance::Performance::new(None, Default::default(), false),
             modify: None,
             table_grants: Default::default(),
@@ -8966,5 +9049,37 @@ mod tests {
             .save(dir.join("font-settings-system.png"))
             .unwrap();
         theme::set_ui_font_size(theme::DEFAULT_UI_FONT_SIZE);
+    }
+
+    #[test]
+    fn the_main_menu_is_where_it_was_chosen() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut h = navigation::tests::harness(tabs_app());
+        h.run_steps(3);
+        let menus = |h: &egui_kittest::Harness<'_, DataCraftApp>| {
+            // A submenu has an arrow after its name.
+            h.query_all_by_label_contains(tr("Help")).count()
+        };
+        let before = menus(&h);
+        let button = h.get_by_label(tr("Main menu"));
+        assert_eq!(button.rect().center().x, 20.0, "over the left stripe");
+        button.click();
+        h.run_steps(3);
+        assert_eq!(menus(&h), before + 1);
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        for menu in [MainMenu::Merged, MainMenu::Separate] {
+            h.state_mut().main_menu = menu;
+            h.run_steps(3);
+            assert!(h.query_by_label(tr("Main menu")).is_none());
+            h.get_by_label(tr("File")).click();
+            h.run_steps(3);
+            assert!(h.query_by_label(tr("New data source…")).is_some());
+            h.get_by_label(tr("View")).hover();
+            h.run_steps(3);
+            assert!(h.query_by_label(tr("New data source…")).is_none());
+            h.key_press(Key::Escape);
+            h.run_steps(3);
+        }
     }
 }
