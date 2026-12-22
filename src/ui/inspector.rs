@@ -106,27 +106,31 @@ pub fn header(ui: &mut Ui, name: &str, kind: &str, connection: &str, database: &
     ui.add_space(18.0);
 }
 
+/// The space between a field's name and its value, and after the field.
+const LABEL_GAP: f32 = 1.0;
+pub const FIELD_GAP: f32 = 10.0;
+
+/// A field and its value; fields without a value are left out.
 pub fn property(ui: &mut Ui, label: &str, value: Option<&str>) {
+    let Some(value) = value else { return };
     let p = pal(ui);
-    ui.label(
-        RichText::new(label)
-            .size(crate::ui::theme::ui_px(12.0))
-            .color(p.muted),
-    );
-    ui.add(
-        egui::Label::new(
-            RichText::new(value.unwrap_or("—"))
-                .size(crate::ui::theme::ui_px(12.5))
-                .color(p.text),
-        )
-        .wrap(),
-    )
-    .on_hover_text(if value.is_none() {
-        tr("Not available")
-    } else {
-        ""
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = LABEL_GAP;
+        ui.label(
+            RichText::new(label)
+                .size(crate::ui::theme::ui_px(12.0))
+                .color(p.muted),
+        );
+        ui.add(
+            egui::Label::new(
+                RichText::new(value)
+                    .size(crate::ui::theme::ui_px(12.5))
+                    .color(p.text),
+            )
+            .wrap(),
+        );
     });
-    ui.add_space(12.0);
+    ui.add_space(FIELD_GAP);
 }
 
 pub fn table_fields(ui: &mut Ui, info: Option<&ObjectInfo>) {

@@ -54,8 +54,9 @@ truncated values and rows without usable identifiers retain their protections.
 The selection count is shown below the grid. Click an unselected cell to start a
 new selection.
 
-Column names select columns. The existing sort icon cycles ascending,
-descending and unsorted order; the separate funnel icon opens the value filter.
+Column names select columns. The sort icon cycles ascending, descending and
+unsorted order; the separate funnel icon opens the value filter. Both show when the
+pointer is over the header, and stay visible on a sorted or filtered column.
 Sorting or filtering commits an open editor into pending changes first.
 
 ## Follow foreign keys

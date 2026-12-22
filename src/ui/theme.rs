@@ -117,7 +117,7 @@ pub const LIGHT: Palette = Palette {
     island_border: hex(0xE9EAEE),
     text: hex(0x000000),
     text_muted: hex(0x5F6269),
-    muted: hex(0x73767C),
+    muted: hex(0x666970),
     disabled: hex(0x9FA2A8),
     icon: hex(0x6C707E),
     hover: hexa(0x00000012),
@@ -138,7 +138,7 @@ pub const LIGHT: Palette = Palette {
     badge_bg: hex(0xEBECF0),
     badge_fg: hex(0x494B57),
     editor_bg: hex(0xFFFFFF),
-    gutter_fg: hex(0xAEB3C2),
+    gutter_fg: hex(0x8A8F9C),
     gutter_fg_caret: hex(0x767A8A),
     caret_row: hex(0xF5F8FE),
     editor_selection: hex(0xA6D2FF),
@@ -168,7 +168,7 @@ pub const DARK: Palette = Palette {
     island_border: hex(0x26282C),
     text: hex(0xD1D3D9),
     text_muted: hex(0x9FA2A8),
-    muted: hex(0x73767C),
+    muted: hex(0x93969D),
     disabled: hex(0x4C4F56),
     icon: hex(0xA4A7AE),
     hover: hexa(0xFFFFFF17),
@@ -189,7 +189,7 @@ pub const DARK: Palette = Palette {
     badge_bg: hex(0x33353B),
     badge_fg: hex(0xB5B7BD),
     editor_bg: hex(0x191A1C),
-    gutter_fg: hex(0x4B5059),
+    gutter_fg: hex(0x6B6F78),
     gutter_fg_caret: hex(0xA1A3AB),
     caret_row: hex(0x26282E),
     editor_selection: hex(0x214283),
@@ -211,6 +211,21 @@ pub const DARK: Palette = Palette {
     row_added: hex(0x233F2D),
     row_deleted: hex(0x45282B),
 };
+
+impl Palette {
+    /// Lines between toolbars and groups of controls.
+    pub fn separator(&self) -> Color32 {
+        if self.dark {
+            hex(0x393B40)
+        } else {
+            hex(0xDDDFE4)
+        }
+    }
+}
+
+/// Height and corner radius of toolbar controls.
+pub const CONTROL_H: f32 = 26.0;
+pub const CONTROL_RADIUS: f32 = 6.0;
 
 pub fn palette(dark: bool) -> Palette {
     if dark { DARK } else { LIGHT }
@@ -645,7 +660,7 @@ pub fn blend(base: Color32, over: Color32) -> Color32 {
 
 /// Toolbar icon button (ActionButton): 26x26, rounded hover.
 pub fn icon_button(ui: &mut Ui, ico: Ico, enabled: bool, tooltip: &str) -> Response {
-    icon_button_sized(ui, ico, enabled, tooltip, 26.0)
+    icon_button_sized(ui, ico, enabled, tooltip, CONTROL_H)
 }
 
 pub fn icon_button_sized(
@@ -783,7 +798,7 @@ fn text_tool_button(
         text_color,
     );
     let (rect, response) =
-        ui.allocate_exact_size(vec2(galley.size().x + 32.0, 24.0), Sense::click());
+        ui.allocate_exact_size(vec2(galley.size().x + 36.0, CONTROL_H), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
@@ -795,7 +810,7 @@ fn text_tool_button(
     if selected {
         ui.painter().rect(
             rect,
-            4.0,
+            CONTROL_RADIUS,
             p.tab_selected_bg,
             Stroke::new(1.0, p.tab_selected_border),
             egui::StrokeKind::Inside,
@@ -803,7 +818,7 @@ fn text_tool_button(
     } else if accented {
         ui.painter().rect(
             rect,
-            4.0,
+            CONTROL_RADIUS,
             blend(
                 p.island_bg,
                 p.accent
@@ -813,7 +828,7 @@ fn text_tool_button(
             egui::StrokeKind::Inside,
         );
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 4.0, p.hover);
+        ui.painter().rect_filled(rect, CONTROL_RADIUS, p.hover);
     }
     let color = if !ui.is_enabled() {
         p.disabled
@@ -824,14 +839,14 @@ fn text_tool_button(
     };
     icons::paint(
         ui.painter(),
-        Rect::from_min_size(rect.left_center() + vec2(6.0, -7.0), Vec2::splat(14.0)),
+        Rect::from_min_size(rect.left_center() + vec2(6.0, -8.0), Vec2::splat(16.0)),
         icon,
         color,
         &p,
         ui.is_enabled(),
     );
     ui.painter().galley(
-        rect.left_center() + vec2(25.0, -galley.size().y / 2.0),
+        rect.left_center() + vec2(28.0, -galley.size().y / 2.0),
         galley,
         p.text,
     );
@@ -840,7 +855,7 @@ fn text_tool_button(
 
 pub fn icon_tab(ui: &mut Ui, icon: Ico, label: &str, selected: bool) -> Response {
     let p = pal(ui);
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(CONTROL_H), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
@@ -852,7 +867,7 @@ pub fn icon_tab(ui: &mut Ui, icon: Ico, label: &str, selected: bool) -> Response
     if selected || response.hovered() {
         ui.painter().rect_filled(
             rect,
-            4.0,
+            CONTROL_RADIUS,
             if selected { p.tab_selected_bg } else { p.hover },
         );
     }
@@ -874,7 +889,7 @@ pub fn toolbar_separator(ui: &mut Ui) {
     ui.painter().vline(
         rect.center().x,
         rect.y_range(),
-        Stroke::new(1.0, if p.dark { hex(0x393B40) } else { hex(0xDDDFE4) }),
+        Stroke::new(1.0, p.separator()),
     );
 }
 
@@ -1112,6 +1127,27 @@ pub fn menu(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let luminance = |c: Color32| {
+            let c = egui::Rgba::from(c);
+            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn secondary_text_is_readable_in_both_themes() {
+        for p in [LIGHT, DARK] {
+            for bg in [p.island_bg, p.main_bg, p.header_bg, p.popup_bg] {
+                assert!(contrast(p.muted, bg) >= 4.5, "dark: {}", p.dark);
+            }
+            for bg in [p.island_bg, p.editor_bg] {
+                assert!(contrast(p.gutter_fg, bg) >= 3.0, "dark: {}", p.dark);
+            }
+        }
+    }
 
     /// A picked font that isn't installed falls back to the bundled ones; an installed one
     /// replaces them, bold and italic included.

@@ -3,12 +3,16 @@
 
 use crate::db::Driver;
 use crate::ui::theme::Palette;
+use egui::emath::GuiRounding as _;
 use egui::{Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
 use std::f32::consts::{PI, TAU};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ico {
     ChevronLeft,
+    /// First and last page.
+    First,
+    Last,
     ChevronRight,
     ChevronDown,
     Database,
@@ -79,11 +83,34 @@ const W: f32 = 1.3;
 /// some object icons use their own palette color.
 pub fn paint(painter: &Painter, rect: Rect, ico: Ico, color: Color32, p: &Palette, enabled: bool) {
     let s = rect.width() / 16.0;
-    let o = rect.min;
+    // At 100 % scale a 1.3 px line straddles pixels and looks soft: there, lines are one pixel
+    // wide and horizontal and vertical ones sit on the pixel grid.
+    let ppp = painter.pixels_per_point();
+    let crisp = ppp < 1.5;
+    let width = if crisp { 1.0 / ppp } else { W };
+    let o = if crisp {
+        rect.min.round_to_pixels(ppp)
+    } else {
+        rect.min
+    };
     let at = |x: f32, y: f32| pos2(o.x + x * s, o.y + y * s);
-    let st = |c: Color32| Stroke::new(W, c);
+    let st = |c: Color32| Stroke::new(width, c);
     let line = |pts: &[(f32, f32)], c: Color32| {
-        let v: Vec<Pos2> = pts.iter().map(|&(x, y)| at(x, y)).collect();
+        let mut v: Vec<Pos2> = pts.iter().map(|&(x, y)| at(x, y)).collect();
+        if crisp {
+            for i in 1..pts.len() {
+                if pts[i - 1].0 == pts[i].0 {
+                    let x = v[i].x.round_to_pixel_center(ppp);
+                    v[i - 1].x = x;
+                    v[i].x = x;
+                }
+                if pts[i - 1].1 == pts[i].1 {
+                    let y = v[i].y.round_to_pixel_center(ppp);
+                    v[i - 1].y = y;
+                    v[i].y = y;
+                }
+            }
+        }
         painter.add(Shape::line(v, st(c)));
     };
     let obj = |c: Color32| if enabled { c } else { color };
@@ -148,6 +175,14 @@ pub fn paint(painter: &Painter, rect: Rect, ico: Ico, color: Color32, p: &Palett
             );
             line(&[(9.0, 8.5), (6.5, 11.0), (9.0, 13.5)], color);
             line(&[(1.5, 11.0), (4.0, 11.0)], color);
+        }
+        Ico::First => {
+            line(&[(4.0, 3.5), (4.0, 12.5)], color);
+            line(&[(12.0, 3.5), (7.5, 8.0), (12.0, 12.5)], color);
+        }
+        Ico::Last => {
+            line(&[(12.0, 3.5), (12.0, 12.5)], color);
+            line(&[(4.0, 3.5), (8.5, 8.0), (4.0, 12.5)], color);
         }
         Ico::ChevronLeft => line(&[(10.0, 3.5), (5.5, 8.0), (10.0, 12.5)], color),
         Ico::ChevronRight => line(&[(6.0, 3.5), (10.5, 8.0), (6.0, 12.5)], color),
@@ -237,10 +272,10 @@ pub fn paint(painter: &Painter, rect: Rect, ico: Ico, color: Color32, p: &Palett
         }
         Ico::Column => {
             let c = obj(p.column_icon);
-            let r = Rect::from_min_max(at(2.0, 4.5), at(14.0, 11.5));
+            let r = Rect::from_min_max(at(2.0, 4.0), at(14.0, 12.0));
             painter.rect_stroke(r, 1.5 * s, st(c), StrokeKind::Middle);
             painter.rect_filled(
-                Rect::from_min_max(at(2.0, 4.5), at(6.0, 11.5)),
+                Rect::from_min_max(at(2.0, 4.0), at(6.0, 12.0)),
                 1.5 * s,
                 c.gamma_multiply(0.55),
             );
@@ -325,7 +360,7 @@ pub fn paint(painter: &Painter, rect: Rect, ico: Ico, color: Color32, p: &Palett
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "DDL",
-                FontId::proportional(9.5 * s),
+                FontId::proportional(10.0 * s),
                 color,
             );
         }
@@ -392,8 +427,15 @@ pub fn paint(painter: &Painter, rect: Rect, ico: Ico, color: Color32, p: &Palett
             line(&[(9.0, 4.5), (11.5, 7.0)], color);
         }
         Ico::Info => {
-            painter.circle_stroke(at(8.0, 8.0), 6.0 * s, st(color));
-            painter.circle_filled(at(8.0, 4.8), 0.8 * s, color);
+            let mut center = at(8.0, 8.0);
+            if crisp {
+                // Around the stem, which sits on a pixel center.
+                center = center.round_to_pixel_center(ppp);
+                line(&[(8.0, 4.4), (8.0, 5.6)], color);
+            } else {
+                painter.circle_filled(at(8.0, 4.8), 0.8 * s, color);
+            }
+            painter.circle_stroke(center, 6.0 * s, st(color));
             line(&[(8.0, 7.0), (8.0, 11.3)], color);
         }
         Ico::List | Ico::Record => {

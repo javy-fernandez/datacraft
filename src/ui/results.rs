@@ -1858,7 +1858,7 @@ pub fn show_result(
                 })
                 .max()
                 .unwrap_or(0);
-            // Header: icon (24) + bold name + funnel and sort (44).
+            // Header: key (24) + bold name + funnel and sort (44).
             let header_w = header as f32 * (char_w + 0.6) + 72.0;
             let content_w = content.min(40) as f32 * char_w + 22.0;
             header_w.max(content_w).clamp(60.0, 380.0)
@@ -1943,62 +1943,68 @@ pub fn show_result(
                             );
                             let painter = ui.painter_at(r);
                             let cy = r.center().y;
-                            let ico = if pk_of(i, name) {
-                                Ico::Key
-                            } else {
-                                Ico::Column
-                            };
-                            icons::paint(
-                                &painter,
-                                Rect::from_min_size(
-                                    pos2(r.left() + 6.0, cy - 7.0),
-                                    egui::Vec2::splat(14.0),
-                                ),
-                                ico,
-                                p.icon,
-                                &p,
-                                true,
-                            );
-                            let text_right = r.right() - 40.0;
+                            let mut text_left = r.left() + 7.0;
+                            if pk_of(i, name) {
+                                icons::paint(
+                                    &painter,
+                                    Rect::from_min_size(
+                                        pos2(r.left() + 6.0, cy - 7.0),
+                                        egui::Vec2::splat(14.0),
+                                    ),
+                                    Ico::Key,
+                                    p.icon,
+                                    &p,
+                                    true,
+                                );
+                                text_left += 17.0;
+                            }
+                            // Filter and sort show under the pointer or while in use.
+                            let hovered = ui.rect_contains_pointer(r);
+                            let filtered = filters_active.contains(&i);
+                            let sorted = matches!(sort, Some((c, _)) if c == i);
+                            let text_right = r.right()
+                                - if hovered || filtered {
+                                    40.0
+                                } else if sorted {
+                                    24.0
+                                } else {
+                                    6.0
+                                };
                             let galley = painter.layout_no_wrap(
                                 name.clone(),
                                 theme::mono_bold(12.5),
                                 p.text,
                             );
-                            let tp = pos2(r.left() + 24.0, cy - galley.size().y / 2.0);
+                            let tp = pos2(text_left, cy - galley.size().y / 2.0);
                             painter
                                 .with_clip_rect(Rect::from_min_max(
                                     r.min,
-                                    pos2(text_right.max(r.left() + 24.0), r.max.y),
+                                    pos2(text_right.max(text_left), r.max.y),
                                 ))
                                 .galley(tp, galley, p.text);
                             let funnel = Rect::from_min_size(
-                                pos2(r.right() - 36.0, cy - 6.5),
-                                egui::Vec2::splat(13.0),
+                                pos2(r.right() - 38.0, cy - 7.0),
+                                egui::Vec2::splat(14.0),
                             );
                             funnel_hit = funnel.expand(4.0);
-                            let funnel_color = if filters_active.contains(&i) {
-                                p.accent
-                            } else {
-                                p.disabled
-                            };
-                            icons::paint(&painter, funnel, Ico::Filter, funnel_color, &p, true);
+                            if hovered || filtered {
+                                let color = if filtered { p.accent } else { p.icon };
+                                icons::paint(&painter, funnel, Ico::Filter, color, &p, true);
+                            }
                             let sort_ico = match sort {
                                 Some((c, SortDir::Asc)) if c == i => Ico::SortAsc,
                                 Some((c, SortDir::Desc)) if c == i => Ico::SortDesc,
                                 _ => Ico::Sort,
                             };
-                            let sort_color = if matches!(sort, Some((c, _)) if c == i) {
-                                p.accent
-                            } else {
-                                p.disabled
-                            };
                             let sr = Rect::from_min_size(
-                                pos2(r.right() - 20.0, cy - 6.5),
-                                egui::Vec2::splat(13.0),
+                                pos2(r.right() - 20.0, cy - 7.0),
+                                egui::Vec2::splat(14.0),
                             );
                             sort_hit = sr.expand(2.0);
-                            icons::paint(&painter, sr, sort_ico, sort_color, &p, true);
+                            if hovered || sorted {
+                                let color = if sorted { p.accent } else { p.icon };
+                                icons::paint(&painter, sr, sort_ico, color, &p, true);
+                            }
                         });
                         let on_funnel =
                             resp.hover_pos().is_some_and(|pos| funnel_hit.contains(pos));
@@ -4758,6 +4764,12 @@ mod keyboard_tests {
         h.drop_at(pos2(215.0, 20.0));
         h.run_steps(3);
         assert!(h.state().view.sort == Some((1, SortDir::Asc)));
+        assert!(h.state().view.filter_popup.is_none());
+        h.hover_at(pos2(197.0, 20.0));
+        h.drag_at(pos2(197.0, 20.0));
+        h.drop_at(pos2(197.0, 20.0));
+        h.run_steps(3);
+        assert!(h.state().view.filter_popup.is_some());
     }
 
     #[test]

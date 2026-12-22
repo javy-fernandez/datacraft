@@ -5,6 +5,11 @@ use crate::i18n::tr;
 use crate::ui::{icons::Ico, theme};
 use egui::Ui;
 
+/// The text of a toggle: also readable over the selection color.
+fn choice(ui: &Ui, text: &str) -> egui::RichText {
+    egui::RichText::new(text).color(theme::pal(ui).text)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operator {
     Equal,
@@ -214,7 +219,7 @@ impl Connector {
         if has_next {
             let response = ui.add_sized(
                 egui::vec2(48.0, 22.0),
-                egui::Button::new(self.keyword()).selected(*self == Self::Or),
+                egui::Button::new(choice(ui, self.keyword())).selected(*self == Self::Or),
             );
             if response
                 .on_hover_text(tr(
@@ -271,7 +276,7 @@ impl Group {
 
     fn show(&mut self, ui: &mut Ui, columns: &[ColumnInfo], depth: usize) {
         ui.horizontal(|ui| {
-            if theme::add_button(ui, Ico::Plus, tr("Add condition")).clicked() {
+            if theme::tool_button(ui, Ico::Plus, tr("Add condition"), false).clicked() {
                 self.children.push(
                     Node::Condition(Condition::new(
                         columns.first().map(|c| c.name.clone()).unwrap_or_default(),
@@ -281,7 +286,7 @@ impl Group {
             }
             if ui
                 .add_enabled_ui(depth < 8, |ui| {
-                    theme::add_button(ui, Ico::Folder, tr("Add group"))
+                    theme::tool_button(ui, Ico::Folder, tr("Add group"), false)
                 })
                 .inner
                 .clicked()
@@ -302,7 +307,10 @@ impl Group {
                     ui.horizontal(|ui| {
                         ui.strong(")");
                         row.connector.show(ui, index + 1 < len);
-                        if ui.small_button("×").clicked() {
+                        if ui
+                            .add(egui::Button::new("×").small().frame(false))
+                            .clicked()
+                        {
                             remove = Some(index);
                         }
                     });
@@ -348,7 +356,10 @@ impl Group {
                             ui.add(egui::TextEdit::singleline(&mut c.second).desired_width(140.0));
                         }
                         row.connector.show(ui, index + 1 < len);
-                        if ui.small_button("×").clicked() {
+                        if ui
+                            .add(egui::Button::new("×").small().frame(false))
+                            .clicked()
+                        {
                             remove = Some(index);
                         }
                     });
@@ -452,7 +463,7 @@ impl FilterSort {
                         ui.horizontal(|ui| {
                             ui.strong(tr("Filter"));
                             if ui
-                                .selectable_label(!self.text_mode, tr("Builder"))
+                                .selectable_label(!self.text_mode, choice(ui, tr("Builder")))
                                 .clicked()
                             {
                                 if self.text_mode
@@ -467,7 +478,10 @@ impl FilterSort {
                                     self.text_mode = false;
                                 }
                             }
-                            if ui.selectable_label(self.text_mode, tr("Text")).clicked() {
+                            if ui
+                                .selectable_label(self.text_mode, choice(ui, tr("Text")))
+                                .clicked()
+                            {
                                 if !self.text_mode
                                     && let Ok((w, o)) = self.sql(driver, columns)
                                 {
@@ -495,7 +509,8 @@ impl FilterSort {
                         ui.horizontal(|ui| {
                             ui.strong(tr("Sort By"));
                             if !self.text_mode
-                                && theme::add_button(ui, Ico::Plus, tr("Add sort column")).clicked()
+                                && theme::tool_button(ui, Ico::Plus, tr("Add sort column"), false)
+                                    .clicked()
                             {
                                 self.sort.push(SortRule {
                                     enabled: true,
@@ -542,18 +557,27 @@ impl FilterSort {
                                                 );
                                             });
                                         if ui
-                                            .add_enabled(index > 0, egui::Button::new("↑"))
+                                            .add_enabled(
+                                                index > 0,
+                                                egui::Button::new("↑").frame(false),
+                                            )
                                             .clicked()
                                         {
                                             swap = Some((index, index - 1));
                                         }
                                         if ui
-                                            .add_enabled(index + 1 < len, egui::Button::new("↓"))
+                                            .add_enabled(
+                                                index + 1 < len,
+                                                egui::Button::new("↓").frame(false),
+                                            )
                                             .clicked()
                                         {
                                             swap = Some((index, index + 1));
                                         }
-                                        if ui.small_button("×").clicked() {
+                                        if ui
+                                            .add(egui::Button::new("×").small().frame(false))
+                                            .clicked()
+                                        {
                                             remove = Some(index);
                                         }
                                     });
