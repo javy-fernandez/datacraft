@@ -2207,6 +2207,9 @@
     "Rollback": "Revertir",
     "These files go back to the last commit. What changed in them is lost.": "Estos archivos vuelven al último commit. Sus cambios se pierden.",
     "The added files stay on the disk, out of Git.": "Los archivos añadidos se quedan en el disco, fuera de Git.",
-    "The files are as in the last commit": "Los archivos están como en el último commit"
+    "The files are as in the last commit": "Los archivos están como en el último commit",
+    "An Excel sheet holds at most {n} columns": "Una hoja de Excel admite como máximo {n} columnas",
+    "Texts cut to the {limit} characters a cell of Excel holds: {n}": "Textos recortados a los {limit} caracteres que admite una celda de Excel: {n}",
+    "Choose a file ending in .xlsx": "Elija un archivo que termine en .xlsx"
   }
 }

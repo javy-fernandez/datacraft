@@ -103,9 +103,11 @@ impl MaskExportDialog {
                 if theme::primary_button(ui, &trf("Export to {format} file…", &[("format", &self.format.label())])).clicked() {
                     result = Some(MaskExportAction::Save);
                 }
-                if theme::secondary_button(ui, tr("Copy to clipboard")).clicked() {
-                    result = Some(MaskExportAction::Copy);
-                }
+                ui.add_enabled_ui(self.format.is_text(), |ui| {
+                    if theme::secondary_button(ui, tr("Copy to clipboard")).clicked() {
+                        result = Some(MaskExportAction::Copy);
+                    }
+                });
                 if theme::secondary_button(ui, tr("Cancel")).clicked() {
                     result = Some(MaskExportAction::Close);
                 }

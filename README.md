@@ -133,7 +133,7 @@ Click a column, key, index, or foreign key to focus its matching column in an op
 
 ## Move, export and back up data
 
-- **Import and export:** import CSV/TSV into tables; export results as CSV, TSV, JSON, SQL inserts or Markdown.
+- **Import and export:** import CSV/TSV into tables; export results as CSV, TSV, Excel, JSON, SQL inserts or Markdown.
 - **Copy tables:** transfer selected data between connections, databases or schemas, translate column types between engines and optionally include related rows through foreign keys.
 - **Mask values:** apply consistent per-column masking during table copies or exports.
 - **Manage objects:** create and modify tables and views, review generated DDL, and manage MySQL/MariaDB users or PostgreSQL roles and privileges.
@@ -158,7 +158,7 @@ A table's context menu has the same actions in the explorer tree and in **Object
 | --- | --- |
 | **Show DDL** | Reads the table's definition from the catalog and shows it in a read-only tab; **Open in console** makes a copy to edit. A middle click on a table, view, procedure or function does the same without opening the menu. When the catalog can't be read, the script is built from cached columns, and the status message says so. |
 | **Duplicate Table** | Copies the structure, or the structure and data, to a new name in the same schema. An existing table is never overwritten. Tables the engine can't copy faithfully, such as those with triggers, are refused. |
-| **Export Table…** | Writes the complete table as CSV, TSV or JSON on its own connection, ignoring the grid's page and filters. An existing file is replaced only if you allow it, and only after the export succeeds. |
+| **Export Table…** | Writes the complete table as CSV, TSV, Excel or JSON on its own connection, ignoring the grid's page and filters. An existing file is replaced only if you allow it, and only after the export succeeds. |
 | **Dump SQL File** | Writes structure and data, structure only, or data only as SQL, with full binary and long values. |
 | **Print Table…** | Creates an HTML report of the schema, and optionally all the data, and opens it in your browser to print or save as PDF. |
 | **Reverse Tables to Model…** | Draws the selected tables, their direct neighbours and their declared foreign keys. Drag cards to arrange them, then save the model as JSON or export it as SVG. |

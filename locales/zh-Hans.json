@@ -2207,6 +2207,9 @@
     "Rollback": "回滚",
     "These files go back to the last commit. What changed in them is lost.": "这些文件将恢复到上次提交，其中的更改会丢失。",
     "The added files stay on the disk, out of Git.": "已添加的文件保留在磁盘上，但不再纳入 Git。",
-    "The files are as in the last commit": "文件已与上次提交一致"
+    "The files are as in the last commit": "文件已与上次提交一致",
+    "An Excel sheet holds at most {n} columns": "Excel 工作表最多容纳 {n} 列",
+    "Texts cut to the {limit} characters a cell of Excel holds: {n}": "已截断为 Excel 单元格上限 {limit} 个字符的文本：{n}",
+    "Choose a file ending in .xlsx": "请选择以 .xlsx 结尾的文件"
   }
 }

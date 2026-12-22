@@ -438,6 +438,7 @@ pub enum ConsoleAction {
     Ddl,
     Connect(ConnId),
     Error(String),
+    Info(String),
     /// Open the preview of the given result's pending changes.
     Preview(usize),
     /// Save the given result's pending changes directly.
@@ -2172,16 +2173,9 @@ impl Console {
                         theme::icon_button(ui, Ico::MoreVert, has_rows, tr("Copy to clipboard"));
                     egui::Popup::menu(&more).show(|ui| {
                         crate::ui::theme::menu(ui);
-                        if ui
-                            .button(trf("Copy all as {format}", &[("format", &fmt.label())]))
-                            .clicked()
-                        {
-                            if let Some(view) = self.results.last() {
-                                ui.ctx().copy_text(results::format_rows(view, fmt, &target));
-                            }
-                            ui.close();
-                        }
-                        for other in results::ExportFormat::ALL.into_iter().filter(|f| *f != fmt) {
+                        let others = results::ExportFormat::ALL.into_iter();
+                        let first = std::iter::once(fmt).chain(others.filter(|f| *f != fmt));
+                        for other in first.filter(|f| f.is_text()) {
                             if ui
                                 .button(trf("Copy all as {format}", &[("format", &other.label())]))
                                 .clicked()
@@ -2208,12 +2202,17 @@ impl Console {
                     )
                     .clicked()
                         && let Some(view) = self.results.last()
-                        && let Err(e) = results::export_to_file(view, fmt, &target, &base, None)
                     {
-                        actions.push(ConsoleAction::Error(trf(
-                            "Export failed: {error}",
-                            &[("error", &e)],
-                        )));
+                        match results::export_to_file(view, fmt, &target, &base, None) {
+                            Ok(cut) => {
+                                let about = crate::xlsx::about_cut(cut.unwrap_or(0));
+                                actions.extend(about.map(ConsoleAction::Info));
+                            }
+                            Err(e) => actions.push(ConsoleAction::Error(trf(
+                                "Export failed: {error}",
+                                &[("error", &e)],
+                            ))),
+                        }
                     }
                     // "CSV ⌄": choose the extraction format.
                     let selector = theme::flat_button(

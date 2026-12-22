@@ -18,6 +18,7 @@ mod ui;
 mod update;
 mod worker;
 mod workspace;
+mod xlsx;
 
 fn main() -> eframe::Result {
     if std::env::args_os()

@@ -3410,8 +3410,11 @@ impl DataCraftApp {
                 &d.base_name,
                 masks,
             ) {
-                Ok(true) => self.info(tr("Masked export saved")),
-                Ok(false) => self.mask_export = Some(d),
+                Ok(Some(cut)) => {
+                    let saved = || tr("Masked export saved").to_owned();
+                    self.info(crate::xlsx::about_cut(cut).unwrap_or_else(saved));
+                }
+                Ok(None) => self.mask_export = Some(d),
                 Err(e) => self.error(trf("Export failed: {error}", &[("error", &e)])),
             }
         } else {
@@ -6495,6 +6498,7 @@ impl DataCraftApp {
                 }
                 ConsoleAction::Connect(id) => self.connect(id),
                 ConsoleAction::Error(e) => self.error(e),
+                ConsoleAction::Info(text) => self.info(text),
                 ConsoleAction::Preview(view) => self.open_preview(idx, view),
                 ConsoleAction::Submit(view) => self.submit_now(idx, view),
                 ConsoleAction::CloseResults(which) => self.close_results(idx, which),

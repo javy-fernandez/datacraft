@@ -2207,6 +2207,9 @@
     "Rollback": "ロールバック",
     "These files go back to the last commit. What changed in them is lost.": "これらのファイルは直前のコミットに戻ります。変更内容は失われます。",
     "The added files stay on the disk, out of Git.": "追加されたファイルはディスクに残り、Git からは外れます。",
-    "The files are as in the last commit": "ファイルは直前のコミットの状態です"
+    "The files are as in the last commit": "ファイルは直前のコミットの状態です",
+    "An Excel sheet holds at most {n} columns": "Excel のシートに入る列は最大 {n} 列です",
+    "Texts cut to the {limit} characters a cell of Excel holds: {n}": "Excel のセルの上限 {limit} 文字に切り詰めたテキスト: {n}",
+    "Choose a file ending in .xlsx": "末尾が .xlsx のファイルを選んでください"
   }
 }

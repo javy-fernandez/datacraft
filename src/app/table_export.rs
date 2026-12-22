@@ -118,11 +118,16 @@ impl Dialog {
                             }));
                         }
                         kind => {
+                            let before = *kind;
                             egui::ComboBox::from_id_salt("table_export_format").selected_text(format_name(*kind)).show_ui(ui, |ui| {
-                                for format in [ExportKind::Csv, ExportKind::Tsv, ExportKind::Json] {
+                                for format in [ExportKind::Csv, ExportKind::Tsv, ExportKind::Xlsx, ExportKind::Json] {
                                     ui.selectable_value(kind, format, format_name(format));
                                 }
                             });
+                            if let Some(path) = with_extension_of(&self.path, before, *kind) {
+                                self.path = path;
+                                self.overwrite = false;
+                            }
                         }
                     }
                     ui.add_space(10.0);
@@ -195,10 +200,19 @@ impl Dialog {
     }
 }
 
+/// The path for another format, if it had the extension of the one before.
+fn with_extension_of(path: &str, before: ExportKind, now: ExportKind) -> Option<String> {
+    let path = path.trim();
+    let (stem, ending) = path.rsplit_once('.')?;
+    (before != now && ending.eq_ignore_ascii_case(extension(before)))
+        .then(|| format!("{stem}.{}", extension(now)))
+}
+
 fn extension(kind: ExportKind) -> &'static str {
     match kind {
         ExportKind::Csv => "csv",
         ExportKind::Tsv => "tsv",
+        ExportKind::Xlsx => "xlsx",
         ExportKind::Json => "json",
         ExportKind::Sql { .. } => "sql",
         ExportKind::Print { .. } => "html",
@@ -208,6 +222,7 @@ fn format_name(kind: ExportKind) -> &'static str {
     match kind {
         ExportKind::Csv => "CSV",
         ExportKind::Tsv => "TSV",
+        ExportKind::Xlsx => "Excel",
         ExportKind::Json => "JSON",
         ExportKind::Sql { .. } => "SQL",
         ExportKind::Print { .. } => "HTML",
@@ -271,6 +286,15 @@ impl DataCraftApp {
             d.error = Some(tr("Choose an HTML file for the print report").into());
             return;
         }
+        // Excel refuses its own files under another name.
+        if d.kind == ExportKind::Xlsx
+            && !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+        {
+            d.error = Some(tr("Choose a file ending in .xlsx").into());
+            return;
+        }
         d.id = uuid::Uuid::new_v4().as_u128() as u64;
         d.progress = Arc::default();
         d.pending = true;
@@ -318,10 +342,15 @@ impl DataCraftApp {
                 None
             }
             Ok((path, rows)) => {
-                d.success = Some(trf(
+                let mut success = trf(
                     "Exported {n} rows to {path}",
                     &[("n", &rows), ("path", &path.to_string_lossy())],
-                ));
+                );
+                let cut = d.progress.cut.load(Ordering::Relaxed);
+                if let Some(about) = crate::xlsx::about_cut(cut) {
+                    success = format!("{success}\n{about}");
+                }
+                d.success = Some(success);
                 (matches!(d.kind, ExportKind::Print { .. })
                     && !d.progress.cancel.load(Ordering::Relaxed))
                 .then_some(path)
@@ -368,6 +397,22 @@ mod tests {
             std::path::Path::new(&dialog.path).parent(),
             Some(folder.as_path())
         );
+    }
+
+    #[test]
+    fn the_file_follows_the_format() {
+        let to = |path| with_extension_of(path, ExportKind::Csv, ExportKind::Xlsx);
+        assert_eq!(to("/a.b/notes.CSV").as_deref(), Some("/a.b/notes.xlsx"));
+        assert_eq!(to("/a.csv/notes"), None);
+        assert_eq!(to("notes.txt"), None);
+        assert_eq!(to(""), None);
+        let (mut app, table) = app_and_table();
+        app.open_table_export(table, ExportKind::Xlsx);
+        let dialog = app.table_export.dialog.as_mut().unwrap();
+        dialog.path = "notes.csv".into();
+        app.start_table_export();
+        let dialog = app.table_export.dialog.as_ref().unwrap();
+        assert!(!dialog.pending && dialog.error.is_some());
     }
 
     fn app_and_table() -> (DataCraftApp, TableRef) {

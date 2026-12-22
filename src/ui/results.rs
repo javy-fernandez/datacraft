@@ -1304,15 +1304,17 @@ pub enum ExportFormat {
     #[default]
     Csv,
     Tsv,
+    Excel,
     Json,
     SqlInsert,
     Markdown,
 }
 
 impl ExportFormat {
-    pub const ALL: [ExportFormat; 5] = [
+    pub const ALL: [ExportFormat; 6] = [
         ExportFormat::Csv,
         ExportFormat::Tsv,
+        ExportFormat::Excel,
         ExportFormat::Json,
         ExportFormat::SqlInsert,
         ExportFormat::Markdown,
@@ -1322,16 +1324,23 @@ impl ExportFormat {
         match self {
             ExportFormat::Csv => "CSV",
             ExportFormat::Tsv => "TSV",
+            ExportFormat::Excel => "Excel",
             ExportFormat::Json => "JSON",
             ExportFormat::SqlInsert => tr("SQL Inserts"),
             ExportFormat::Markdown => "Markdown",
         }
     }
 
+    /// Whether it can be copied; the others are only files.
+    pub fn is_text(self) -> bool {
+        self != ExportFormat::Excel
+    }
+
     pub fn extension(self) -> &'static str {
         match self {
             ExportFormat::Csv => "csv",
             ExportFormat::Tsv => "tsv",
+            ExportFormat::Excel => "xlsx",
             ExportFormat::Json => "json",
             ExportFormat::SqlInsert => "sql",
             ExportFormat::Markdown => "md",
@@ -1363,6 +1372,50 @@ pub fn format_rows(view: &ResultView, fmt: ExportFormat, insert_target: &str) ->
     format_rows_masked(view, fmt, insert_target, None)
 }
 
+/// The visible rows, with each column's mask applied to the values.
+fn visible_rows(view: &ResultView, masks: Option<ExportMasks>) -> Vec<Vec<Cell>> {
+    let rows = view.order.iter().filter_map(|&r| view.rs.rows.get(r));
+    let mut owned: Vec<Vec<Cell>> = rows.cloned().collect();
+    if let Some(m) = masks {
+        for row in &mut owned {
+            for (cell, mask) in row.iter_mut().zip(m.masks) {
+                *cell = mask.apply(m.key.as_bytes(), cell.take(), None);
+            }
+        }
+    }
+    owned
+}
+
+/// The visible rows as an Excel file. Tells how many texts were cut.
+fn write_excel(
+    view: &ResultView,
+    sheet: &str,
+    masks: Option<ExportMasks>,
+    to: impl std::io::Write + std::io::Seek + Send,
+) -> anyhow::Result<u64> {
+    use crate::db::copy::Mask;
+    use crate::xlsx::{Book, Kind, Value, kind_of};
+    let rows = visible_rows(view, masks);
+    let kinds: Vec<_> = (0..view.rs.columns.len())
+        .map(|i| {
+            let mask = masks.and_then(|m| m.masks.get(i));
+            if mask.is_some_and(|m| *m != Mask::Keep) {
+                return Kind::Text;
+            }
+            kind_of(rows.iter().filter_map(|r| r.get(i)?.as_deref()))
+        })
+        .collect();
+    let mut book = Book::new(sheet, view.rs.columns.clone())?;
+    for row in &rows {
+        let cells = row.iter().zip(&kinds);
+        book.row(cells.map(|(cell, kind)| match cell {
+            Some(text) => Value::of(*kind, text),
+            None => Value::Empty,
+        }))?;
+    }
+    book.save(to)
+}
+
 /// `format_rows` with each column's mask applied to the values (never to the grid).
 pub fn format_rows_masked(
     view: &ResultView,
@@ -1371,22 +1424,12 @@ pub fn format_rows_masked(
     masks: Option<ExportMasks>,
 ) -> String {
     let cols = &view.rs.columns;
-    let mut owned: Vec<Vec<Cell>> = view
-        .order
-        .iter()
-        .filter_map(|&r| view.rs.rows.get(r).cloned())
-        .collect();
-    if let Some(m) = masks {
-        for row in &mut owned {
-            for (cell, mask) in row.iter_mut().zip(m.masks) {
-                *cell = mask.apply(m.key.as_bytes(), cell.take(), None);
-            }
-        }
-    }
+    let owned = visible_rows(view, masks);
     let rows: Vec<&Vec<Cell>> = owned.iter().collect();
     match fmt {
         ExportFormat::Csv => csv_text(cols, &rows),
-        ExportFormat::Tsv => {
+        // Excel pastes that.
+        ExportFormat::Tsv | ExportFormat::Excel => {
             let clean = |v: &str| v.replace(['\t', '\n', '\r'], " ");
             let mut out = cols.iter().map(|c| clean(c)).collect::<Vec<_>>().join("\t");
             out.push('\n');
@@ -1468,25 +1511,58 @@ pub fn format_rows_masked(
     }
 }
 
-/// Saves the visible rows to a file chosen by the user. Ok(false) if cancelled.
+/// Writes the visible rows to `path`, which keeps what it has if that fails.
+fn write_file(
+    path: &std::path::Path,
+    view: &ResultView,
+    fmt: ExportFormat,
+    insert_target: &str,
+    base_name: &str,
+    masks: Option<ExportMasks>,
+) -> anyhow::Result<u64> {
+    use anyhow::Context;
+    // Through a link, to the file itself.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let folder = path.parent().context("no folder")?;
+    let mut staged = tempfile::Builder::new();
+    staged.prefix(".datacraft-export-");
+    // Readable by those who could read any other new file.
+    #[cfg(unix)]
+    staged.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut file = staged.tempfile_in(folder)?;
+    let mut cut = 0;
+    if fmt == ExportFormat::Excel {
+        let mut to = std::io::BufWriter::new(&mut file);
+        cut = write_excel(view, base_name, masks, &mut to)?;
+        std::io::Write::flush(&mut to)?;
+    } else {
+        let text = format_rows_masked(view, fmt, insert_target, masks);
+        std::io::Write::write_all(&mut file, text.as_bytes())?;
+    }
+    file.persist(&path)?;
+    Ok(cut)
+}
+
+/// Saves the visible rows to a file chosen by the user, and tells how many texts were cut to
+/// fit in Excel. Ok(None) if cancelled.
 pub fn export_to_file(
     view: &ResultView,
     fmt: ExportFormat,
     insert_target: &str,
     base_name: &str,
     masks: Option<ExportMasks>,
-) -> Result<bool, String> {
+) -> Result<Option<u64>, String> {
     let Some(path) = rfd::FileDialog::new()
         .set_title(trf("Export to {format}", &[("format", &fmt.label())]))
         .add_filter(fmt.label(), &[fmt.extension()])
         .set_file_name(format!("{base_name}.{}", fmt.extension()))
         .save_file()
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    std::fs::write(&path, format_rows_masked(view, fmt, insert_target, masks))
-        .map(|_| true)
-        .map_err(|e| e.to_string())
+    write_file(&path, view, fmt, insert_target, base_name, masks)
+        .map(Some)
+        .map_err(|e| format!("{e:#}"))
 }
 
 pub fn export_csv(view: &ResultView) -> Result<bool, String> {
@@ -4939,6 +5015,61 @@ mod export_tests {
             format_rows_masked(&v, ExportFormat::Tsv, "", None),
             format_rows(&v, ExportFormat::Tsv, "")
         );
+    }
+
+    #[test]
+    fn excel_gets_the_rows_in_sight_with_their_types() {
+        use crate::db::copy::Mask;
+        let cell = |v: &str| (v != "NULL").then(|| v.to_owned());
+        let rows = [
+            ["1", "2024-01-31", "007", "ana@example.org", "NULL"],
+            ["20", "NULL", "12", "dan@example.org", "=1+1"],
+            ["3", "2024-02-01 08:30:00", "5", "NULL", "x"],
+        ];
+        let rs = ResultSet {
+            columns: ["id", "day", "code", "email", "note"]
+                .map(Into::into)
+                .into(),
+            rows: rows.map(|r| r.map(cell).into()).into(),
+            ..Default::default()
+        };
+        let mut v = ResultView::new(rs, 1);
+        v.order = vec![2, 0];
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("result.xlsx");
+        std::fs::write(&path, "old").unwrap();
+        let masks = [Mask::Keep, Mask::Keep, Mask::Keep, Mask::Hash, Mask::Keep];
+        let masks = Some(ExportMasks {
+            masks: &masks,
+            key: "k",
+        });
+        let save =
+            |v: &ResultView, masks| write_file(&path, v, ExportFormat::Excel, "", "orders", masks);
+        assert_eq!(save(&v, None).unwrap(), 0);
+        let sheets = crate::xlsx::tests::read(&std::fs::read(&path).unwrap());
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(sheets[0].0, "orders");
+        assert_eq!(
+            sheets[0].1[0],
+            ["t:id", "t:day", "t:code", "t:email", "t:note"]
+        );
+        assert_eq!(sheets[0].1[1][0], "n:3 0");
+        assert!(sheets[0].1[1][1].ends_with(" yyyy-mm-dd hh:mm:ss"));
+        assert_eq!(sheets[0].1[1][2..], ["t:5", "t:x"]);
+        let ana = "t:ana@example.org";
+        assert_eq!(
+            sheets[0].1[2],
+            ["n:1 0", "n:45322 yyyy-mm-dd", "t:007", ana]
+        );
+        save(&v, masks).unwrap();
+        let masked = crate::xlsx::tests::read(&std::fs::read(&path).unwrap());
+        assert!(masked[0].1[2][3].starts_with("t:") && masked[0].1[2][3] != ana);
+        // What cannot be written leaves the file there, and nothing beside it.
+        let before = std::fs::read(&path).unwrap();
+        v.rs.columns = vec!["c".into(); 16_385];
+        assert!(save(&v, None).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]

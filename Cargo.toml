@@ -74,6 +74,8 @@ hdbconnect_async = { version = "0.33.0", default-features = false, features = ["
 fontdb = "0.23"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 roxmltree = "0.21"
+tempfile = "3"
+rust_xlsxwriter = { version = "0.107", features = ["constant_memory"] }
 resvg = { version = "0.51.0", default-features = false }
 
 # Keep the background scheduler's Keychain reads non-interactive.

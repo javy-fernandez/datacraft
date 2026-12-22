@@ -1,6 +1,7 @@
 //! Complete-table exports on private sessions, independent of the results grid.
 use super::{ColumnInfo, ConnectionConfig, Driver, Engine, Session};
 use crate::i18n::tr;
+use crate::xlsx;
 use anyhow::{Context, bail, ensure};
 use std::{
     fs::{self, OpenOptions},
@@ -19,6 +20,7 @@ mod publication;
 pub enum ExportKind {
     Csv,
     Tsv,
+    Xlsx,
     Json,
     Sql { structure: bool, data: bool },
     Print { data: bool },
@@ -36,6 +38,8 @@ pub struct ExportRequest {
 #[derive(Default)]
 pub struct ExportProgress {
     pub rows: AtomicU64,
+    /// Texts cut to what Excel holds.
+    pub cut: AtomicU64,
     pub cancel: AtomicBool,
 }
 
@@ -644,6 +648,13 @@ fn numeric_type(t: &str) -> bool {
     ) || t.ends_with(" unsigned")
 }
 
+fn date_type(t: &str) -> bool {
+    let t = t.to_ascii_lowercase();
+    ["date", "timestamp", "smalldatetime"]
+        .iter()
+        .any(|name| t.starts_with(name))
+}
+
 pub(super) fn from_text(
     value: Option<&str>,
     column: &ColumnInfo,
@@ -935,7 +946,12 @@ fn write_output(
         .context(tr("Could not create the export file"))?;
     let output = Output { temporary };
     let mut writer = BufWriter::new(file);
+    let mut book = None;
     match request.kind {
+        ExportKind::Xlsx => {
+            let names = columns.iter().map(|c| c.name.clone()).collect();
+            book = Some(crate::xlsx::Book::new(&request.table, names)?);
+        }
         ExportKind::Csv | ExportKind::Tsv => {
             let separator = if request.kind == ExportKind::Csv {
                 ','
@@ -1014,6 +1030,21 @@ fn write_output(
             tr("Export row does not match column metadata")
         );
         match request.kind {
+            ExportKind::Xlsx => {
+                let texts = values.iter().map(display);
+                let texts = texts.collect::<anyhow::Result<Vec<_>>>()?;
+                let cells = values.iter().zip(&texts).zip(columns);
+                let cells = cells.map(|((value, text), column)| match value {
+                    Value::Null => xlsx::Value::Empty,
+                    Value::Bool(b) => xlsx::Value::Bool(*b),
+                    Value::Number(_) => xlsx::Value::Number(text),
+                    Value::Text(_) if date_type(&column.data_type) => xlsx::Value::Date(text),
+                    Value::Text(_) | Value::Binary(_) => xlsx::Value::Text(text),
+                });
+                if let Some(book) = &mut book {
+                    book.row(cells)?;
+                }
+            }
             ExportKind::Csv | ExportKind::Tsv => write_delimited(
                 &mut writer,
                 &values
@@ -1083,6 +1114,10 @@ fn write_output(
     }
     ensure!(finished, tr("The export did not finish"));
     cancelled(progress)?;
+    if let Some(book) = book {
+        let cut = book.save(&mut writer)?;
+        progress.cut.store(cut, Ordering::Relaxed);
+    }
     match request.kind {
         ExportKind::Json => writer.write_all(b"\n]\n")?,
         ExportKind::Sql { .. } => {
@@ -1194,6 +1229,72 @@ mod tests {
         )
         .await;
         assert_eq!(streamed.unwrap(), 123);
+    }
+
+    #[tokio::test]
+    async fn excel_takes_the_types_of_the_columns() {
+        let f = Fixture::new();
+        let conn = rusqlite::Connection::open(&f.cfg.file_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE orders(id INTEGER, code TEXT, day DATE, at DATETIME, raw BLOB, big INTEGER);
+             INSERT INTO orders VALUES(1,'12','2024-01-31','2024-01-31 12:00:00',x'0AFF',9007199254740993),
+             (2,'=1+1','0000-00-00','2024-01-31 12:00:00+02',NULL,5);",
+        )
+        .unwrap();
+        drop(conn);
+        let mut request = f.request(ExportKind::Xlsx);
+        request.table = "orders".into();
+        let path = request.path.clone();
+        let progress = Arc::new(ExportProgress::default());
+        let rows = export(f.cfg.clone(), "", request, progress.clone()).await;
+        assert_eq!(rows.unwrap(), 2);
+        let sheets = crate::xlsx::tests::read(&fs::read(&path).unwrap());
+        assert_eq!(sheets[0].0, "orders");
+        let (day, time) = ("n:45322 yyyy-mm-dd", "n:45322.5 yyyy-mm-dd hh:mm:ss");
+        let big = "t:9007199254740993";
+        assert_eq!(
+            sheets[0].1[1..],
+            [
+                vec!["n:1 0", "t:12", day, time, "t:0x0AFF", big],
+                vec![
+                    "n:2 0",
+                    "t:=1+1",
+                    "t:0000-00-00",
+                    "t:2024-01-31 12:00:00+02",
+                    "n:5 0"
+                ],
+            ]
+        );
+        // The long text of the fixture fits; one more character than a cell holds does not.
+        let conn = rusqlite::Connection::open(&f.cfg.file_path).unwrap();
+        conn.execute("UPDATE orders SET code=?1 WHERE id=1", ["x".repeat(32_768)])
+            .unwrap();
+        drop(conn);
+        let mut request = f.request(ExportKind::Xlsx);
+        request.table = "orders".into();
+        request.overwrite = true;
+        export(f.cfg.clone(), "", request, progress.clone())
+            .await
+            .unwrap();
+        assert_eq!(progress.cut.load(Ordering::Relaxed), 1);
+        let mut request = f.request(ExportKind::Xlsx);
+        request.path = f.dir.join("odd.xlsx");
+        export(f.cfg.clone(), "", request.clone(), progress)
+            .await
+            .unwrap();
+        let sheets = crate::xlsx::tests::read(&fs::read(&request.path).unwrap());
+        assert_eq!(sheets[0].1.len(), 1_026);
+        // Stopped, it leaves the file that was there.
+        let progress = Arc::new(ExportProgress::default());
+        progress.cancel.store(true, Ordering::Relaxed);
+        let before = fs::read(&request.path).unwrap();
+        request.overwrite = true;
+        assert!(
+            export(f.cfg.clone(), "", request.clone(), progress)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read(&request.path).unwrap(), before);
     }
 
     #[test]
@@ -1325,6 +1426,7 @@ mod tests {
             for kind in [
                 ExportKind::Csv,
                 ExportKind::Tsv,
+                ExportKind::Xlsx,
                 ExportKind::Json,
                 ExportKind::Sql {
                     structure: true,
