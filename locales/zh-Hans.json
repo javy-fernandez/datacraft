@@ -195,8 +195,6 @@
     "Interface:": "界面：",
     "Editor:": "编辑器：",
     "{font} (default)": "{font}（默认）",
-    "Subpixel text smoothing": "子像素文本平滑",
-    "Sharper text on screens at 100 % scale, like ClearType on Windows": "在 100 % 缩放的屏幕上文字更清晰，类似 Windows 的 ClearType",
     "Reading the installed fonts…": "正在读取已安装的字体…"
   },
   "console": {
@@ -2066,6 +2064,10 @@
     "Open tables with a single click": "单击打开表",
     "Show the number of objects": "显示对象数量",
     "Reopen the last tabs at startup": "启动时重新打开上次的标签页",
-    "Consoles whose text is not saved to a file are always reopened": "文本未保存到文件的控制台始终会重新打开"
+    "Consoles whose text is not saved to a file are always reopened": "文本未保存到文件的控制台始终会重新打开",
+    "Antialiasing": "抗锯齿",
+    "Subpixel": "次像素",
+    "Greyscale": "灰度",
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "在 100 % 缩放的屏幕上，次像素文字更清晰，类似 Windows 的 ClearType"
   }
 }

@@ -44,7 +44,7 @@ impl Page {
                 "Language",
                 tr("Zoom"),
                 tr("Interface font"),
-                tr("Subpixel text smoothing"),
+                tr("Antialiasing"),
                 tr("Text weight"),
                 tr("Rendering"),
                 tr("Show frame statistics"),
@@ -126,13 +126,14 @@ fn check(ui: &mut Ui, query: &str, value: &mut bool, name: &str) -> egui::Respon
 }
 
 /// The current choice, opening the menu to change it.
-fn picker(ui: &mut Ui, current: &str, menu: impl FnOnce(&mut Ui)) {
+fn picker(ui: &mut Ui, current: &str, menu: impl FnOnce(&mut Ui)) -> egui::Response {
     let arrow = RichText::new("⏷").size(10.0);
     let button = egui::Button::new(current)
         .right_text(arrow)
         .min_size(vec2(160.0, 0.0));
     let resp = ui.add(button);
     egui::Popup::menu(&resp).show(menu);
+    resp
 }
 
 type Section = (&'static str, Vec<(&'static str, &'static str)>);
@@ -439,19 +440,27 @@ impl DataCraftApp {
         });
         self.ui_font_size = self.ui_font_size.round();
         fonts_loading(ui);
-        if self.subpixel_supported
-            && check(
-                ui,
-                query,
-                &mut self.subpixel_text,
-                tr("Subpixel text smoothing"),
-            )
-            .on_hover_text(tr(
-                "Sharper text on screens at 100 % scale, like ClearType on Windows",
-            ))
-            .changed()
-        {
-            self.subpixel_text_changed();
+        if self.subpixel_supported {
+            let before = self.subpixel_text;
+            option(ui, query, tr("Antialiasing"), |ui| {
+                let names = [(true, tr("Subpixel")), (false, tr("Greyscale"))];
+                let current = names[usize::from(!self.subpixel_text)].1;
+                picker(ui, current, |ui| {
+                    theme::menu(ui);
+                    for (subpixel, name) in names {
+                        if ui.radio(self.subpixel_text == subpixel, name).clicked() {
+                            self.subpixel_text = subpixel;
+                            ui.close();
+                        }
+                    }
+                })
+                .on_hover_text(tr(
+                    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows",
+                ));
+            });
+            if self.subpixel_text != before {
+                self.subpixel_text_changed();
+            }
         }
         let before = self.text_weight;
         option(ui, query, tr("Text weight"), |ui| {

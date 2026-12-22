@@ -8816,6 +8816,26 @@ mod tests {
         assert_eq!((grid.font_size, grid.null_text.as_str()), (15.0, "<null>"));
     }
 
+    #[test]
+    fn settings_pick_the_antialiasing_where_the_graphics_support_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = tabs_app();
+        app.subpixel_supported = false;
+        let h = settings_harness(app, true);
+        assert!(h.query_by_label("Antialiasing").is_none());
+        let mut app = tabs_app();
+        app.subpixel_supported = true;
+        app.subpixel_text = false;
+        let mut h = settings_harness(app, true);
+        h.get_by_label_contains("Greyscale").click();
+        h.run_steps(3);
+        // The one in use again: picking the other is global, for every test.
+        assert!(h.query_by_label("Subpixel").is_some());
+        h.get_by_label("Greyscale").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Subpixel").is_none() && !h.state().subpixel_text);
+    }
+
     /// Writes Settings with the font pickers to target/branding-snapshots.
     #[test]
     #[ignore = "Requires a GPU; renders Settings with the font pickers"]

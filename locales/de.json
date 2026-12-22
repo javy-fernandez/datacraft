@@ -195,8 +195,6 @@
     "Interface:": "Oberfläche:",
     "Editor:": "Editor:",
     "{font} (default)": "{font} (Standard)",
-    "Subpixel text smoothing": "Subpixel-Textglättung",
-    "Sharper text on screens at 100 % scale, like ClearType on Windows": "Schärferer Text auf Bildschirmen mit 100 % Skalierung, wie ClearType unter Windows",
     "Reading the installed fonts…": "Installierte Schriftarten werden gelesen…"
   },
   "console": {
@@ -2066,6 +2064,10 @@
     "Open tables with a single click": "Tabellen mit einem einzelnen Klick öffnen",
     "Show the number of objects": "Anzahl der Objekte anzeigen",
     "Reopen the last tabs at startup": "Letzte Tabs beim Start wieder öffnen",
-    "Consoles whose text is not saved to a file are always reopened": "Konsolen, deren Text in keiner Datei gespeichert ist, werden immer wieder geöffnet"
+    "Consoles whose text is not saved to a file are always reopened": "Konsolen, deren Text in keiner Datei gespeichert ist, werden immer wieder geöffnet",
+    "Antialiasing": "Kantenglättung",
+    "Subpixel": "Subpixel",
+    "Greyscale": "Graustufen",
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "Subpixel-Text ist auf Bildschirmen mit 100 % Skalierung schärfer, wie ClearType unter Windows"
   }
 }

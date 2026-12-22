@@ -195,8 +195,6 @@
     "Interface:": "インターフェイス:",
     "Editor:": "エディター:",
     "{font} (default)": "{font}（デフォルト）",
-    "Subpixel text smoothing": "サブピクセルでテキストを滑らかにする",
-    "Sharper text on screens at 100 % scale, like ClearType on Windows": "拡大率 100 % の画面で文字がよりくっきり表示されます（Windows の ClearType と同様）",
     "Reading the installed fonts…": "インストール済みのフォントを読み込んでいます…"
   },
   "console": {
@@ -2066,6 +2064,10 @@
     "Open tables with a single click": "シングルクリックでテーブルを開く",
     "Show the number of objects": "オブジェクト数を表示",
     "Reopen the last tabs at startup": "起動時に前回のタブを開き直す",
-    "Consoles whose text is not saved to a file are always reopened": "ファイルに保存されていないコンソールは常に開き直されます"
+    "Consoles whose text is not saved to a file are always reopened": "ファイルに保存されていないコンソールは常に開き直されます",
+    "Antialiasing": "アンチエイリアス",
+    "Subpixel": "サブピクセル",
+    "Greyscale": "グレースケール",
+    "Subpixel text is sharper on screens at 100 % scale, like ClearType on Windows": "サブピクセルの文字は、Windows の ClearType のように、倍率 100 % の画面でより鮮明です"
   }
 }
