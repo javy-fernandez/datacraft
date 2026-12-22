@@ -400,3 +400,34 @@ async fn sql_server_routines() {
 async fn oracle_routines() {
     lifecycle(Driver::Oracle).await;
 }
+
+/// MariaDB took longer than the explorer's 15 s to list a database with many routines.
+#[tokio::test]
+#[ignore]
+async fn mariadb_lists_many_routines_quickly() {
+    let Some(cfg) = config(Driver::MariaDb) else {
+        return;
+    };
+    let mut s = Session::connect(&cfg).await.expect("connection");
+    let db = "dc_many_routines";
+    s.execute(&format!("DROP DATABASE IF EXISTS {db}"), 0)
+        .await
+        .unwrap();
+    s.execute(&format!("CREATE DATABASE {db}"), 0)
+        .await
+        .unwrap();
+    for i in 0..1200 {
+        let sql = format!("CREATE PROCEDURE {db}.p{i}(IN a int, OUT b int) SET b = a");
+        s.execute(&sql, 0).await.unwrap();
+    }
+    let start = std::time::Instant::now();
+    let list = s.list_routines(Driver::MariaDb, db).await.unwrap();
+    let elapsed = start.elapsed();
+    s.execute(&format!("DROP DATABASE {db}"), 0).await.unwrap();
+    assert_eq!(list.len(), 1200);
+    assert!(
+        list.iter()
+            .all(|r| r.arguments == "IN a int(11), OUT b int(11)")
+    );
+    assert!(elapsed.as_secs() < 5, "{elapsed:?}");
+}

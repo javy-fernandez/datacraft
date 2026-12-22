@@ -14,6 +14,8 @@ pub use ddl::{RoutineStatements, drop_sql, final_name, routine_statements};
 pub use ddl::{create_sql, input_signature};
 pub use parse::parse_definition;
 
+use std::collections::HashMap;
+
 use super::{Driver, Session};
 use crate::edit::literal;
 use crate::i18n::{tr, trf};
@@ -390,17 +392,13 @@ fn list_query(driver: Driver, db: &str, oracle_maintained: bool) -> String {
                AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e') \
              ORDER BY 1, 2, 4"
             .into(),
+        // The arguments come from `mysql_parameters_query`.
         Driver::MySql | Driver::MariaDb => format!(
-            "SELECT r.ROUTINE_SCHEMA, r.ROUTINE_NAME, LEFT(r.ROUTINE_TYPE, 1), '', \
-                    (SELECT GROUP_CONCAT(CONCAT_WS(' ', CASE WHEN r.ROUTINE_TYPE = 'PROCEDURE' THEN p.PARAMETER_MODE END, \
-                                                   p.PARAMETER_NAME, p.DTD_IDENTIFIER) ORDER BY p.ORDINAL_POSITION SEPARATOR ', ') \
-                     FROM information_schema.PARAMETERS p \
-                     WHERE p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME \
-                       AND p.ROUTINE_TYPE = r.ROUTINE_TYPE AND p.ORDINAL_POSITION > 0), \
-                    COALESCE(r.DTD_IDENTIFIER, ''), LOWER(r.ROUTINE_BODY) \
-             FROM information_schema.ROUTINES r \
-             WHERE r.ROUTINE_SCHEMA = {} AND r.ROUTINE_TYPE IN ('PROCEDURE', 'FUNCTION') \
-             ORDER BY r.ROUTINE_NAME",
+            "SELECT ROUTINE_SCHEMA, ROUTINE_NAME, LEFT(ROUTINE_TYPE, 1), '', '', \
+                    COALESCE(DTD_IDENTIFIER, ''), LOWER(ROUTINE_BODY) \
+             FROM information_schema.ROUTINES \
+             WHERE ROUTINE_SCHEMA = {} AND ROUTINE_TYPE IN ('PROCEDURE', 'FUNCTION') \
+             ORDER BY ROUTINE_NAME",
             literal(driver, &Some(db.to_string()))
         ),
         Driver::MsSql => "SELECT s.name, o.name, CASE WHEN o.type = 'P' THEN 'P' ELSE 'F' END, '', \
@@ -443,6 +441,46 @@ fn list_query(driver: Driver, db: &str, oracle_maintained: bool) -> String {
              ORDER BY 1, 2"
             .into(),
         _ => String::new(),
+    }
+}
+
+/// MySQL / MariaDB: the parameters of every routine of `db`, in order. Read apart from the routines
+/// because MariaDB scans all the routines of the server each time `PARAMETERS` is opened, so a
+/// subquery per routine takes minutes on servers with many of them.
+fn mysql_parameters_query(driver: Driver, db: &str) -> String {
+    format!(
+        "SELECT LEFT(ROUTINE_TYPE, 1), SPECIFIC_NAME, PARAMETER_MODE, PARAMETER_NAME, DTD_IDENTIFIER \
+         FROM information_schema.PARAMETERS \
+         WHERE SPECIFIC_SCHEMA = {} AND ORDINAL_POSITION > 0 \
+         ORDER BY SPECIFIC_NAME, ROUTINE_TYPE, ORDINAL_POSITION",
+        literal(driver, &Some(db.to_string()))
+    )
+}
+
+/// Fills the arguments of `routines` with the rows of `mysql_parameters_query`.
+fn add_mysql_arguments(routines: &mut [RoutineInfo], rows: &[Vec<super::Cell>]) {
+    let mut arguments: HashMap<(RoutineKind, String), Vec<String>> = HashMap::new();
+    for row in rows {
+        let kind = kind_of(&text(row, 0));
+        // Function parameters are always IN and are declared without a mode.
+        let mode = match kind {
+            RoutineKind::Procedure => text(row, 2),
+            RoutineKind::Function => String::new(),
+        };
+        let argument = [mode, text(row, 3), text(row, 4)]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        arguments
+            .entry((kind, text(row, 1)))
+            .or_default()
+            .push(argument);
+    }
+    for r in routines {
+        if let Some(list) = arguments.get(&(r.kind, r.name.clone())) {
+            r.arguments = list.join(", ");
+        }
     }
 }
 
@@ -540,13 +578,22 @@ impl Session {
             }
             other => other?,
         };
-        Ok(routines_from_rows(
+        let mut routines = routines_from_rows(
             driver,
             rows.into_iter()
                 .next()
                 .map(|rs| rs.rows)
                 .unwrap_or_default(),
-        ))
+        );
+        if matches!(driver, Driver::MySql | Driver::MariaDb) && !routines.is_empty() {
+            let params = self
+                .execute(&mysql_parameters_query(driver, db), usize::MAX)
+                .await?;
+            if let Some(rs) = params.first() {
+                add_mysql_arguments(&mut routines, &rs.rows);
+            }
+        }
+        Ok(routines)
     }
 
     /// The definition of routine `r` (the session must be on `r.db`).

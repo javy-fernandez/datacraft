@@ -1092,6 +1092,29 @@ fn rows_become_routines() {
 }
 
 #[test]
+fn mysql_arguments_are_matched_by_kind_and_name() {
+    let mut list = routines_from_rows(
+        Driver::MariaDb,
+        vec![
+            cells(&["db", "calc", "F", "", "", "int(11)", "sql"]),
+            cells(&["db", "calc", "P", "", "", "", "sql"]),
+            cells(&["db", "ping", "P", "", "", "", "sql"]),
+        ],
+    );
+    add_mysql_arguments(
+        &mut list,
+        &[
+            cells(&["F", "calc", "IN", "a", "int(11)"]),
+            cells(&["P", "calc", "IN", "a", "int(11)"]),
+            cells(&["P", "calc", "OUT", "b", "decimal(10,2)"]),
+        ],
+    );
+    assert_eq!(list[0].arguments, "a int(11)");
+    assert_eq!(list[1].arguments, "IN a int(11), OUT b decimal(10,2)");
+    assert_eq!(list[2].arguments, "");
+}
+
+#[test]
 fn snowflake_signatures_keep_only_types() {
     assert_eq!(snowflake_signature("()"), "");
     assert_eq!(
