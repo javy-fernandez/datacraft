@@ -692,6 +692,21 @@ pub struct DatabaseInfo {
     pub schemas: Option<Vec<SchemaInfo>>,
 }
 
+/// A server's error that says where in the statement it is.
+#[derive(Debug)]
+pub struct SqlError {
+    pub message: String,
+    pub at: crate::sql::error_position::At,
+}
+
+impl std::fmt::Display for SqlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SqlError {}
+
 /// Standard error when a change does not affect exactly one row.
 pub(crate) fn not_single_row(n: u64, stmt: &str) -> anyhow::Error {
     anyhow::anyhow!(crate::i18n::trf(

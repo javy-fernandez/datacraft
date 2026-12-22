@@ -3,6 +3,25 @@
 Arrow keys and Tab keep the active cell visible horizontally and vertically,
 including wide tables and resized columns. Shift extends the selection.
 
+## Search everywhere
+
+Press Shift twice, or the magnifier in the title bar, to find tables, views,
+columns, routines, databases, consoles, dashboards, settings and actions by name.
+With nothing typed it lists the open tabs, the latest first. Tab and Shift+Tab
+change what is listed; Up and Down choose.
+
+A name is found by any part of it, or by the start of its words: `oi` finds
+`order_items`. What it belongs to narrows the search: `users.email`,
+`public orders`; `users.` lists the columns of `users`.
+
+Enter opens the table, the routine's definition, the console or the setting, or
+runs the action. A column opens its table at that column.
+Command+Enter (Ctrl+Enter elsewhere) selects the object in Database Explorer.
+
+It searches what the explorer has already loaded, without asking the server:
+expand a database first to find its tables. To search the data, use
+**Find in Schema…**.
+
 ## Find in a table
 
 Ctrl+F (Command+F on macOS) opens a search bar in the data grid. Type to select

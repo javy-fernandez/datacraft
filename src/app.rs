@@ -48,6 +48,7 @@ use crate::ui::connection_dialog::{ConnectionDialog, DialogResult};
 use crate::ui::console::{self, CloseResults, Console, ConsoleAction, ConsoleCtx, ResultTab};
 use crate::ui::copy_dialog::{CopyAction, CopyDialog};
 use crate::ui::create_dialog::{self, CreateDialog, CreateResult, CreateTarget};
+use crate::ui::custom_theme::{self, CustomTheme};
 use crate::ui::drop_dialog::{DropDialog, DropKind, DropResult};
 use crate::ui::editing::{self, RowRef};
 use crate::ui::explorer::{self, ExplorerAction, ExplorerState, TableRef};
@@ -63,14 +64,23 @@ use egui::{FontId, Key, Margin, Modifiers, Rect, RichText, Sense, Ui, pos2, vec2
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
+pub use windows::OpenElsewhere;
+use workspaces::{Settings, WorkspaceState};
 
 mod dashboards;
+mod ddl_tab;
+mod files;
 mod fk_nav;
+mod hover;
 mod navigation;
 mod routines;
 mod safety;
 mod schema_compare;
+mod search_everywhere;
+mod services;
 mod session_monitor;
+mod settings;
+mod tab_order;
 mod table_duplicate;
 mod table_export;
 mod table_grants;
@@ -79,9 +89,17 @@ mod table_shortcuts;
 mod table_structure;
 mod transactions;
 mod views;
+mod windows;
+mod workspace_tabs;
+mod workspaces;
 
+#[cfg(test)]
+mod query_history_tests;
 #[cfg(all(test, target_os = "windows"))]
 mod readme_screenshots;
+
+/// Windows draws its own text this way; macOS stopped, and Linux desktops differ.
+const SUBPIXEL_TEXT_DEFAULT: bool = cfg!(windows);
 
 const STORAGE_KEY: &str = "datacraft_ui_state";
 const DEFAULT_FONT_SIZE: f32 = 13.0;
@@ -245,6 +263,8 @@ enum Discard {
     RunStatements(u64),
     /// Close a console's result tabs.
     CloseResults(u64, CloseResults),
+    /// Change to another workspace.
+    Workspace(u64),
 }
 
 /// "Rename…" or "Delete…" of a saved console.
@@ -289,6 +309,8 @@ struct PersistedConsole {
     routine_comment: Option<crate::ui::routine_dialog::RoutineComment>,
     #[serde(default)]
     routine: Option<(crate::db::routines::RoutineRef, String, bool)>,
+    #[serde(default)]
+    ddl: Option<console::DdlSource>,
     title: String,
     text: String,
     conn: Option<u64>,
@@ -303,115 +325,55 @@ struct PersistedConsole {
     /// The `.sql` the console is saved to, and whether it is in DataCraft's consoles folder.
     #[serde(default)]
     file: Option<(std::path::PathBuf, bool)>,
+    /// The file was changed elsewhere and `text` here (`ConsoleFile::conflict`).
+    #[serde(default)]
+    conflict: bool,
+    #[serde(default)]
+    pinned: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(default)]
-struct Persisted {
-    editor_settings: Option<console::navigation::Settings>,
-    object_organizations: Vec<crate::ui::object_organization::Organization>,
-    backups: Vec<crate::db::backup::BackupRecord>,
-    restores: Vec<crate::db::restore::RestoreRecord>,
-    object_layout: crate::ui::object_browser::ObjectLayout,
-    /// Objects' Information panel is folded away (#91).
-    object_information_hidden: bool,
-    /// Groups of connections in the explorer and its A–Z order.
-    connection_layout: crate::ui::explorer::ConnectionLayout,
-    save_on_row_change: bool,
-    /// Islands Dark theme (Islands Light by default). Replaces the old `dark` (Darcula).
-    islands_dark: bool,
-    font_size: f32,
-    /// Interface and editor fonts picked in Settings.
-    fonts: theme::FontChoice,
-    /// Interface text size, in points (`None` = the system's default).
-    interface_font_size: Option<f32>,
-    /// The size 0.22.0–0.22.2 stored, 13 when untouched; only read, to keep a picked size.
-    #[serde(rename = "ui_font_size", skip_serializing)]
-    legacy_ui_font_size: Option<f32>,
-    max_rows: usize,
-    /// Completion list opens while typing in the console.
-    auto_complete: bool,
-    consoles: Vec<PersistedConsole>,
-    active: usize,
-    console_counter: u64,
-    show_explorer: bool,
-    show_results: bool,
-    /// IDE zoom (1.0 = 100%).
-    zoom: f32,
-    /// Interface language (`None` = the system one).
-    lang: Option<Lang>,
-    render_mode: crate::ui::performance::RenderMode,
-    show_frame_stats: bool,
-    /// Look for a newer release on GitHub a little after launch.
-    check_updates: bool,
-    /// "Skip this version": no notice until a newer one.
-    skipped_version: Option<String>,
-    /// Open dashboard tabs and the one shown.
-    open_dashboards: Vec<u64>,
-    active_dashboard: Option<u64>,
-}
-
-impl Persisted {
-    /// The interface text size to use: the one picked, else the system's default. A 13 stored
-    /// by 0.22.0–0.22.2 was that default, so it follows the new one.
-    fn ui_font_size(&self) -> f32 {
-        self.interface_font_size
-            .or(self
-                .legacy_ui_font_size
-                .filter(|&size| size != theme::DEFAULT_UI_FONT_SIZE))
-            .unwrap_or_else(theme::default_ui_font_size)
-            .clamp(UI_FONT_MIN, UI_FONT_MAX)
-    }
-}
-
-impl Default for Persisted {
-    fn default() -> Self {
+impl PersistedConsole {
+    fn of(c: &Console) -> Self {
         Self {
-            editor_settings: None,
-            object_organizations: Vec::new(),
-            backups: Vec::new(),
-            restores: Vec::new(),
-            connection_layout: Default::default(),
-            object_layout: crate::ui::object_browser::ObjectLayout::default(),
-            object_information_hidden: false,
-            save_on_row_change: false,
-            islands_dark: false,
-            font_size: DEFAULT_FONT_SIZE,
-            fonts: Default::default(),
-            interface_font_size: None,
-            legacy_ui_font_size: None,
-            max_rows: 1000,
-            auto_complete: true,
-            consoles: Vec::new(),
-            active: 0,
-            console_counter: 0,
-            show_explorer: true,
-            show_results: true,
-            zoom: 1.0,
-            lang: None,
-            render_mode: Default::default(),
-            show_frame_stats: false,
-            check_updates: true,
-            skipped_version: None,
-            open_dashboards: Vec::new(),
-            active_dashboard: None,
+            editor_navigation: c.navigation.saved.clone(),
+            routine_comment: c.routine.as_ref().map(|r| r.comment.clone()),
+            routine: c
+                .routine
+                .as_ref()
+                .map(|r| (r.reference.clone(), r.saved.clone(), r.transaction)),
+            ddl: c.ddl.clone(),
+            title: c.title.clone(),
+            text: c.text.clone(),
+            conn: c.conn,
+            table: c
+                .table
+                .as_ref()
+                .map(|t| (t.schema.clone(), t.table.clone())),
+            table_view: c.table.as_ref().map(|t| t.view).unwrap_or_default(),
+            db: c.db.clone(),
+            file: c.file.as_ref().map(|f| (f.path.clone(), f.managed)),
+            conflict: c.file.as_ref().is_some_and(|f| f.conflict),
+            pinned: c.pinned,
         }
     }
-}
 
-impl Persisted {
-    fn navigation_settings(&self) -> console::navigation::Settings {
-        self.editor_settings.clone().unwrap_or_else(|| {
-            self.consoles
-                .get(self.active)
-                .or(self.consoles.first())
-                .map(|c| console::navigation::Settings::from(&c.editor_navigation))
-                .unwrap_or_default()
-        })
+    /// Its text is nowhere else: neither saved to a file nor on a server.
+    fn only_copy(&self) -> bool {
+        self.table.is_none()
+            && self.ddl.is_none()
+            && match &self.file {
+                Some((path, _)) => {
+                    (self.conflict || !path.exists()) && !self.text.trim().is_empty()
+                }
+                None => !self.text.trim().is_empty(),
+            }
     }
 }
 
 pub struct DataCraftApp {
+    closed_tabs: tab_order::ClosedTabs,
+    search: Option<search_everywhere::Search>,
+    shift_taps: search_everywhere::ShiftTaps,
     navigation: navigation::State,
     worker: Worker,
     conns: Vec<ConnState>,
@@ -428,6 +390,9 @@ pub struct DataCraftApp {
     object_browser: crate::ui::object_browser::ObjectBrowser,
     table_model: Option<table_model::Dialog>,
     save_on_row_change: bool,
+    filter_history: crate::ui::filter_history::FilterHistory,
+    query_history: crate::ui::query_history::QueryHistory,
+    hover: hover::State,
     dialog: Option<ConnectionDialog>,
     confirm_delete: Option<ConnId>,
     /// "Explain Analyze" of a statement that writes, waiting for confirmation: (console, explain).
@@ -463,8 +428,13 @@ pub struct DataCraftApp {
     /// Rename / delete of a saved console from the Database Explorer.
     console_file_dialog: Option<ConsoleFileDialog>,
     show_about: bool,
-    show_shortcuts: bool,
     show_settings: bool,
+    settings: settings::Window,
+    /// How data grids look.
+    grid: crate::ui::grid_settings::GridSettings,
+    text_weight: theme::TextWeight,
+    keep_queries: bool,
+    reopen_tabs: bool,
     script: Option<crate::ui::script_dialog::ScriptDialog>,
     /// "Session Monitor…" windows, one per connection.
     session_monitors: Vec<crate::ui::session_monitor::SessionMonitor>,
@@ -484,17 +454,39 @@ pub struct DataCraftApp {
     native_menu: Option<crate::native_menu::NativeMenu>,
     show_explorer: bool,
     show_results: bool,
+    services: services::Services,
+    show_files: bool,
+    files: files::State,
+    /// Hears the other starts of DataCraft.
+    instance: Option<Box<crate::instance::Instance>>,
     dark: bool,
     applied_dark: Option<bool>,
+    /// Imported JetBrains themes, and the one in use.
+    themes: Vec<CustomTheme>,
+    custom_theme: Option<String>,
     font_size: f32,
     /// Interface and editor fonts, and the interface text size (Settings).
     fonts: theme::FontChoice,
     ui_font_size: f32,
     /// The fonts and size last installed, to reinstall them when they change.
-    applied_fonts: Option<(theme::FontChoice, f32)>,
+    applied_fonts: Option<(theme::FontChoice, f32, bool)>,
+    /// Text drawn with the screen's color stripes, as ClearType does.
+    subpixel_text: bool,
+    /// Whether this computer's graphics can do that.
+    subpixel_supported: bool,
     max_rows: usize,
     auto_complete: bool,
     status_msg: Option<(String, bool)>,
+    workspaces: crate::workspace::Store,
+    /// The id of the workspace shown.
+    workspace: u64,
+    workspace_window: Option<workspaces::Window>,
+    /// The workspace to change to at the next frame.
+    next_workspace: Option<workspace_tabs::Next>,
+    /// The open workspaces.
+    tabs: workspace_tabs::Tabs,
+    /// The state and the settings as they are in their files.
+    written: workspaces::Written,
     /// Last connection id handed out (so ids are monotonic).
     last_conn_id: u64,
     startup_table: Option<crate::table_shortcut::Target>,
@@ -520,56 +512,189 @@ pub struct DataCraftApp {
     demo_window: Option<egui::Vec2>,
     /// Language chosen by the user (`None` = follow the system).
     lang: Option<Lang>,
+    main_menu: MainMenu,
+    projects_folder: Option<String>,
     /// Low-power rendering for software adapters and Remote Desktop.
     perf: crate::ui::performance::Performance,
 }
 
+/// Where the main menu is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum MainMenu {
+    /// Under a button, over the left stripe.
+    #[default]
+    Hamburger,
+    /// In the title bar, before the workspace.
+    Merged,
+    /// In a row above it.
+    Separate,
+}
+
+impl MainMenu {
+    fn choices() -> [(Self, &'static str); 3] {
+        [
+            (Self::Hamburger, tr("Hamburger button")),
+            (Self::Merged, tr("Merged with main toolbar")),
+            (Self::Separate, tr("Separate toolbar")),
+        ]
+    }
+}
+
 impl DataCraftApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// Opens the workspace of what was asked for, or the one used last. With `window`, one more
+    /// window for that workspace alone.
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        window: Option<u64>,
+        asked: crate::instance::Request,
+        mut instance: Option<Box<crate::instance::Instance>>,
+    ) -> Result<Self, OpenElsewhere> {
+        use crate::instance::Request as Asked;
         let demo = std::env::var("DATACRAFT_DEMO")
             .ok()
             .filter(|s| !s.is_empty());
-        let persisted: Persisted = if demo.is_some() {
-            Persisted::default()
+        // Demo mode never touches what the user saved.
+        let mut store = if demo.is_some() {
+            Default::default()
         } else {
-            cc.storage
-                .and_then(|s| eframe::get_value(s, STORAGE_KEY))
-                .unwrap_or_default()
+            workspaces::open_store(cc.storage)
         };
+        let settings: Settings =
+            (store.settings_file()).map_or_else(Default::default, |f| crate::workspace::read(&f));
         // Before any text is created (native menu, first console...).
         // Demo mode can force the language: DATACRAFT_DEMO_LANG=en|es|fr|pt|de|pl|zh|ja.
         let demo_lang = demo
             .as_ref()
             .and(std::env::var("DATACRAFT_DEMO_LANG").ok())
             .map(|l| Lang::from_locale(&l));
-        i18n::set_lang(demo_lang.or(persisted.lang).unwrap_or_else(Lang::system));
-        let conns: Vec<ConnState> = if demo.is_some() {
-            Vec::new()
+        i18n::set_lang(demo_lang.or(settings.lang).unwrap_or_else(Lang::system));
+
+        let subpixel_supported = cc.wgpu_render_state.as_ref().is_some_and(|render| {
+            egui_wgpu::supports_subpixel_text(&render.device, render.target_format)
+        });
+        let subpixel_text = settings.subpixel_text.unwrap_or(SUBPIXEL_TEXT_DEFAULT);
+        theme::set_subpixel_rendering(subpixel_text && subpixel_supported);
+        theme::set_ui_font_size(settings.ui_font_size());
+        theme::install_fonts_with(&cc.egui_ctx, &settings.fonts);
+        let custom_theme = settings.custom_theme.clone();
+        let mut workspace = match &asked {
+            _ if let Some(id) = window.filter(|id| store.get(*id).is_some()) => id,
+            Asked::Path(path) if store.kept() && path.is_dir() && path.to_str().is_some() => {
+                store.of_folder(path)
+            }
+            Asked::Table(payload) => {
+                let target = crate::table_shortcut::decode(payload).ok();
+                store.startup(target.map(|t| t.connection))
+            }
+            _ => store.startup(None),
+        };
+        // The others that were open, unless a project that wasn't is opened in their place.
+        let mut open = store.open_at_start();
+        let wanted = settings.open_workspace_in == workspace_tabs::OpenIn::NewTab;
+        if window.is_some() || !settings.reopen_tabs || !open.contains(&workspace) && !wanted {
+            open.clear();
+        }
+        if !open.contains(&workspace) {
+            open.push(workspace);
+        }
+        if let Some(instance) = &mut instance {
+            windows::claim(instance, &store, &mut workspace, &mut open, &asked)?;
+        }
+        store.set_active(workspace);
+        store.set_open(open.clone());
+        let written = serde_json::to_value(&settings).unwrap_or_default();
+        let mut app = Self::open(&cc.egui_ctx, settings, store, workspace, subpixel_supported);
+        app.tabs.ids = open;
+        app.tabs.extra = window.is_some();
+        app.written.settings = written;
+        app.perf = crate::ui::performance::Performance::new(
+            cc.wgpu_render_state.as_ref(),
+            app.perf.mode,
+            app.perf.show_stats,
+        );
+        app.native_menu = crate::native_menu::NativeMenu::install(&cc.egui_ctx);
+        app.themes = custom_theme::load();
+        if app.keep_queries && demo.is_none() {
+            app.query_history = crate::ui::query_history::QueryHistory::load(query_history_file());
+        }
+        theme::set_text_weight(app.text_weight);
+        if custom_theme.is_some() {
+            app.pick_theme(app.dark, custom_theme);
+        }
+        if demo.is_none() {
+            if let Err(e) = app.workspaces.save() {
+                eprintln!("{e:#}");
+            }
+            if let Some(instance) = instance {
+                instance.wake(cc.egui_ctx.clone());
+                app.instance = Some(instance);
+            }
+            app.open_asked(asked);
+        }
+        if app.check_updates && demo.is_none() && window.is_none() {
+            app.update_check = Some((
+                crate::update::check(cc.egui_ctx.clone(), std::time::Duration::from_secs(5)),
+                false,
+            ));
+        }
+        if let Some(path) = demo {
+            app.start_demo(&path);
+        }
+        theme::apply(&cc.egui_ctx, app.dark);
+        app.applied_dark = Some(app.dark);
+        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size, app.subpixel_text));
+        app.perf.apply_style(&cc.egui_ctx);
+        // Keyboard zoom is handled by the app (⌘= / ⌘- / ⌘0) so it is not applied twice.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        cc.egui_ctx.set_zoom_factor(app.zoom);
+        app.applied_zoom = Some(app.zoom);
+        Ok(app)
+    }
+
+    /// A workspace with its tabs, for the window to show. What belongs to the window (menu,
+    /// graphics, theme files) is left out.
+    fn open(
+        ctx: &egui::Context,
+        settings: Settings,
+        store: crate::workspace::Store,
+        workspace: u64,
+        subpixel_supported: bool,
+    ) -> Self {
+        let state: WorkspaceState = store
+            .file(workspace, "state.json")
+            .map_or_else(Default::default, |f| crate::workspace::read(&f));
+        let ids = store
+            .get(workspace)
+            .map_or_else(Vec::new, |w| w.connections.clone());
+        let conns: Vec<ConnState> = if store.kept() {
+            let saved = config::load_connections(&ids);
+            saved.into_iter().map(ConnState::new).collect()
         } else {
-            config::load_connections()
-                .into_iter()
-                .map(ConnState::new)
-                .collect()
+            Vec::new()
         };
         let last_conn_id = conns.iter().map(|c| c.cfg.id).max().unwrap_or(0);
-
-        let ui_font_size = persisted.ui_font_size();
-        theme::set_ui_font_size(ui_font_size);
-        theme::install_fonts_with(&cc.egui_ctx, &persisted.fonts);
+        // Two workspaces never have a tab with the same id: egui remembers cursors by it.
+        static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let opened = OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ui_font_size = settings.ui_font_size();
         let mut app = Self {
-            navigation: navigation::State::new(persisted.navigation_settings()),
-            worker: Worker::start(cc.egui_ctx.clone()),
+            closed_tabs: Default::default(),
+            search: None,
+            shift_taps: Default::default(),
+            navigation: navigation::State::new(settings.editor_settings.unwrap_or_default()),
+            worker: Worker::start(ctx.clone()),
             conns,
             consoles: Vec::new(),
             active: 0,
-            next_console_id: 1,
-            console_counter: persisted.console_counter,
-            result_salt: 0,
+            next_console_id: (opened << 32) + 1,
+            console_counter: state.console_counter,
+            result_salt: opened << 24,
             explorer: {
                 let mut explorer = ExplorerState::default();
-                explorer.backups = persisted.backups;
-                explorer.restores = persisted.restores;
-                explorer.layout = persisted.connection_layout;
+                explorer.backups = state.backups;
+                explorer.restores = state.restores;
+                explorer.layout = state.connection_layout;
+                explorer.settings = settings.explorer_settings;
                 explorer
             },
             backup: None,
@@ -577,13 +702,15 @@ impl DataCraftApp {
             scheduler: None,
             object_browser: {
                 let mut browser = crate::ui::object_browser::ObjectBrowser::default();
-                browser.organizations = persisted.object_organizations;
-                browser.layout = persisted.object_layout;
-                browser.hide_information = persisted.object_information_hidden;
+                browser.organizations = state.object_organizations;
+                browser.layout = settings.object_layout;
+                browser.hide_information = settings.object_information_hidden;
                 browser
             },
             table_model: None,
-            save_on_row_change: persisted.save_on_row_change,
+            save_on_row_change: settings.save_on_row_change,
+            filter_history: state.filter_history,
+            query_history: Default::default(),
             dialog: None,
             confirm_delete: None,
             confirm_analyze: None,
@@ -606,41 +733,67 @@ impl DataCraftApp {
             last_autosave: None,
             console_file_dialog: None,
             show_about: false,
-            show_shortcuts: false,
             show_settings: false,
+            settings: Default::default(),
+            hover: Default::default(),
+            grid: settings.grid.valid(),
+            text_weight: settings.text_weight,
+            reopen_tabs: settings.reopen_tabs,
+            keep_queries: settings.keep_queries,
             script: None,
             session_monitors: Vec::new(),
-            // Demo mode never touches the saved dashboards.
-            dashboards: if demo.is_some() {
-                Default::default()
-            } else {
-                crate::ui::dashboard::Dashboards::load(
-                    persisted.open_dashboards,
-                    persisted.active_dashboard,
-                )
+            dashboards: match store.file(workspace, "dashboards.json") {
+                Some(file) => crate::ui::dashboard::Dashboards::load(
+                    file,
+                    state.open_dashboards,
+                    state.active_dashboard,
+                ),
+                None => Default::default(),
             },
             next_monitor_request: 0,
-            check_updates: persisted.check_updates,
-            skipped_version: persisted.skipped_version,
+            check_updates: settings.check_updates,
+            skipped_version: settings.skipped_version,
             update_check: None,
             update: None,
-            native_menu: crate::native_menu::NativeMenu::install(&cc.egui_ctx),
-            show_explorer: persisted.show_explorer,
-            show_results: persisted.show_results,
-            dark: persisted.islands_dark,
+            native_menu: None,
+            show_explorer: settings.show_explorer,
+            show_results: settings.show_results,
+            services: services::Services {
+                tree: settings.show_console_list,
+                ..Default::default()
+            },
+            show_files: settings.show_files,
+            files: {
+                let mut files = files::State::default();
+                files.panel.all = settings.show_all_files;
+                files.used_with = state.used_with;
+                files
+            },
+            instance: None,
+            dark: settings.islands_dark,
             applied_dark: None,
-            font_size: persisted.font_size.clamp(8.0, 32.0),
-            fonts: persisted.fonts.clone(),
+            themes: Vec::new(),
+            custom_theme: None,
+            font_size: settings.font_size.clamp(8.0, 32.0),
+            fonts: settings.fonts,
             ui_font_size,
             applied_fonts: None,
-            max_rows: persisted.max_rows.max(1),
-            auto_complete: persisted.auto_complete,
+            subpixel_text: settings.subpixel_text.unwrap_or(SUBPIXEL_TEXT_DEFAULT),
+            subpixel_supported,
+            max_rows: settings.max_rows.max(1),
+            auto_complete: settings.auto_complete,
             status_msg: None,
+            workspaces: store,
+            workspace,
+            workspace_window: None,
+            next_workspace: None,
+            tabs: workspace_tabs::Tabs::new(workspace, settings.open_workspace_in),
+            written: Default::default(),
             last_conn_id,
             startup_table: None,
             demo_pending: false,
             demo_edit: None,
-            zoom: clamp_zoom(persisted.zoom),
+            zoom: clamp_zoom(settings.zoom),
             applied_zoom: None,
             preview: None,
             confirm_discard: None,
@@ -650,119 +803,120 @@ impl DataCraftApp {
             quit_confirmed: false,
             demo_explorer_w: None,
             demo_window: None,
-            lang: persisted.lang,
+            lang: settings.lang,
+            main_menu: settings.main_menu,
+            projects_folder: settings.projects_folder,
             perf: crate::ui::performance::Performance::new(
-                cc.wgpu_render_state.as_ref(),
-                persisted.render_mode,
-                persisted.show_frame_stats,
+                None,
+                settings.render_mode,
+                settings.show_frame_stats,
             ),
         };
-        app.restore_tabs(persisted.consoles, persisted.active);
+        app.restore_tabs(state.consoles, state.active);
         app.refresh_saved_consoles();
-        if app.check_updates && demo.is_none() {
-            app.update_check = Some((
-                crate::update::check(cc.egui_ctx.clone(), std::time::Duration::from_secs(5)),
-                false,
-            ));
-        }
-        if let Some(path) = demo {
-            app.start_demo(&path);
-        }
-        theme::apply(&cc.egui_ctx, app.dark);
-        app.applied_dark = Some(app.dark);
-        app.applied_fonts = Some((app.fonts.clone(), app.ui_font_size));
-        app.perf.apply_style(&cc.egui_ctx);
-        // Keyboard zoom is handled by the app (⌘= / ⌘- / ⌘0) so it is not applied twice.
-        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        cc.egui_ctx.set_zoom_factor(app.zoom);
-        app.applied_zoom = Some(app.zoom);
         app
     }
 
     /// Keep saved SQL accessible without selecting or creating a console at startup.
     fn restore_tabs(&mut self, consoles: Vec<PersistedConsole>, active: usize) {
         for pc in consoles {
-            let conn = pc
-                .conn
-                .filter(|id| self.conns.iter().any(|c| c.cfg.id == *id));
-            let id = self.alloc_console_id();
-            match (pc.table, conn) {
-                (Some((schema, table)), Some(conn)) => {
-                    let mut console = Console::new_table(id, conn, pc.db, schema, table);
-                    console
-                        .navigation
-                        .saved
-                        .apply_settings(&self.navigation.settings);
-                    if let Some(t) = &mut console.table {
-                        t.save_on_row_change = self.save_on_row_change;
-                        t.view = pc.table_view;
-                    }
-                    self.consoles.push(console);
-                }
-                (Some(_), None) => {}
-                (None, _) => {
-                    let mut file = None;
-                    let mut text = pc.text;
-                    if pc.routine.is_none()
-                        && let Some((path, managed)) = pc.file
-                    {
-                        // The file wins: it may have been edited outside DataCraft.
-                        let saved = match std::fs::read_to_string(&path) {
-                            Ok(on_disk) => {
-                                text = on_disk;
-                                crate::saved_consoles::text_hash(&text)
-                            }
-                            Err(_) => 0,
-                        };
-                        file = Some(crate::saved_consoles::ConsoleFile {
-                            path,
-                            managed,
-                            saved,
-                        });
-                    }
-                    let mut c = Console::new(id, pc.title, text, conn);
-                    c.file = file;
-                    c.navigation.saved = pc.editor_navigation;
-                    c.navigation.saved.apply_settings(&self.navigation.settings);
-                    c.db = pc.db.filter(|_| conn.is_some());
-                    if let Some((reference, saved, transaction)) = pc.routine
-                        && let Some(driver) =
-                            conn.and_then(|id| self.conn(id)).map(|c| c.cfg.driver)
-                    {
-                        let spec = crate::db::routines::RoutineSpec {
-                            kind: reference.kind,
-                            schema: reference.schema.clone(),
-                            name: reference.name.clone(),
-                            ..Default::default()
-                        };
-                        let mut dialog = crate::ui::routine_dialog::RoutineDialog::edit_routine(
-                            reference.conn,
-                            driver,
-                            reference.db.clone(),
-                            spec,
-                            0,
-                        );
-                        dialog.loading = None;
-                        dialog.raw = Some(c.text.clone());
-                        c.routine = Some(crate::ui::routine_dialog::RoutineEditor {
-                            comment: pc.routine_comment.unwrap_or_default(),
-                            reference,
-                            dialog,
-                            saved,
-                            submitted: None,
-                            transaction,
-                            page: Default::default(),
-                            word_wrap: false,
-                            outline: true,
-                            snippets: true,
-                        });
-                    }
-                    self.consoles.push(c);
-                }
+            if self.reopen_tabs || pc.only_copy() {
+                self.restore_tab(pc);
             }
         }
         self.active = active.min(self.consoles.len().saturating_sub(1));
         self.object_browser.active = true;
+    }
+
+    /// Adds a saved tab after the others; `false` if what it shows went with its connection.
+    fn restore_tab(&mut self, pc: PersistedConsole) -> bool {
+        let pinned = pc.pinned;
+        let conn = pc
+            .conn
+            .filter(|id| self.conns.iter().any(|c| c.cfg.id == *id));
+        let id = self.alloc_console_id();
+        match (pc.table, conn) {
+            (Some((schema, table)), Some(conn)) => {
+                let mut console = Console::new_table(id, conn, pc.db, schema, table);
+                console
+                    .navigation
+                    .saved
+                    .apply_settings(&self.navigation.settings);
+                if let Some(t) = &mut console.table {
+                    t.save_on_row_change = self.save_on_row_change;
+                    t.view = pc.table_view;
+                }
+                self.consoles.push(console);
+            }
+            (Some(_), None) => return false,
+            (None, None) if pc.ddl.is_some() => return false,
+            (None, _) => {
+                let mut file = None;
+                let mut text = pc.text;
+                if pc.routine.is_none()
+                    && let Some((path, managed)) = pc.file
+                {
+                    // The file wins: it may have been edited outside DataCraft.
+                    let saved = match std::fs::read_to_string(&path) {
+                        // Which one stays was not chosen yet.
+                        Ok(on_disk) if pc.conflict => crate::saved_consoles::text_hash(&on_disk),
+                        Ok(on_disk) => {
+                            text = on_disk;
+                            crate::saved_consoles::text_hash(&text)
+                        }
+                        Err(_) => 0,
+                    };
+                    file = Some(crate::saved_consoles::ConsoleFile {
+                        path,
+                        managed,
+                        saved,
+                        conflict: pc.conflict && saved != 0,
+                    });
+                }
+                let mut c = Console::new(id, pc.title, text, conn);
+                c.file = file;
+                c.ddl = pc.ddl;
+                c.navigation.saved = pc.editor_navigation;
+                c.navigation.saved.apply_settings(&self.navigation.settings);
+                c.db = pc.db.filter(|_| conn.is_some());
+                if let Some((reference, saved, transaction)) = pc.routine
+                    && let Some(driver) = conn.and_then(|id| self.conn(id)).map(|c| c.cfg.driver)
+                {
+                    let spec = crate::db::routines::RoutineSpec {
+                        kind: reference.kind,
+                        schema: reference.schema.clone(),
+                        name: reference.name.clone(),
+                        ..Default::default()
+                    };
+                    let mut dialog = crate::ui::routine_dialog::RoutineDialog::edit_routine(
+                        reference.conn,
+                        driver,
+                        reference.db.clone(),
+                        spec,
+                        0,
+                    );
+                    dialog.loading = None;
+                    dialog.raw = Some(c.text.clone());
+                    c.routine = Some(crate::ui::routine_dialog::RoutineEditor {
+                        comment: pc.routine_comment.unwrap_or_default(),
+                        reference,
+                        dialog,
+                        saved,
+                        submitted: None,
+                        transaction,
+                        page: Default::default(),
+                        word_wrap: false,
+                        outline: true,
+                        snippets: true,
+                    });
+                }
+                self.consoles.push(c);
+            }
+        }
+        if let Some(c) = self.consoles.last_mut() {
+            c.pinned = pinned;
+        }
+        true
     }
 
     /// Demo mode (`DATACRAFT_DEMO`): temporary SQLite connection, console and data editor.
@@ -876,16 +1030,6 @@ impl DataCraftApp {
         self.status_msg = Some((msg.into(), true));
     }
 
-    fn persist_connections(&mut self) {
-        let list: Vec<ConnectionConfig> = self.conns.iter().map(|c| c.cfg.clone()).collect();
-        if let Err(e) = config::save_connections(&list) {
-            self.error(trf(
-                "Could not save the connections: {error}",
-                &[("error", &format!("{e:#}"))],
-            ));
-        }
-    }
-
     /// Known table of a database (for primary keys, DDL and editing).
     fn table_info(
         &self,
@@ -968,6 +1112,7 @@ impl DataCraftApp {
 
     fn disconnect(&mut self, id: ConnId) {
         self.explorer.forget_table_objects(id, None);
+        self.forget_hover(id, None);
         self.cancel_table_duplicate(id);
         self.cancel_startup_table(id);
         self.drop_transactions(id);
@@ -1232,6 +1377,7 @@ impl DataCraftApp {
                 Response::Refreshed { conn, databases } => self.refreshed(conn, databases),
                 Response::DatabaseLoaded { conn, db, result } => {
                     self.explorer.forget_table_objects(conn, Some(&db));
+                    self.forget_hover(conn, None);
                     if let Some(c) = self.conn_mut(conn) {
                         c.loading.remove(&db);
                         match result {
@@ -1287,9 +1433,13 @@ impl DataCraftApp {
                     let succeeded = error.is_none();
                     self.result_salt += 1;
                     let salt = self.result_salt;
+                    self.record_queries(console, &executions);
                     if let Some(c) = self.console_by_id(console) {
                         c.execution_finished(&results, &executions);
                         apply_execution(c, results, error, elapsed, salt);
+                    }
+                    if succeeded {
+                        self.record_filter(console);
                     }
                     self.navigation_finished(console, succeeded);
                     self.attach_edit_targets(console);
@@ -1528,6 +1678,11 @@ impl DataCraftApp {
                     request_id,
                     result,
                 } => self.routine_definition_received(conn, request_id, result.map(|d| *d)),
+                Response::HoverInfo {
+                    request_id,
+                    details,
+                    info,
+                } => self.hover_info_received(request_id, details.map(|d| *d), info.map(|i| *i)),
                 Response::TableDetails { request_id, result } => {
                     self.modify_loaded(request_id, result.map(|d| *d))
                 }
@@ -1989,7 +2144,7 @@ impl DataCraftApp {
                 .into_iter()
                 .collect(),
             Discard::CloseTabs(id, which) => self.tab_close_indices(id, which),
-            Discard::CloseAll => (0..self.consoles.len()).collect(),
+            Discard::CloseAll => self.unpinned_tabs(),
             _ => Vec::new(),
         };
         if closing.iter().any(|&i| {
@@ -2005,7 +2160,8 @@ impl DataCraftApp {
                 .tab_close_indices(id, which)
                 .iter()
                 .any(|&i| self.consoles[i].has_pending_edits()),
-            Discard::CloseAll => self.consoles.iter().any(|c| c.has_pending_edits()),
+            Discard::CloseAll => (self.consoles.iter()).any(|c| !c.pinned && c.has_pending_edits()),
+            Discard::Workspace(_) => self.consoles.iter().any(|c| c.has_pending_edits()),
             Discard::Close(id)
             | Discard::Reload(id)
             | Discard::Run(id, _)
@@ -2042,12 +2198,11 @@ impl DataCraftApp {
                 }
             }
             Discard::CloseTabs(id, which) => self.close_tabs_now(id, which),
+            Discard::Workspace(id) => self.leave_for(id),
             Discard::CloseAll => {
-                for c in self.consoles.iter().filter(|c| c.manual_tx) {
-                    self.worker.send(Request::ReleaseConsole { console: c.id });
+                for i in self.unpinned_tabs().into_iter().rev() {
+                    self.close_console_now(i);
                 }
-                self.consoles.clear();
-                self.active = 0;
                 self.object_browser.scope = None;
                 self.object_browser.active = false;
             }
@@ -2100,6 +2255,9 @@ impl DataCraftApp {
     // ---------------------------------------------------------------- execution
 
     fn run_console(&mut self, idx: usize, all: bool) {
+        if self.consoles.get(idx).is_some_and(|c| c.ddl.is_some()) {
+            return;
+        }
         if let Some(reference) = self
             .consoles
             .get(idx)
@@ -2138,6 +2296,9 @@ impl DataCraftApp {
     }
 
     fn run_selected_statements(&mut self, index: usize, statements: Vec<String>) {
+        if self.consoles.get(index).is_some_and(|c| c.ddl.is_some()) {
+            return;
+        }
         if let Some(reference) = self
             .consoles
             .get(index)
@@ -2362,6 +2523,7 @@ impl DataCraftApp {
         ));
         if let Some(t) = self.consoles.last_mut().and_then(|c| c.table.as_mut()) {
             t.save_on_row_change = self.save_on_row_change;
+            t.view.inspector = self.grid.information;
         }
         self.active = self.consoles.len() - 1;
         self.reload_table(self.active);
@@ -2377,6 +2539,80 @@ impl DataCraftApp {
             table.offset = 0;
             table.page_input_reset();
             self.reload_table(index);
+        }
+    }
+
+    /// The connection and database of a tab, as the filter history keeps them.
+    fn filter_place(&self, console: &Console) -> Option<(ConnId, Option<String>)> {
+        let conn = console.conn?;
+        let db = self.conn(conn)?.resolve_db(console.db.as_deref());
+        Some((conn, db.map(str::to_owned)))
+    }
+
+    fn recent_filters(&self, index: usize) -> Vec<crate::ui::filter_history::Filter> {
+        let console = &self.consoles[index];
+        match (&console.table, self.filter_place(console)) {
+            (Some(t), Some((conn, db))) => self
+                .filter_history
+                .of(conn, db.as_deref(), (&t.schema, &t.table))
+                .to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Remembers the filter of a table that just loaded. Jumps along a key are not filters
+    /// someone wrote.
+    fn record_filter(&mut self, console: u64) {
+        let Some(console) = self.consoles.iter().find(|c| c.id == console) else {
+            return;
+        };
+        let Some((conn, db)) = self.filter_place(console) else {
+            return;
+        };
+        if let Some(t) = &console.table
+            && t.bound_filter
+                .as_ref()
+                .is_none_or(|b| b.display != t.where_clause)
+        {
+            self.filter_history.record(
+                conn,
+                db.as_deref(),
+                (&t.schema, &t.table),
+                (t.where_clause.clone(), t.order_by.clone()),
+            );
+        }
+    }
+
+    /// Adds what a console ran to the query history. Loading a table is not a query someone wrote.
+    fn record_queries(&mut self, console: u64, executions: &[crate::worker::StatementExecution]) {
+        let Some(console) = (self.consoles.iter())
+            .find(|c| c.id == console && c.table.is_none() && c.ddl.is_none())
+        else {
+            return;
+        };
+        let (Some(conn), Some((_, db))) = (console.conn, self.filter_place(console)) else {
+            return;
+        };
+        let driver = (self.conn(conn)).map_or(Driver::Postgres, |c| c.cfg.driver);
+        let run = (executions.iter())
+            .map(|e| crate::ui::query_history::Entry {
+                secret: sql::holds_password(&e.statement, driver),
+                statement: e.statement.clone(),
+                conn,
+                db: db.clone(),
+                at: chrono::Local::now().timestamp_millis(),
+                milliseconds: e.elapsed.as_millis() as u64,
+                failed: e.failed,
+            })
+            .collect();
+        self.query_history.record(run);
+    }
+
+    fn clear_filter_history(&mut self, index: usize) {
+        let console = &self.consoles[index];
+        if let (Some(t), Some((conn, db))) = (&console.table, self.filter_place(console)) {
+            self.filter_history
+                .clear(conn, db.as_deref(), (&t.schema, &t.table));
         }
     }
 
@@ -2527,6 +2763,10 @@ impl DataCraftApp {
             Generate::Select => format!("SELECT {}\nFROM {table};", cols.join(", ")),
             Generate::Ddl => ddl(driver, &table, columns),
         };
+        if kind == Generate::Ddl {
+            self.open_ddl(console::DdlSource::Table(t.clone()), text);
+            return;
+        }
         let default_db = c.default_db().map(str::to_string);
         let target = self
             .consoles
@@ -2534,14 +2774,14 @@ impl DataCraftApp {
             .filter(|c| {
                 c.conn == Some(t.conn)
                     && c.table.is_none()
+                    && c.ddl.is_none()
                     && c.db.as_ref().or(default_db.as_ref()) == Some(&t.db)
             })
             .map(|_| self.active);
         match target {
             Some(i) => self.consoles[i].append_text(ctx, &text),
             None => {
-                let title = (kind == Generate::Ddl).then(|| format!("{}.sql", t.table));
-                let i = self.new_console(Some(t.conn), title, text);
+                let i = self.new_console(Some(t.conn), None, text);
                 self.consoles[i].db = Some(t.db.clone());
             }
         }
@@ -2676,11 +2916,13 @@ impl DataCraftApp {
                         let group = self.explorer.layout.group_of(id).map(str::to_string);
                         self.explorer.layout.assign(cfg.id, group.as_deref());
                         config::store_secrets(&cfg);
+                        let id = cfg.id;
                         self.conns.push(ConnState::new(cfg));
-                        self.persist_connections();
+                        self.persist_connection(id);
                     }
                 }
                 ExplorerAction::Delete(id) => self.confirm_delete = Some(id),
+                ExplorerAction::RemoveFromWorkspace(id) => self.hide_connection(id),
                 ExplorerAction::LoadDatabase(id, db) => self.load_database(id, db),
                 ExplorerAction::ShowTableObjects(t, group) => {
                     self.show_explorer = true;
@@ -3882,6 +4124,15 @@ impl DataCraftApp {
         if cfg.read_only {
             self.revoke_editing(id);
         }
+        // In the other open workspaces its sessions go on; the next one connects as it is now.
+        self.with_hidden(|app| {
+            if let Some(c) = app.conn_mut(id) {
+                c.cfg = cfg.clone();
+                if cfg.read_only {
+                    app.revoke_editing(id);
+                }
+            }
+        });
         if let Some(existing) = self.conn_mut(id) {
             existing.cfg = cfg;
             if existing.status != ConnStatus::Disconnected {
@@ -3895,7 +4146,7 @@ impl DataCraftApp {
                 c.conn = Some(id);
             }
         }
-        self.persist_connections();
+        self.persist_connection(id);
         self.info(tr("Connection saved"));
     }
 
@@ -3918,12 +4169,23 @@ impl DataCraftApp {
     }
 
     fn delete_connection(&mut self, id: ConnId) {
+        self.drop_connection(id);
+        self.with_hidden(|app| app.drop_connection(id));
+        config::delete_secrets(id);
+        self.query_history.clear(&[id]);
+        self.workspaces.forget_connection(id);
+        self.write_connections(&[], &[id]);
+    }
+
+    /// Takes a deleted connection out of this workspace.
+    fn drop_connection(&mut self, id: ConnId) {
         self.cancel_startup_table(id);
         self.drop_transactions(id);
         self.worker.send(Request::Disconnect(id));
         self.conns.retain(|c| c.cfg.id != id);
         self.object_browser.organizations.retain(|o| o.conn != id);
-        config::delete_secrets(id);
+        self.filter_history.forget_connection(id);
+        self.closed_tabs.forget_connection(id);
         for c in self.consoles.iter_mut().filter(|c| c.conn == Some(id)) {
             c.conn = None;
             c.db = None;
@@ -3933,12 +4195,11 @@ impl DataCraftApp {
         // That connection's data editors no longer make sense.
         let active_id = self.consoles.get(self.active).map(|c| c.id);
         self.consoles
-            .retain(|c| !(c.table.is_some() && c.conn.is_none()));
+            .retain(|c| c.conn.is_some() || (c.table.is_none() && c.ddl.is_none()));
         self.active = active_id
             .and_then(|id| self.consoles.iter().position(|c| c.id == id))
             .unwrap_or(0)
             .min(self.consoles.len().saturating_sub(1));
-        self.persist_connections();
     }
 
     // ---------------------------------------------------------------- files
@@ -3951,38 +4212,13 @@ impl DataCraftApp {
         else {
             return;
         };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                let title = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-                let (conn, db) = self
-                    .consoles
-                    .get(self.active)
-                    .map(|c| (c.conn, c.db.clone()))
-                    .unwrap_or_default();
-                if let Some(i) = self.console_of_file(&path) {
-                    self.active = i;
-                    self.object_browser.active = false;
-                    self.dashboards.active = None;
-                    return;
-                }
-                let saved = crate::saved_consoles::text_hash(&text);
-                let i = self.new_console(conn, title, text);
-                self.consoles[i].db = db;
-                self.consoles[i].file = Some(crate::saved_consoles::ConsoleFile {
-                    path,
-                    managed: false,
-                    saved,
-                });
-            }
-            Err(e) => self.error(trf(
-                "Could not open {path}: {error}",
-                &[("path", &path.display()), ("error", &e)],
-            )),
-        }
+        self.open_file(&path);
     }
 
     fn save_console_as(&mut self) {
-        let Some(console) = self.consoles.get(self.active).filter(|c| c.table.is_none()) else {
+        let Some(console) =
+            (self.consoles.get(self.active)).filter(|c| c.table.is_none() && c.ddl.is_none())
+        else {
             return;
         };
         let Some(path) = rfd::FileDialog::new()
@@ -4006,6 +4242,7 @@ impl DataCraftApp {
                     path,
                     managed: false,
                     saved,
+                    conflict: false,
                 });
                 self.refresh_saved_consoles();
             }
@@ -4076,7 +4313,7 @@ impl DataCraftApp {
         let mut wrote = false;
         let mut error = None;
         for c in &mut self.consoles {
-            if c.table.is_some() || c.routine.is_some() {
+            if c.table.is_some() || c.routine.is_some() || c.ddl.is_some() {
                 continue;
             }
             let before = c.file.as_ref().map(|f| f.saved);
@@ -4115,6 +4352,7 @@ impl DataCraftApp {
                     managed: path.starts_with(crate::saved_consoles::root()),
                     path,
                     saved,
+                    conflict: false,
                 });
             }
             Err(e) => self.error(trf(
@@ -4197,8 +4435,9 @@ impl DataCraftApp {
         }
         let Some(dir) = path.parent() else { return };
         let to = crate::saved_consoles::free_path(dir, name, Some(path));
-        if let Err(e) = crate::saved_consoles::rename(path, &to) {
-            self.error(trf("Could not save: {error}", &[("error", &e)]));
+        match crate::saved_consoles::rename(path, &to) {
+            Ok(()) => self.closed_tabs.rename_file(path, &to, name),
+            Err(e) => self.error(trf("Could not save: {error}", &[("error", &e)])),
         }
         self.refresh_saved_consoles();
     }
@@ -4207,6 +4446,7 @@ impl DataCraftApp {
         if let Some(i) = self.console_of_file(path) {
             self.remove_console(i, false);
         }
+        self.closed_tabs.forget_file(path);
         if let Err(e) = std::fs::remove_file(path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
@@ -4227,7 +4467,7 @@ impl DataCraftApp {
     fn tab_close_indices(&self, id: u64, which: CloseResults) -> Vec<usize> {
         // Console IDs start at 1; 0 identifies the leading Objects tab.
         if id == 0 {
-            return (0..self.consoles.len()).collect();
+            return self.unpinned_tabs();
         }
         let Some(i) = self.consoles.iter().position(|c| c.id == id) else {
             return Vec::new();
@@ -4240,6 +4480,9 @@ impl DataCraftApp {
             CloseResults::All => CloseResults::All,
         }
         .indices(self.consoles.len())
+        .into_iter()
+        .filter(|&i| matches!(which, CloseResults::One(_)) || !self.consoles[i].pinned)
+        .collect()
     }
 
     fn close_tabs_now(&mut self, id: u64, which: CloseResults) {
@@ -4265,8 +4508,14 @@ impl DataCraftApp {
     fn remove_console(&mut self, idx: usize, keep: bool) {
         if idx < self.consoles.len() {
             let mut c = self.consoles.remove(idx);
-            if keep && c.table.is_none() && c.routine.is_none() {
+            self.files.used_with.extend(files::used_with(&c));
+            if keep && c.table.is_none() && c.routine.is_none() && c.ddl.is_none() {
                 let result = save_console_file(&mut c);
+                if c.file.as_ref().is_some_and(|f| f.conflict) {
+                    // Asked about first: closing would lose this text.
+                    self.consoles.insert(idx, c);
+                    return;
+                }
                 if let Some(file) = c.file.as_ref().filter(|f| f.managed)
                     && c.text.trim().is_empty()
                 {
@@ -4276,6 +4525,9 @@ impl DataCraftApp {
                     self.error(trf("Could not save: {error}", &[("error", &e)]));
                 }
                 self.refresh_saved_consoles();
+            }
+            if keep {
+                self.closed_tabs.remember(idx, &c);
             }
             if c.manual_tx {
                 self.worker.send(Request::ReleaseConsole { console: c.id });
@@ -4305,7 +4557,7 @@ impl DataCraftApp {
     // ---------------------------------------------------------------- UI
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.navigation_shortcuts(ctx) {
+        if self.search_shortcut(ctx) || self.navigation_shortcuts(ctx) {
             return;
         }
         // IDE zoom (⌘= / ⌘+ / ⌘- / ⌘0) and editor font (⌥⌘= / ⌥⌘-). The ⌥ variants go
@@ -4338,6 +4590,12 @@ impl DataCraftApp {
         if self.modal_open() {
             return;
         }
+        // Not AltGr+S, which types a letter on some layouts.
+        let settings = Modifiers::COMMAND | Modifiers::ALT;
+        if ctx.input_mut(|i| console::take_key(i, settings, Key::S)) {
+            self.open_settings(settings::Page::default());
+            return;
+        }
         // A dashboard tab hides the consoles: their shortcuts don't apply.
         let in_objects = self.object_browser.active || self.dashboards.active.is_some();
         let in_table = !in_objects
@@ -4345,6 +4603,10 @@ impl DataCraftApp {
                 .consoles
                 .get(self.active)
                 .is_some_and(|c| c.table.is_some());
+        if self.ddl_shown() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::R)) {
+            self.refresh_ddl(ctx, self.active);
+            return;
+        }
         let unfocused = ctx.memory(|m| m.focused().is_none());
         let (back, forward) = ctx.input_mut(|i| {
             (
@@ -4354,6 +4616,21 @@ impl DataCraftApp {
         });
         if back || forward {
             self.key_history(forward);
+        }
+        let (close_tab, reopen_tab) = ctx.input_mut(|i| {
+            (
+                // The macOS menu has ⌘W, which selects words in the editor elsewhere.
+                !cfg!(target_os = "macos") && i.consume_key(Modifiers::COMMAND, Key::F4),
+                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::T),
+            )
+        });
+        if close_tab {
+            self.close_active_tab();
+            return;
+        }
+        if reopen_tab {
+            self.reopen_closed_tab();
+            return;
         }
         let (run_all, run, new_console, reload, quit, save) = ctx.input_mut(|i| {
             let run_all = !in_objects
@@ -4404,6 +4681,10 @@ impl DataCraftApp {
             || self.dashboards.has_dialog()
             || self.dialog.is_some()
             || self.confirm_delete.is_some()
+            || self.workspace_window.is_some()
+            || self.tabs.asking()
+            || self.files.dialog.is_some()
+            || self.has_file_conflict()
             || self.console_file_dialog.is_some()
             || self.confirm_analyze.is_some()
             || self.create.is_some()
@@ -4420,7 +4701,6 @@ impl DataCraftApp {
             || self.compare.is_some()
             || self.mask_export.is_some()
             || self.user_dialog.is_some()
-            || self.show_shortcuts
             || self.show_about
             || self.show_settings
             || self.preview.as_ref().is_some_and(|p| p.visible)
@@ -4429,6 +4709,7 @@ impl DataCraftApp {
             || self.tx_prompt.is_some()
             || self.modify.is_some()
             || self.navigation.is_open()
+            || self.search.is_some()
             || (!self.object_browser.active
                 && self
                     .consoles
@@ -4466,6 +4747,7 @@ impl DataCraftApp {
         // A console: save it to its file now (it is also saved while typing).
         if let Some(c) = self.consoles.get_mut(self.active)
             && c.table.is_none()
+            && c.ddl.is_none()
         {
             match save_console_file(c) {
                 Ok(_) => {
@@ -4483,98 +4765,103 @@ impl DataCraftApp {
     /// Native macOS menu commands. The menu takes their accelerators (⌘↩, ⌘S, ⌘=...), so the
     /// equivalent shortcuts in `shortcuts` only act if the menu was not installed.
     fn menu_commands(&mut self, ctx: &egui::Context) {
-        use crate::native_menu::MenuCommand as M;
         let Some(menu) = self.native_menu.as_ref() else {
             return;
         };
-        let cmds = menu.poll();
-        for cmd in cmds {
-            let modal = self.modal_open();
-            match cmd {
-                M::About => self.show_about = true,
-                M::CheckUpdates => self.check_for_updates(ctx),
-                M::Settings => self.show_settings = true,
-                M::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                M::NewConnection if !modal => self.open_new_connection_dialog(),
-                M::NewConsole if !modal => self.new_console_here(),
-                M::OpenSql if !modal => self.open_sql_file(),
-                M::NewDashboard if !modal => self.dashboards.new_dashboard(),
-                M::SaveSqlAs if !modal && self.console_shown() => self.save_console_as(),
-                M::ImportDataGripConsoles if !modal => self.import_datagrip_consoles(),
-                M::CloseTab if !modal && self.dashboards.active.is_some() => {
-                    if let Some(id) = self.dashboards.active {
-                        self.close_dashboard(id);
-                    }
-                }
-                M::CloseTab if !modal && self.object_browser.active => {
-                    self.object_browser.active = false;
-                    self.object_browser.scope = None;
-                }
-                M::CloseTab if !modal && !self.consoles.is_empty() => {
-                    self.close_console(self.active)
-                }
-                // In a console: find in the editor; elsewhere: filter the explorer.
-                M::Find if !modal => {
-                    if self.object_browser.active {
-                        ctx.memory_mut(|m| m.request_focus(egui::Id::new("object_search")));
-                    } else if let Some(c) = self
-                        .consoles
-                        .get_mut(self.active)
-                        .filter(|_| self.dashboards.active.is_none())
-                    {
-                        c.open_find(false);
-                    } else {
-                        self.show_explorer = true;
-                        self.explorer.show_filter = true;
-                    }
-                }
-                M::ToggleExplorer => self.show_explorer = !self.show_explorer,
-                M::Navigate(cmd) if !modal => self.navigation_command(ctx, cmd),
-                M::ToggleResults => self.show_results = !self.show_results,
-                M::ThemeLight => self.dark = false,
-                M::ThemeDark => self.dark = true,
-                M::ZoomIn => self.zoom = zoom_in(self.zoom),
-                M::ZoomOut => self.zoom = zoom_out(self.zoom),
-                M::ZoomReset => self.zoom = 1.0,
-                M::FontBigger => self.font_size = (self.font_size + 1.0).min(32.0),
-                M::FontSmaller => self.font_size = (self.font_size - 1.0).max(8.0),
-                M::FontReset => self.font_size = DEFAULT_FONT_SIZE,
-                M::Run if !modal && self.console_shown() => self.run_console(self.active, false),
-                M::RunAll if !modal && self.console_shown() => self.run_console(self.active, true),
-                M::SaveChanges if !modal && self.console_shown() => self.save_active_changes(),
-                M::Reload if self.dashboards.active.is_some() => {}
-                // ⌘R: reload in the data editor, replace in a console (like DataGrip).
-                M::Reload if !modal => {
-                    if self.object_browser.active {
-                        if let Some(scope) = &self.object_browser.scope {
-                            self.load_database(scope.conn, scope.db.clone());
-                        }
-                    } else if let Some(c) = self
-                        .consoles
-                        .get_mut(self.active)
-                        .filter(|c| c.table.is_none())
-                    {
-                        c.open_find(true);
-                    } else {
-                        self.reload_active();
-                    }
-                }
-                // No help website: shows the app info window.
-                M::Help => self.show_about = true,
-                M::Shortcuts => self.show_shortcuts = true,
-                _ => {}
-            }
+        for cmd in menu.poll() {
+            self.menu_command(ctx, cmd);
         }
         if let Some(menu) = self.native_menu.as_ref() {
-            menu.sync(self.dark, self.show_explorer, self.show_results);
+            menu.sync(
+                self.custom_theme.is_none().then_some(self.dark),
+                self.show_explorer,
+                self.show_results,
+            );
         }
     }
 
-    /// Main application menu (under the "DataCraft ⌄" project widget).
+    fn menu_command(&mut self, ctx: &egui::Context, cmd: crate::native_menu::MenuCommand) {
+        use crate::native_menu::MenuCommand as M;
+        let modal = self.modal_open();
+        match cmd {
+            M::About => self.show_about = true,
+            M::CheckUpdates => self.check_for_updates(ctx),
+            M::Settings => self.open_settings(settings::Page::default()),
+            M::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            M::NewConnection if !modal => self.open_new_connection_dialog(),
+            M::OpenFolder if !modal && self.workspaces.kept() => self.pick_workspace_folder(),
+            M::NewWorkspace if !modal && self.workspaces.kept() => self.new_workspace(),
+            M::ManageWorkspaces if !modal && self.workspaces.kept() => self.manage_workspaces(),
+            M::NewConsole if !modal => self.new_console_here(),
+            M::OpenSql if !modal => self.open_sql_file(),
+            M::NewDashboard if !modal => self.dashboards.new_dashboard(),
+            M::SaveSqlAs if !modal && self.console_shown() => self.save_console_as(),
+            M::ImportDataGripConsoles if !modal => self.import_datagrip_consoles(),
+            M::CloseTab if !modal => self.close_active_tab(),
+            M::ReopenTab if !modal => self.reopen_closed_tab(),
+            M::Search if !modal => self.open_search(ctx),
+            // In a console: find in the editor; elsewhere: filter the explorer.
+            M::Find if !modal => {
+                if self.object_browser.active {
+                    ctx.memory_mut(|m| m.request_focus(egui::Id::new("object_search")));
+                } else if let Some(c) = self
+                    .consoles
+                    .get_mut(self.active)
+                    .filter(|_| self.dashboards.active.is_none())
+                {
+                    c.open_find(false);
+                } else {
+                    self.show_explorer = true;
+                    self.explorer.show_filter = true;
+                }
+            }
+            M::ToggleExplorer => self.show_explorer = !self.show_explorer,
+            M::Navigate(cmd) if !modal => self.navigation_command(ctx, cmd),
+            M::ToggleResults => self.show_results = !self.show_results,
+            M::ThemeLight => self.pick_theme(false, None),
+            M::ThemeDark => self.pick_theme(true, None),
+            M::ZoomIn => self.zoom = zoom_in(self.zoom),
+            M::ZoomOut => self.zoom = zoom_out(self.zoom),
+            M::ZoomReset => self.zoom = 1.0,
+            M::FontBigger => self.font_size = (self.font_size + 1.0).min(32.0),
+            M::FontSmaller => self.font_size = (self.font_size - 1.0).max(8.0),
+            M::FontReset => self.font_size = DEFAULT_FONT_SIZE,
+            M::Run if !modal && self.console_shown() => self.run_console(self.active, false),
+            M::RunAll if !modal && self.console_shown() => self.run_console(self.active, true),
+            M::SaveChanges if !modal && self.console_shown() => self.save_active_changes(),
+            M::Reload if self.dashboards.active.is_some() => {}
+            // ⌘R: reload in the data editor, replace in a console (like DataGrip).
+            M::Reload if !modal => {
+                if self.object_browser.active {
+                    if let Some(scope) = &self.object_browser.scope {
+                        self.load_database(scope.conn, scope.db.clone());
+                    }
+                } else if let Some(c) = self
+                    .consoles
+                    .get_mut(self.active)
+                    .filter(|c| c.table.is_none())
+                {
+                    c.open_find(true);
+                } else {
+                    self.reload_active();
+                }
+            }
+            // No help website: shows the app info window.
+            M::Help => self.show_about = true,
+            M::Shortcuts => self.open_settings(settings::Page::Keymap),
+            _ => {}
+        }
+    }
+
+    /// The main menu under its button.
     fn app_menu(&mut self, ui: &mut Ui) {
         crate::ui::theme::menu(ui);
         ui.set_min_width(220.0);
-        ui.menu_button(tr("File"), |ui| {
+        self.main_menus(ui);
+    }
+
+    fn main_menus(&mut self, ui: &mut Ui) -> [egui::Response; 4] {
+        let file = ui.menu_button(tr("File"), |ui| {
             crate::ui::theme::menu(ui);
             if ui.button(tr("New data source…")).clicked() {
                 self.open_new_connection_dialog();
@@ -4612,11 +4899,8 @@ impl DataCraftApp {
                 .add_enabled(!demo, egui::Button::new(tr("Task scheduler…")))
                 .clicked()
             {
-                let configs: Vec<_> = self
-                    .conns
-                    .iter()
-                    .map(|connection| connection.cfg.clone())
-                    .collect();
+                // Tasks do not belong to a workspace: they may use any connection.
+                let configs = config::saved_connections();
                 self.scheduler = Some(crate::scheduler::dialog::Dialog::new(ui.ctx(), &configs));
                 ui.close();
             }
@@ -4624,7 +4908,7 @@ impl DataCraftApp {
                 && self
                     .consoles
                     .get(self.active)
-                    .is_some_and(|c| c.table.is_none());
+                    .is_some_and(|c| c.table.is_none() && c.ddl.is_none());
             if ui
                 .add_enabled(can_save, egui::Button::new(tr("Save console as .sql…")))
                 .clicked()
@@ -4633,8 +4917,14 @@ impl DataCraftApp {
                 self.save_console_as();
             }
             ui.separator();
-            if ui.button(tr("Settings…")).clicked() {
-                self.show_settings = true;
+            if ui
+                .add(
+                    egui::Button::new(tr("Settings…"))
+                        .shortcut_text(crate::shortcuts::format("⌥⌘S")),
+                )
+                .clicked()
+            {
+                self.open_settings(settings::Page::default());
                 ui.close();
             }
             ui.separator();
@@ -4645,9 +4935,16 @@ impl DataCraftApp {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
-        ui.menu_button(tr("View"), |ui| self.view_menu(ui));
-        ui.menu_button(tr("Navigate"), |ui| {
+        let view = ui.menu_button(tr("View"), |ui| self.view_menu(ui));
+        let navigate = ui.menu_button(tr("Navigate"), |ui| {
             crate::ui::theme::menu(ui);
+            let item = egui::Button::new(tr("Search everywhere…"))
+                .shortcut_text(crate::shortcuts::format("⇧⇧"));
+            if ui.add(item).clicked() {
+                self.open_search(ui.ctx());
+                ui.close();
+            }
+            ui.separator();
             for &(cmd, label, key) in console::navigation::ACTIONS {
                 if ui
                     .add(egui::Button::new(tr(label)).shortcut_text(crate::shortcuts::format(key)))
@@ -4658,10 +4955,10 @@ impl DataCraftApp {
                 }
             }
         });
-        ui.menu_button(tr("Help"), |ui| {
+        let help = ui.menu_button(tr("Help"), |ui| {
             crate::ui::theme::menu(ui);
             if ui.button(tr("Keyboard shortcuts…")).clicked() {
-                self.show_shortcuts = true;
+                self.open_settings(settings::Page::Keymap);
                 ui.close();
             }
             if ui.button(tr("Check for Updates…")).clicked() {
@@ -4673,20 +4970,113 @@ impl DataCraftApp {
                 ui.close();
             }
         });
+        [
+            file.response,
+            view.response,
+            navigate.response,
+            help.response,
+        ]
+    }
+
+    /// Islands (`None`) or an imported theme; one that is gone falls back to Islands.
+    fn pick_theme(&mut self, dark: bool, name: Option<String>) {
+        let theme = self.themes.iter().find(|t| Some(&t.name) == name.as_ref());
+        self.dark = theme.map_or(dark, |t| t.dark);
+        theme::set_custom(theme);
+        self.custom_theme = theme.map(|t| t.name.clone());
+        self.applied_dark = None;
+    }
+
+    fn theme_menu(&mut self, ui: &mut Ui) {
+        crate::ui::theme::menu(ui);
+        let mut picked = None;
+        for (dark, name) in [(false, "Islands Light"), (true, "Islands Dark")] {
+            let current = self.custom_theme.is_none() && self.dark == dark;
+            if ui.radio(current, name).clicked() {
+                picked = Some((dark, None));
+            }
+        }
+        // A single plugin may bring dozens of themes: the menu opens at the one in use.
+        let shown = ui.id().with("themes-shown");
+        let pass = ui.ctx().cumulative_pass_nr();
+        let last = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shown), pass));
+        let opened = last + 1 < pass;
+        egui::ScrollArea::vertical()
+            .id_salt("imported-themes")
+            .max_height(300.0)
+            .show(ui, |ui| {
+                for t in &self.themes {
+                    let current = self.custom_theme.as_ref() == Some(&t.name);
+                    let row = ui.radio(current, &t.name);
+                    if current && opened {
+                        row.scroll_to_me(Some(egui::Align::Center));
+                    }
+                    if row.clicked() {
+                        picked = Some((t.dark, Some(t.name.clone())));
+                    }
+                }
+            });
+        if let Some((dark, name)) = picked {
+            self.pick_theme(dark, name);
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .button(tr("Import JetBrains theme…"))
+            .on_hover_text(tr(
+                "Theme plugins (.jar, .zip), .theme.json themes and .icls editor schemes",
+            ))
+            .clicked()
+        {
+            ui.close();
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title(tr("Import JetBrains Theme"))
+                .add_filter("JetBrains", &["jar", "zip", "json", "icls", "xml"])
+                .pick_file()
+            {
+                self.import_theme(&path);
+            }
+        }
+        if let Some(name) = self.custom_theme.clone()
+            && ui
+                .button(trf("Remove “{name}”", &[("name", &name)]))
+                .clicked()
+        {
+            ui.close();
+            match custom_theme::remove(&name) {
+                Ok(()) => {
+                    self.themes.retain(|t| t.name != name);
+                    self.pick_theme(self.dark, None);
+                }
+                Err(e) => self.error(trf("Could not remove the theme: {error}", &[("error", &e)])),
+            }
+        }
+    }
+
+    fn import_theme(&mut self, path: &std::path::Path) {
+        let imported = custom_theme::import(path)
+            .and_then(|themes| custom_theme::save(&themes).map(|()| themes));
+        match imported {
+            Ok(themes) => {
+                self.themes = custom_theme::load();
+                self.pick_theme(self.dark, Some(themes[0].name.clone()));
+                self.info(custom_theme::imported_message(&themes));
+            }
+            Err(e) => self.error(trf("Could not import the theme: {error}", &[("error", &e)])),
+        }
     }
 
     fn view_menu(&mut self, ui: &mut Ui) {
         crate::ui::theme::menu(ui);
         let p = palette(self.dark);
-        ui.label(RichText::new(tr("Theme")).small().color(p.muted));
-        if ui.radio(!self.dark, "Islands Light").clicked() {
-            self.dark = false;
-            ui.close();
-        }
-        if ui.radio(self.dark, "Islands Dark").clicked() {
-            self.dark = true;
-            ui.close();
-        }
+        let theme = match &self.custom_theme {
+            Some(name) => name,
+            None if self.dark => "Islands Dark",
+            None => "Islands Light",
+        };
+        ui.menu_button(format!("{} ({theme})", tr("Theme")), |ui| {
+            self.theme_menu(ui)
+        });
         ui.separator();
         ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
         ui.checkbox(&mut self.show_results, tr("Services (results)"));
@@ -4701,15 +5091,7 @@ impl DataCraftApp {
         } else {
             format!("{} / Language", tr("Language"))
         };
-        ui.menu_button(language, |ui| {
-            crate::ui::theme::menu(ui);
-            for lang in Lang::ALL {
-                if ui.radio(i18n::lang() == lang, lang.native_name()).clicked() {
-                    self.set_language(lang);
-                    ui.close();
-                }
-            }
-        });
+        ui.menu_button(language, |ui| self.language_menu(ui));
         ui.separator();
         ui.label(
             RichText::new(trf(
@@ -4736,73 +5118,20 @@ impl DataCraftApp {
         }
     }
 
-    /// Settings → Fonts: the interface and editor fonts, each with its size. The lists hold
-    /// the bundled font and the installed ones (only monospaced ones for the editor).
-    fn font_settings(&mut self, ui: &mut Ui) {
-        let p = palette(self.dark);
-        ui.label(RichText::new(tr("Fonts")).small().color(p.muted));
-        let families = crate::ui::fonts::families(ui.ctx());
-        let options = |bundled: &str, installed: Option<&Vec<String>>| {
-            let mut names = vec![bundled.to_owned()];
-            names.extend(installed.into_iter().flatten().cloned());
-            names.sort_by_key(|n| n.to_lowercase());
-            names.dedup();
-            names
-        };
-        let ui_fonts = options(theme::INTER, families.map(|f| &f.all));
-        let editor_fonts = options(theme::JETBRAINS_MONO, families.map(|f| &f.mono));
-        egui::Grid::new("font_settings")
-            .num_columns(3)
-            .spacing([8.0, 6.0])
-            .show(ui, |ui| {
-                ui.label(tr("Interface:"));
-                font_combo(
-                    ui,
-                    "ui_font",
-                    &mut self.fonts.ui,
-                    theme::default_ui_font(),
-                    &ui_fonts,
-                );
-                ui.add(
-                    egui::DragValue::new(&mut self.ui_font_size)
-                        .range(UI_FONT_MIN..=UI_FONT_MAX)
-                        .speed(0.1)
-                        .fixed_decimals(0)
-                        .suffix(" pt"),
-                );
-                ui.end_row();
-                ui.label(tr("Editor:"));
-                font_combo(
-                    ui,
-                    "editor_font",
-                    &mut self.fonts.editor,
-                    theme::JETBRAINS_MONO,
-                    &editor_fonts,
-                );
-                ui.add(
-                    egui::DragValue::new(&mut self.font_size)
-                        .range(8.0..=32.0)
-                        .speed(0.1)
-                        .fixed_decimals(0)
-                        .suffix(" pt"),
-                );
-                ui.end_row();
-            });
-        self.ui_font_size = self.ui_font_size.round();
-        self.font_size = self.font_size.round();
-        if families.is_none() {
-            ui.label(
-                RichText::new(tr("Reading the installed fonts…"))
-                    .small()
-                    .color(p.muted),
-            );
+    fn language_menu(&mut self, ui: &mut Ui) {
+        crate::ui::theme::menu(ui);
+        for lang in Lang::ALL {
+            if ui.radio(i18n::lang() == lang, lang.native_name()).clicked() {
+                self.set_language(lang, Some(lang));
+                ui.close();
+            }
         }
     }
 
     /// Changes the interface language, remembers it and relabels the native menu.
-    fn set_language(&mut self, lang: Lang) {
+    fn set_language(&mut self, lang: Lang, chosen: Option<Lang>) {
         i18n::set_lang(lang);
-        self.lang = Some(lang);
+        self.lang = chosen;
         if let Some(menu) = self.native_menu.as_ref() {
             menu.relabel();
         }
@@ -4853,7 +5182,9 @@ impl DataCraftApp {
 
     /// Top bar unified with the title (main toolbar).
     fn title_bar(&mut self, ui: &mut Ui) {
+        use MainMenu::Separate;
         let p = palette(self.dark);
+        let menu = self.shown_menu();
         let rect = ui.max_rect();
         let mut drag_left = rect.left();
         let mut drag_right = rect.right();
@@ -4863,53 +5194,44 @@ impl DataCraftApp {
                 theme::Side::Left => {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     // Reserve traffic-light space only on macOS, independent of IDE zoom.
-                    let zoom = ui.ctx().zoom_factor().max(0.1);
-                    ui.add_space(crate::ui::window_chrome::leading_space(
-                        cfg!(target_os = "macos"),
-                        fullscreen,
-                        zoom,
-                    ));
-
-                    // Project widget uses the same mark as the native window and executable.
-                    let font = theme::bold(13.0);
-                    let galley = ui
-                        .painter()
-                        .layout_no_wrap("DataCraft".into(), font, p.text);
-                    let w = 8.0 + 20.0 + 8.0 + galley.size().x + 4.0 + 14.0 + 8.0;
-                    let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-                    if resp.hovered() || resp.is_pointer_button_down_on() {
-                        ui.painter().rect_filled(
-                            r,
-                            6.0,
-                            if resp.is_pointer_button_down_on() {
-                                p.pressed
-                            } else {
-                                p.hover
-                            },
-                        );
+                    let lights = cfg!(target_os = "macos") && !fullscreen;
+                    if lights {
+                        let zoom = ui.ctx().zoom_factor().max(0.1);
+                        ui.add_space(crate::ui::window_chrome::leading_space(true, false, zoom));
                     }
-                    let sq = Rect::from_min_size(
-                        pos2(r.left() + 8.0, r.center().y - 10.0),
-                        vec2(20.0, 20.0),
-                    );
-                    crate::ui::branding::paint(ui, sq);
-                    ui.painter().galley(
-                        pos2(sq.right() + 8.0, r.center().y - galley.size().y / 2.0),
-                        galley.clone(),
-                        p.text,
-                    );
-                    icons::paint(
-                        ui.painter(),
-                        Rect::from_min_size(
-                            pos2(sq.right() + 8.0 + galley.size().x + 4.0, r.center().y - 7.0),
-                            vec2(14.0, 14.0),
-                        ),
-                        Ico::ChevronDown,
-                        p.muted,
-                        &p,
-                        true,
-                    );
-                    egui::Popup::menu(&resp).show(|ui| self.app_menu(ui));
+                    // What comes first is centered over the icons of the left stripe.
+                    match menu {
+                        MainMenu::Hamburger => {
+                            if !lights {
+                                ui.add_space(5.0);
+                            }
+                            let name = tr("Main menu");
+                            let resp = stripe_button(ui, Ico::Menu, false, name);
+                            resp.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+                            });
+                            egui::Popup::menu(&resp).show(|ui| self.app_menu(ui));
+                            ui.add_space(6.0);
+                        }
+                        MainMenu::Merged => {
+                            self.menu_bar(ui);
+                            ui.add_space(6.0);
+                        }
+                        Separate => ui.add_space(4.0),
+                    }
+                    // Without workspaces (demo mode), the name of the app is in their place.
+                    if !self.workspaces.kept() {
+                        let (mark, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                        crate::ui::branding::paint(ui, mark);
+                        ui.add_space(4.0);
+                        let name = RichText::new("DataCraft").font(theme::title(13.0));
+                        ui.label(name.color(p.text));
+                        ui.add_space(4.0);
+                    }
+
+                    if self.workspaces.kept() {
+                        self.workspace_button(ui);
+                    }
 
                     // Active tab's connection selector.
                     let object_scope = self
@@ -4933,7 +5255,10 @@ impl DataCraftApp {
                     };
                     let busy = self.object_browser.active
                         || self.consoles.get(self.active).is_some_and(|c| {
-                            c.is_busy() || c.table.is_some() || c.routine.is_some()
+                            c.is_busy()
+                                || c.table.is_some()
+                                || c.routine.is_some()
+                                || c.ddl.is_some()
                         });
                     let resp = theme::flat_button(
                         ui,
@@ -4982,11 +5307,8 @@ impl DataCraftApp {
                     drag_left = ui.min_rect().right();
                 }
                 theme::Side::Right => {
-                    if cfg!(target_os = "windows") {
-                        if let Some(command) = crate::ui::window_chrome::controls(ui) {
-                            ui.ctx().send_viewport_cmd(command);
-                        }
-                        ui.add_space(8.0);
+                    if menu != Separate {
+                        window_controls(ui);
                     }
                     ui.add_space(5.0);
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -5003,34 +5325,79 @@ impl DataCraftApp {
                                     .speed(10),
                             );
                         });
+                        ui.separator();
+                        if ui
+                            .add(
+                                egui::Button::new(tr("Settings…"))
+                                    .shortcut_text(crate::shortcuts::format("⌥⌘S")),
+                            )
+                            .clicked()
+                        {
+                            self.open_settings(settings::Page::default());
+                            ui.close();
+                        }
                     });
-                    if theme::icon_button_sized(ui, Ico::Search, true, tr("Search tables"), 30.0)
-                        .clicked()
-                    {
-                        self.show_explorer = true;
-                        self.explorer.show_filter = !self.explorer.show_filter;
+                    let keys = crate::shortcuts::format("⇧⇧");
+                    let hint = format!("{} ({keys})", tr("Search everywhere"));
+                    if theme::icon_button_sized(ui, Ico::Search, true, &hint, 30.0).clicked() {
+                        self.open_search(ui.ctx());
                     }
                     drag_right = ui.min_rect().left();
                 }
             });
         });
-        if drag_right > drag_left {
-            let drag_rect =
-                Rect::from_min_max(pos2(drag_left, rect.top()), pos2(drag_right, rect.bottom()));
-            let drag = ui.interact(
-                drag_rect,
-                egui::Id::new("title_bar_drag"),
-                Sense::click_and_drag(),
-            );
-            if drag.drag_started_by(egui::PointerButton::Primary) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if drag.double_clicked() {
-                let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-            }
+        drag_area(ui, "title_bar_drag", rect, drag_left, drag_right);
+    }
+
+    /// The main menu as it is shown: macOS has it in its own bar, so here it stays out of the way.
+    fn shown_menu(&self) -> MainMenu {
+        if cfg!(target_os = "macos") {
+            MainMenu::Hamburger
+        } else {
+            self.main_menu
         }
+    }
+
+    /// The mark of the app, over the left stripe, and its menus.
+    fn menu_bar(&mut self, ui: &mut Ui) {
+        ui.add_space(10.0);
+        let (mark, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+        crate::ui::branding::paint(ui, mark);
+        ui.add_space(6.0);
+        ui.scope(|ui| {
+            egui::containers::menu::menu_style(ui.style_mut());
+            ui.spacing_mut().button_padding = vec2(8.0, 4.0);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let menus = self.main_menus(ui);
+            // With one open, the pointer goes from one to the next.
+            let open = |menu: &egui::Response| {
+                egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(menu))
+            };
+            if menus.iter().any(open)
+                && let Some(menu) = menus.iter().find(|m| m.hovered() && !open(m))
+            {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(menu));
+            }
+        });
+    }
+
+    /// The main menu in a row of its own, which is the title bar then.
+    fn menu_row(&mut self, ui: &mut Ui) {
+        let rect = ui.max_rect();
+        let (mut left, mut right) = (rect.left(), rect.right());
+        ui.horizontal_centered(|ui| {
+            theme::split_row(ui, |ui, side| match side {
+                theme::Side::Left => {
+                    self.menu_bar(ui);
+                    left = ui.min_rect().right();
+                }
+                theme::Side::Right => {
+                    window_controls(ui);
+                    right = ui.min_rect().left();
+                }
+            });
+        });
+        drag_area(ui, "menu_row_drag", rect, left, right);
     }
 
     /// Changes the active console's connection (if it is not busy).
@@ -5039,7 +5406,8 @@ impl DataCraftApp {
             .conn(id)
             .is_some_and(|c| matches!(c.status, ConnStatus::Disconnected | ConnStatus::Error(_)));
         if let Some(c) = self.consoles.get_mut(self.active) {
-            if c.is_busy() || c.table.is_some() || c.routine.is_some() || c.conn == Some(id) {
+            let fixed = c.table.is_some() || c.routine.is_some() || c.ddl.is_some();
+            if c.is_busy() || fixed || c.conn == Some(id) {
                 return;
             }
             // A Manual console releases its own session first (asking if a transaction is open).
@@ -5090,6 +5458,9 @@ impl DataCraftApp {
             crate::ui::theme::menu(ui);
             ui.checkbox(&mut self.show_explorer, tr("Database Explorer"));
             ui.checkbox(&mut self.show_results, tr("Services"));
+            if self.workspaces.kept() {
+                ui.checkbox(&mut self.show_files, tr("Files"));
+            }
         });
 
         let mut bottom = ui.new_child(
@@ -5114,7 +5485,7 @@ impl DataCraftApp {
         }
         if stripe_button(
             &mut bottom,
-            Ico::Terminal,
+            Ico::NewConsole,
             false,
             &crate::shortcuts::format(tr("New console (⇧⌘N)")),
         )
@@ -5171,6 +5542,11 @@ impl DataCraftApp {
             let c = bell.rect.right_top() + vec2(-9.0, 9.0);
             top.painter()
                 .circle_filled(c, 3.0, palette(self.dark).accent);
+        }
+        if self.workspaces.kept()
+            && stripe_button(&mut top, Ico::Folder, self.show_files, tr("Files")).clicked()
+        {
+            self.show_files = !self.show_files;
         }
         let structure = stripe_button(&mut top, Ico::Structure, false, tr("Tab structure"));
         let sql_editor = self.console_shown()
@@ -5242,7 +5618,13 @@ impl DataCraftApp {
                                     t.table.clone(),
                                 ));
                             }
-                            None => crumbs.push((Some(Ico::Console), c.title.clone())),
+                            None => {
+                                let icon = match &c.ddl {
+                                    Some(_) => Ico::Ddl,
+                                    None => Ico::Console,
+                                };
+                                crumbs.push((Some(icon), c.title.clone()))
+                            }
                         }
                     }
                     let n = crumbs.len();
@@ -5388,6 +5770,15 @@ impl DataCraftApp {
         let mut close_tabs = None;
         let mut close_objects = false;
         let mut dashboard_tab: Option<(u64, bool)> = None;
+        let mut pin = None;
+        let mut moved = None;
+        let mut reopen = false;
+        let can_reopen = !self.closed_tabs.is_empty();
+        let reopen_item = |ui: &mut Ui| {
+            let item = egui::Button::new(tr("Reopen closed tab"))
+                .shortcut_text(crate::shortcuts::format("⇧⌘T"));
+            ui.add_enabled(can_reopen, item).clicked()
+        };
         let w = ui.available_width();
         ui.allocate_ui_with_layout(
             vec2(w, 40.0),
@@ -5491,6 +5882,7 @@ impl DataCraftApp {
                                             }
                                         });
                                     }
+                                    let mut drag = tab_order::Drag::default();
                                     for (i, c) in self.consoles.iter().enumerate() {
                                         if let Some((id, name)) = self.renaming.as_mut()
                                             && *id == c.id
@@ -5506,6 +5898,7 @@ impl DataCraftApp {
                                                     Some(egui::Align::Center),
                                                 );
                                             }
+                                            drag.tabs.push(resp.rect);
                                             resp.request_focus();
                                             let (enter, esc) = ui.input(|i| {
                                                 (
@@ -5530,19 +5923,7 @@ impl DataCraftApp {
                                             }
                                             continue;
                                         }
-                                        let ico = if let Some(editor) = &c.routine {
-                                            if editor.reference.kind
-                                                == crate::db::routines::RoutineKind::Function
-                                            {
-                                                Ico::Function
-                                            } else {
-                                                Ico::Procedure
-                                            }
-                                        } else if c.table.is_some() {
-                                            Ico::Table
-                                        } else {
-                                            Ico::Console
-                                        };
+                                        let ico = c.icon();
                                         let busy = c.is_busy();
                                         let title = if busy {
                                             format!("{} …", c.title)
@@ -5551,13 +5932,24 @@ impl DataCraftApp {
                                         } else {
                                             c.title.clone()
                                         };
-                                        let (resp, closed) = theme::tab(
+                                        let button = if c.pinned {
+                                            theme::TabButton::Unpin
+                                        } else {
+                                            theme::TabButton::Close
+                                        };
+                                        let (resp, clicked) = theme::tab_with(
                                             ui,
                                             self.console_shown() && i == self.active,
                                             Some(ico),
                                             &title,
-                                            true,
+                                            Some(button),
+                                            Sense::click_and_drag(),
                                         );
+                                        drag.tab(i, &resp);
+                                        if clicked && c.pinned {
+                                            pin = Some((c.id, false));
+                                        }
+                                        let closed = clicked && !c.pinned;
                                         if reveal_tab == Some(c.id) {
                                             ui.scroll_to_rect(resp.rect, Some(egui::Align::Center));
                                         }
@@ -5581,17 +5973,18 @@ impl DataCraftApp {
                                         } else if resp.clicked() {
                                             activate = Some(i);
                                         }
-                                        if resp.double_clicked() && c.table.is_none() {
+                                        let can_rename = c.table.is_none() && c.ddl.is_none();
+                                        if resp.double_clicked() && can_rename {
                                             start_rename = Some((c.id, c.title.clone()));
                                         }
-                                        if resp.middle_clicked() {
+                                        if resp.middle_clicked() && !c.pinned {
                                             close = Some(i);
                                         }
                                         resp.context_menu(|ui| {
                                             crate::ui::theme::menu(ui);
                                             if ui
                                                 .add_enabled(
-                                                    c.table.is_none(),
+                                                    can_rename,
                                                     egui::Button::new(tr("Rename")),
                                                 )
                                                 .clicked()
@@ -5603,25 +5996,19 @@ impl DataCraftApp {
                                                 close = Some(i);
                                                 ui.close();
                                             }
-                                            for (label, which, enabled) in [
-                                                (
-                                                    tr("Close others"),
-                                                    CloseResults::Others(i),
-                                                    self.consoles.len() > 1
-                                                        || self.object_browser.scope.is_some(),
-                                                ),
-                                                (
-                                                    tr("Close to the left"),
-                                                    CloseResults::Left(i),
-                                                    i > 0 || self.object_browser.scope.is_some(),
-                                                ),
-                                                (
-                                                    tr("Close to the right"),
-                                                    CloseResults::Right(i),
-                                                    i + 1 < self.consoles.len(),
-                                                ),
-                                                (tr("Close all"), CloseResults::All, true),
+                                            for (label, which) in [
+                                                (tr("Close others"), CloseResults::Others(i)),
+                                                (tr("Close to the left"), CloseResults::Left(i)),
+                                                (tr("Close to the right"), CloseResults::Right(i)),
+                                                (tr("Close all"), CloseResults::All),
                                             ] {
+                                                // The Objects tab is before all the others.
+                                                let objects = self.object_browser.scope.is_some()
+                                                    && !matches!(which, CloseResults::Right(_));
+                                                let enabled = objects
+                                                    || !self
+                                                        .tab_close_indices(c.id, which)
+                                                        .is_empty();
                                                 if ui
                                                     .add_enabled(enabled, egui::Button::new(label))
                                                     .clicked()
@@ -5630,8 +6017,24 @@ impl DataCraftApp {
                                                     ui.close();
                                                 }
                                             }
+                                            ui.separator();
+                                            let label = if c.pinned {
+                                                tr("Unpin tab")
+                                            } else {
+                                                tr("Pin tab")
+                                            };
+                                            if ui.button(label).clicked() {
+                                                pin = Some((c.id, !c.pinned));
+                                                ui.close();
+                                            }
+                                            if reopen_item(ui) {
+                                                reopen = true;
+                                                ui.close();
+                                            }
                                         });
                                     }
+                                    let pinned = self.pinned_tabs();
+                                    moved = drag.show(ui, pinned);
                                 });
                             });
                     },
@@ -5655,9 +6058,13 @@ impl DataCraftApp {
                             self.dashboards.new_dashboard();
                             ui.close();
                         }
+                        if reopen_item(ui) {
+                            reopen = true;
+                            ui.close();
+                        }
                         if ui
                             .add_enabled(
-                                !self.consoles.is_empty(),
+                                self.consoles.iter().any(|c| !c.pinned),
                                 egui::Button::new(tr("Close all")),
                             )
                             .clicked()
@@ -5708,7 +6115,9 @@ impl DataCraftApp {
         }
         if close_all
             && self.tx_guard(
-                self.consoles.iter().map(|c| c.id).collect(),
+                (self.consoles.iter().filter(|c| !c.pinned))
+                    .map(|c| c.id)
+                    .collect(),
                 transactions::TxThen::CloseAll,
             )
             && self.guard(Discard::CloseAll)
@@ -5729,6 +6138,15 @@ impl DataCraftApp {
         {
             self.close_tabs_now(id, which);
         }
+        if let Some((from, to)) = moved {
+            self.move_tab(from, to);
+        }
+        if let Some((id, pinned)) = pin {
+            self.pin_tab(id, pinned);
+        }
+        if reopen {
+            self.reopen_closed_tab();
+        }
         if close_objects {
             self.object_browser.scope = None;
             self.object_browser.active = false;
@@ -5738,7 +6156,8 @@ impl DataCraftApp {
         }
     }
 
-    fn central(&mut self, ui: &mut Ui) {
+    /// `actions`: those of the results panel, drawn before.
+    fn central(&mut self, ui: &mut Ui, mut actions: Vec<ConsoleAction>) {
         let p = palette(self.dark);
         self.sync_dashboard_focus();
         if self.dashboards.active.is_some() {
@@ -5791,48 +6210,7 @@ impl DataCraftApp {
             let db = c.db.clone();
             self.ensure_db_loaded(conn, db.as_deref());
         }
-        let is_console = self
-            .consoles
-            .get(self.active)
-            .is_some_and(|c| c.table.is_none() && c.routine.is_none());
-        let mut actions = Vec::new();
         let conn_list = self.conn_list();
-
-        if is_console && self.show_results {
-            // The editor (tabs + toolbar + a few lines) always keeps its room: the results
-            // panel cannot grow past what is left, even with short windows.
-            let avail = ui.available_height();
-            let max_results = (avail - 170.0).max(avail * 0.45).max(60.0);
-            let min_results = 120.0_f32.min(max_results);
-            egui::Panel::bottom(egui::Id::new("results_island"))
-                .resizable(true)
-                .default_size(300.0_f32.min(max_results))
-                .size_range(min_results..=max_results)
-                .show_separator_line(false)
-                .frame(egui::Frame::NONE.inner_margin(Margin {
-                    top: 2 * theme::ISLAND_GAP,
-                    ..Margin::ZERO
-                }))
-                .show(ui, |ui| {
-                    theme::fixed_island(ui, &p, |ui| {
-                        let idx = self.active;
-                        let console = &self.consoles[idx];
-                        let conn = console
-                            .conn
-                            .and_then(|id| self.conns.iter().find(|c| c.cfg.id == id));
-                        let cx = ConsoleCtx {
-                            connections: &conn_list,
-                            schemas: conn.and_then(|c| c.schemas(console.db.as_deref())),
-                            driver: conn.map(|c| c.cfg.driver).unwrap_or(Driver::Postgres),
-                            dark: self.dark,
-                            font_size: self.font_size,
-                            columns: None,
-                            auto_complete: self.auto_complete,
-                        };
-                        actions.extend(self.consoles[idx].show_results(ui, &cx));
-                    });
-                });
-        }
 
         theme::island_frame(&p).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
@@ -5856,6 +6234,7 @@ impl DataCraftApp {
             }
             let idx = self.active.min(self.consoles.len() - 1);
             self.active = idx;
+            let join_keys = self.join_keys(idx);
             let console = &self.consoles[idx];
             let conn = console
                 .conn
@@ -5880,16 +6259,28 @@ impl DataCraftApp {
                 auto_complete: self.auto_complete,
             };
             let history = self.key_history_flags();
+            let recent_filters = self.recent_filters(idx);
+            let hover_cards = self.hover_cards(self.consoles[idx].id);
             let console = &mut self.consoles[idx];
             console
                 .navigation
                 .saved
                 .apply_settings(&self.navigation.settings);
+            console.hover_cards = hover_cards;
+            console.join_keys = join_keys;
+            if console.shows_history() {
+                let conns: Vec<ConnId> = self.conns.iter().map(|c| c.cfg.id).collect();
+                self.query_history.refresh();
+                console.past_queries = self.query_history.of(&conns);
+            }
             if let Some(t) = console.table.as_mut() {
                 t.history = history;
+                t.recent_filters = recent_filters;
             }
             let out = if console.routine.is_some() {
                 console.show_routine(ui, &cx)
+            } else if console.ddl.is_some() {
+                console.show_ddl(ui, &cx)
             } else if console.table.is_some() {
                 console.show_table(ui, &cx)
             } else {
@@ -5931,6 +6322,13 @@ impl DataCraftApp {
                         self.apply_filter_now(idx);
                     }
                 }
+                ConsoleAction::ClearQueryHistory(conn) => {
+                    // All of them: those of the workspace.
+                    let all = self.conns.iter().map(|c| c.cfg.id);
+                    let conns: Vec<ConnId> = all.filter(|c| conn.is_none_or(|x| x == *c)).collect();
+                    self.query_history.clear(&conns);
+                }
+                ConsoleAction::ClearFilterHistory => self.clear_filter_history(idx),
                 ConsoleAction::Page(page) => {
                     if let Some(id) = self.consoles.get(idx).map(|c| c.id)
                         && self.guard(Discard::Page(id, page))
@@ -5994,6 +6392,19 @@ impl DataCraftApp {
                         self.reload_table(idx);
                     }
                 }
+                ConsoleAction::Hover(position) => {
+                    self.hover(idx, position);
+                    ui.ctx().request_repaint();
+                }
+                ConsoleAction::OpenTable(table) => self.open_table(&table),
+                ConsoleAction::ShowDdl(console::DdlSource::Table(table)) => {
+                    self.generate(ui.ctx(), &table, Generate::Ddl)
+                }
+                ConsoleAction::ShowDdl(console::DdlSource::Routine(routine)) => {
+                    self.request_routine_ddl(routine)
+                }
+                ConsoleAction::RefreshDdl => self.refresh_ddl(ui.ctx(), idx),
+                ConsoleAction::DdlToConsole => self.ddl_to_console(idx),
                 ConsoleAction::Ddl => {
                     if let Some(c) = self.consoles.get(idx)
                         && let (Some(conn), Some(t)) = (c.conn, c.table.as_ref())
@@ -6244,6 +6655,13 @@ impl DataCraftApp {
                         "Delete “{name}”? This action cannot be undone.",
                         &[("name", &name)],
                     ));
+                    if let Some(others) = self.other_workspaces_with(id) {
+                        ui.add_space(6.0);
+                        ui.label(trf(
+                            "It is also deleted from: {workspaces}",
+                            &[("workspaces", &others)],
+                        ));
+                    }
                     ui.add_space(16.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -6312,7 +6730,7 @@ impl DataCraftApp {
                         c.cfg.ask_password = false;
                         config::store_secrets(&c.cfg);
                     }
-                    self.persist_connections();
+                    self.persist_connection(id);
                     self.connect(id);
                 }
                 Some(false) => {
@@ -6376,6 +6794,9 @@ impl DataCraftApp {
                                 tr("Closing the tab will discard the pending grid changes.")
                             }
                         }
+                        Discard::Workspace(_) => {
+                            tr("Changing the workspace will discard the changes not sent to the server.")
+                        }
                         Discard::Reload(_) | Discard::ApplyFilter(_) | Discard::Page(..) => {
                             tr("Reloading the data will discard the pending grid changes.")
                         }
@@ -6417,99 +6838,6 @@ impl DataCraftApp {
         self.confirm_dialog(ctx, frame);
         self.tx_dialog(ctx, frame);
 
-        if self.show_shortcuts {
-            let resp = egui::Modal::new(egui::Id::new("keyboard_shortcuts")).frame(frame).show(ctx, |ui| {
-                ui.set_width(460.0);
-                ui.label(RichText::new(tr("Keyboard shortcuts")).font(theme::bold(17.0)));
-                ui.add_space(8.0);
-                egui::ScrollArea::vertical().max_height(430.0).show(ui, |ui| {
-                    ui.set_width(430.0);
-                    for (section, rows) in [
-                        (tr("General"), &[
-                            (tr("New console"), "⇧⌘N"), (tr("Quit"), "⌘Q"),
-                            (tr("Zoom In"), "⌘+"), (tr("Zoom Out"), "⌘-"),
-                            (tr("Reset (100%)"), "⌘0"), (tr("Increase"), "⌥⌘+"),
-                            (tr("Decrease"), "⌥⌘-"),
-                        ][..]),
-                        (tr("Edit"), &[
-                            (tr("Undo"), "⌘Z"), (tr("Redo"), "⇧⌘Z"),
-                            (tr("Cut"), "⌘X"), (tr("Copy"), "⌘C"),
-                            (tr("Paste"), "⌘V"), (tr("Select all"), "⌘A"),
-                        ][..]),
-                        (tr("SQL editor"), &[
-                            (tr("Run statement"), "⌘↩"), (tr("Run all"), "⇧⌘↩"),
-                            (tr("Explain Plan"), "⇧⌘E"), (tr("Reformat Code"), "⌥⌘L"),
-                            (tr("Comment with Line Comment"), "⌘/"), (tr("Duplicate Line or Selection"), "⌘D"),
-                            (tr("Delete Line"), if cfg!(target_os = "macos") { "⌘⌫" } else { "Ctrl+Y" }),
-                            (tr("Find…"), "⌘F"), (tr("Replace…"), "⌘R"),
-                            (tr("Query History"), "⌥⌘E"), (tr("Show completions"), "Ctrl+Space"),
-                            (tr("Next match"), "⌘G / F3"),
-                            (tr("Previous match"), "⇧⌘G / ⇧F3"),
-                        ][..]),
-                        (tr("Results panel"), &[
-                            (tr("Find…"), "⌘F"), (tr("Reload data"), "⌘R"),
-                            (tr("Submit changes"), "⌘S"), (tr("Undo"), "⌘Z"),
-                            (tr("Clone Row"), "⌘D"), (tr("Add row"), "⌘N / Insert"),
-                            (tr("Delete row"), "⌘Delete"), (tr("Record View"), "⇧↩"),
-                            (tr("Edit cell"), "Enter / F2 / ⌘↩"), (tr("View Value"), "⌥Click"),
-                            (tr("Select all"), "⌘A"), (tr("Set NULL"), "Delete"),
-                            (tr("Move between cells"), "Arrows / Tab / ⇧Tab"),
-                            (tr("Extend selection"), "⇧Arrows"),
-                            (tr("First or last column"), "⌘Left / ⌘Right / Home / End"),
-                            (tr("First or last row"), "⌘Up / ⌘Down / ⌘Home / ⌘End"),
-                            (tr("First or last row"), "⌘Page Up / ⌘Page Down"),
-                            (tr("Move by page"), "Page Up / Page Down"),
-                            (tr("Discard current record changes"), "Esc"),
-                        ][..]),
-                    ] {
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(section).strong());
-                        ui.separator();
-                        for (label, keys) in rows {
-                            ui.horizontal(|ui| {
-                                ui.label(*label);
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(crate::shortcuts::format(keys)).monospace().color(p.muted));
-                                });
-                            });
-                        }
-                    }
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(tr("Navigation")).strong());
-                    ui.separator();
-                    for &(_,label,keys) in console::navigation::ACTIONS {
-                        if keys.is_empty(){continue;}
-                        ui.horizontal(|ui|{
-                            ui.label(tr(label));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{ui.label(RichText::new(crate::shortcuts::format(keys)).monospace().color(p.muted));});
-                        });
-                    }
-                    ui.label(tr("Numbered bookmarks: Ctrl+Shift+0…9. On Windows/Linux, Ctrl+G also opens Go to Line when Find is closed."));
-                    if cfg!(target_os = "macos") {
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("macOS").strong());
-                        ui.separator();
-                        for (label, keys) in [
-                            (tr("Settings…"), "⌘,"), (tr("Open SQL script…"), "⌘O"),
-                            (tr("Save console as…"), "⇧⌘S"), (tr("Close tab"), "⌘W"),
-                        ] {
-                            ui.horizontal(|ui| {
-                                ui.label(label);
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(keys).monospace().color(p.muted));
-                                });
-                            });
-                        }
-                    }
-                });
-                ui.add_space(10.0);
-                theme::primary_button(ui, tr("Close")).clicked()
-            });
-            if resp.inner || resp.should_close() {
-                self.show_shortcuts = false;
-            }
-        }
-
         if self.show_about {
             let resp = egui::Modal::new(egui::Id::new("about")).frame(frame).show(ctx, |ui| {
                 ui.set_width(320.0);
@@ -6532,39 +6860,10 @@ impl DataCraftApp {
                 self.show_about = false;
             }
         }
-        if self.show_settings {
-            let resp = egui::Modal::new(egui::Id::new("settings"))
-                .frame(frame)
-                .show(ctx, |ui| {
-                    ui.set_width(420.0);
-                    ui.label(RichText::new(tr("Settings")).font(theme::bold(15.0)));
-                    ui.add_space(8.0);
-                    self.view_menu(ui);
-                    ui.separator();
-                    self.font_settings(ui);
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label(tr("Max rows per query:"));
-                        ui.add(
-                            egui::DragValue::new(&mut self.max_rows)
-                                .range(1..=1_000_000)
-                                .speed(10),
-                        );
-                    });
-                    ui.checkbox(&mut self.auto_complete, tr("Show completions while typing"));
-                    ui.checkbox(&mut self.check_updates, tr("Check for updates at startup"));
-                    ui.separator();
-                    self.perf.settings_ui(ui);
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        theme::primary_button(ui, tr("Close")).clicked()
-                    })
-                    .inner
-                });
-            if resp.inner || resp.should_close() {
-                self.show_settings = false;
-            }
-        }
+        self.settings_window(ctx, frame);
+        self.show_workspace_window(ctx, frame);
+        self.open_in_dialog(ctx, frame);
+        self.files_dialogs(ctx, frame);
     }
 }
 
@@ -7101,6 +7400,33 @@ fn ddl(driver: Driver, table: &str, columns: &[ColumnInfo]) -> String {
 }
 
 /// Tool window stripe button (37x40 in DataGrip; here 30x30 within a 40 wide stripe).
+/// The part of the title bar with nothing on it moves the window.
+fn drag_area(ui: &Ui, id: &str, rect: Rect, drag_left: f32, drag_right: f32) {
+    if drag_right > drag_left {
+        let drag_rect =
+            Rect::from_min_max(pos2(drag_left, rect.top()), pos2(drag_right, rect.bottom()));
+        let drag = ui.interact(drag_rect, egui::Id::new(id), Sense::click_and_drag());
+        if drag.drag_started_by(egui::PointerButton::Primary) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag.double_clicked() {
+            let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+    }
+}
+
+/// Minimize, maximize and close, where the system leaves them to the app.
+fn window_controls(ui: &mut Ui) {
+    if cfg!(target_os = "windows") {
+        if let Some(command) = crate::ui::window_chrome::controls(ui) {
+            ui.ctx().send_viewport_cmd(command);
+        }
+        ui.add_space(8.0);
+    }
+}
+
 fn stripe_button(ui: &mut Ui, ico: Ico, active: bool, tooltip: &str) -> egui::Response {
     let p = theme::pal(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
@@ -7159,6 +7485,10 @@ fn separator(ui: &mut Ui, color: egui::Color32) {
     );
 }
 
+fn query_history_file() -> std::path::PathBuf {
+    config::data_dir().join("query-history.jsonl")
+}
+
 fn now() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()
 }
@@ -7173,6 +7503,7 @@ fn apply_execution(
 ) {
     c.running = false;
     c.run_started = None;
+    c.last_run = Some((elapsed, error.is_some()));
     let time = now();
     for rs in &results_in {
         let message = if rs.is_command() {
@@ -7290,6 +7621,7 @@ fn save_console_file(c: &mut Console) -> std::io::Result<bool> {
             path,
             managed: true,
             saved: hash,
+            conflict: false,
         });
         return Ok(true);
     };
@@ -7314,7 +7646,15 @@ fn save_console_file(c: &mut Console) -> std::io::Result<bool> {
             listed = true;
         }
     }
-    if file.saved != hash {
+    if file.saved != hash && !file.conflict {
+        // Another program may have written it since; without a hash it was not there.
+        file.conflict = file.saved != 0
+            && std::fs::read_to_string(&file.path).is_ok_and(|on_disk| {
+                let on_disk = saved::text_hash(&on_disk);
+                on_disk != file.saved && on_disk != hash
+            });
+    }
+    if file.saved != hash && !file.conflict {
         saved::write(&file.path, &c.text)?;
         file.saved = hash;
         listed |= file.managed;
@@ -7327,6 +7667,11 @@ impl eframe::App for DataCraftApp {
         self.perf.begin_frame();
         // First of all: the menu's edit commands are injected as events of this frame.
         self.menu_commands(ctx);
+        self.asked_from_outside(ctx);
+        self.change_workspace(ctx);
+        self.check_open_files(ctx);
+        self.run_hidden(ctx);
+        self.share();
         self.handle_responses();
         self.autosave_consoles(Some(ctx), false);
         self.guard_quit(ctx);
@@ -7334,7 +7679,7 @@ impl eframe::App for DataCraftApp {
             ctx.set_zoom_factor(self.zoom);
             self.applied_zoom = Some(self.zoom);
         }
-        let fonts = (self.fonts.clone(), self.ui_font_size);
+        let fonts = (self.fonts.clone(), self.ui_font_size, self.subpixel_text);
         let fonts_changed = self.applied_fonts.as_ref() != Some(&fonts);
         if fonts_changed {
             theme::set_ui_font_size(self.ui_font_size);
@@ -7353,6 +7698,7 @@ impl eframe::App for DataCraftApp {
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        self.grid.clone().store(ui.ctx());
         let ctx = ui.ctx().clone();
         if let Some(size) = self.demo_window.take() {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(vec2(400.0, 300.0)));
@@ -7364,12 +7710,21 @@ impl eframe::App for DataCraftApp {
 
         // With zoom < 100% the bar doesn't go below 32 screen pt (macOS traffic lights).
         let title_h = 40.0_f32.max(32.0 / ctx.zoom_factor().max(0.1));
+        if self.shown_menu() == MainMenu::Separate {
+            egui::Panel::top("menu_row")
+                .exact_size(32.0)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(bar)
+                .show(ui, |ui| self.menu_row(ui));
+        }
         egui::Panel::top("title_bar")
             .exact_size(title_h)
             .resizable(false)
             .show_separator_line(false)
             .frame(bar)
             .show(ui, |ui| self.title_bar(ui));
+        self.workspace_tabs(ui, bar);
         egui::Panel::bottom("status_bar")
             .exact_size(30.0)
             .resizable(false)
@@ -7395,6 +7750,7 @@ impl eframe::App for DataCraftApp {
                 .frame(bar)
                 .show(ui, |ui| self.right_stripe(ui));
         }
+        let (actions, services_acts) = self.services_panel(ui, bar);
         if self.show_explorer {
             let mut panel = egui::Panel::left("explorer")
                 .resizable(true)
@@ -7412,12 +7768,14 @@ impl eframe::App for DataCraftApp {
                 .show(ui, |ui| {
                     theme::fixed_island(ui, &p, |ui| {
                         self.explorer.dashboards = self.dashboards.list();
+                        self.explorer.several_workspaces = self.workspaces.all().len() > 1;
                         explorer::show(ui, &mut self.explorer, &self.conns)
                     })
                 })
                 .inner;
             self.handle_explorer(&ctx, explorer_actions);
         }
+        self.files_panel(ui, bar);
         let left = if self.show_explorer {
             theme::ISLAND_GAP
         } else {
@@ -7429,10 +7787,12 @@ impl eframe::App for DataCraftApp {
                 ..Margin::ZERO
             }))
             .show(ui, |ui| {
-                ui.add_enabled_ui(!self.navigation.is_open(), |ui| self.central(ui));
+                ui.add_enabled_ui(!self.navigation.is_open(), |ui| self.central(ui, actions));
             });
+        self.services_acts(&ctx, services_acts);
         self.dialogs(&ctx);
         self.navigation_ui(&ctx);
+        self.search_ui(&ctx);
         self.observe_navigation();
         if self.navigation.reveal_tab.is_some() {
             ctx.request_repaint();
@@ -7443,75 +7803,21 @@ impl eframe::App for DataCraftApp {
         self.perf.stats_overlay(&ctx, frame.info().cpu_usage);
     }
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.autosave_consoles(None, true);
-        let state = Persisted {
-            editor_settings: Some(self.navigation.settings.clone()),
-            backups: self.explorer.backups.clone(),
-            restores: self.explorer.restores.clone(),
-            object_organizations: self
-                .object_browser
-                .organizations
-                .iter()
-                .filter(|o| !o.is_empty())
-                .cloned()
-                .collect(),
-            object_layout: self.object_browser.layout,
-            object_information_hidden: self.object_browser.hide_information,
-            connection_layout: {
-                let mut layout = self.explorer.layout.clone();
-                let ids: Vec<u64> = self.conns.iter().map(|c| c.cfg.id).collect();
-                layout.retain_connections(&ids);
-                layout
-            },
-            save_on_row_change: self.save_on_row_change,
-            islands_dark: self.dark,
-            font_size: self.font_size,
-            fonts: self.fonts.clone(),
-            interface_font_size: (self.ui_font_size != theme::default_ui_font_size())
-                .then_some(self.ui_font_size),
-            legacy_ui_font_size: None,
-            max_rows: self.max_rows,
-            auto_complete: self.auto_complete,
-            consoles: self
-                .consoles
-                .iter()
-                .map(|c| PersistedConsole {
-                    editor_navigation: c.navigation.saved.clone(),
-                    routine_comment: c.routine.as_ref().map(|r| r.comment.clone()),
-                    routine: c
-                        .routine
-                        .as_ref()
-                        .map(|r| (r.reference.clone(), r.saved.clone(), r.transaction)),
-                    title: c.title.clone(),
-                    text: c.text.clone(),
-                    conn: c.conn,
-                    table: c
-                        .table
-                        .as_ref()
-                        .map(|t| (t.schema.clone(), t.table.clone())),
-                    table_view: c.table.as_ref().map(|t| t.view).unwrap_or_default(),
-                    db: c.db.clone(),
-                    file: c.file.as_ref().map(|f| (f.path.clone(), f.managed)),
-                })
-                .collect(),
-            active: self.active,
-            console_counter: self.console_counter,
-            show_explorer: self.show_explorer,
-            show_results: self.show_results,
-            zoom: self.zoom,
-            lang: self.lang,
-            render_mode: self.perf.mode,
-            show_frame_stats: self.perf.show_stats,
-            check_updates: self.check_updates,
-            skipped_version: self.skipped_version.clone(),
-            open_dashboards: self.dashboards.open.clone(),
-            active_dashboard: self.dashboards.active,
-        };
-        eframe::set_value(storage, STORAGE_KEY, &state);
-        if let Some(e) = self.dashboards.save_if_dirty() {
-            eprintln!("{e}");
-        }
+    /// The window's place goes to eframe's own file, everything else to the workspace's.
+    fn save(&mut self, _storage: &mut dyn eframe::Storage) {
+        self.save_workspace();
+        self.with_hidden(|app| {
+            app.save_state();
+        });
+    }
+
+    fn on_exit(&mut self) {
+        self.leave();
+    }
+
+    /// Where the panels were left, in the file of the window's place: one window writes it.
+    fn persist_egui_memory(&self) -> bool {
+        !self.tabs.extra
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
@@ -7523,72 +7829,11 @@ impl eframe::App for DataCraftApp {
 mod tests {
     use super::*;
 
-    #[test]
-    fn unknown_navigation_bindings_preserve_saved_tabs() {
-        use console::navigation::{Binding, Command};
-        #[derive(Default)]
-        struct Storage(HashMap<String, String>);
-        impl eframe::Storage for Storage {
-            fn get_string(&self, key: &str) -> Option<String> {
-                self.0.get(key).cloned()
-            }
-            fn set_string(&mut self, key: &str, value: String) {
-                self.0.insert(key.into(), value);
-            }
-            fn remove_string(&mut self, key: &str) {
-                self.0.remove(key);
-            }
-            fn flush(&mut self) {}
-        }
-        let mut app = tabs_app();
-        app.consoles[0].text = "SELECT 42;".into();
-        for (command, key) in [
-            (Command::Context, Key::J),
-            (Command::Structure, Key::K),
-            (Command::Bookmarks, Key::H),
-        ] {
-            app.consoles[0].navigation.saved.bindings.push(Binding {
-                command,
-                shortcut: egui::KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::ALT, key),
-            });
-        }
-        let mut storage = Storage::default();
-        app.navigation.settings =
-            console::navigation::Settings::from(&app.consoles[0].navigation.saved);
-        eframe::App::save(&mut app, &mut storage);
-        eframe::set_value(&mut storage, "legacy", &app.consoles[0].navigation.saved);
-        eframe::set_value(&mut storage, "settings", &app.navigation.settings);
-        let encoded = storage.0[STORAGE_KEY].clone();
-        for legacy in [false, true] {
-            let mut encoded = encoded.clone();
-            if legacy {
-                encoded = encoded.replace(
-                    &format!("editor_settings:Some({})", storage.0["settings"]),
-                    "editor_settings:None",
-                );
-                encoded = encoded.replace(
-                    "editor_navigation:(bookmarks:[])",
-                    &format!("editor_navigation:{}", storage.0["legacy"]),
-                );
-            }
-            storage.0.insert(
-                STORAGE_KEY.into(),
-                encoded
-                    .replace("command:Context", "command:RemovedCommand")
-                    .replace("logical_key:K", "logical_key:RemovedKey"),
-            );
-            let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY)
-                .expect("unknown bindings must not reset UI state");
-            assert_eq!(saved.consoles.len(), 4);
-            assert_eq!(saved.consoles[0].text, "SELECT 42;");
-            let settings = saved.navigation_settings();
-            assert_eq!(settings.bindings.len(), 1, "legacy: {legacy}");
-            assert_eq!(settings.bindings[0].command, Command::Bookmarks);
-        }
-    }
-
     pub(super) fn tabs_app() -> DataCraftApp {
         DataCraftApp {
+            closed_tabs: Default::default(),
+            search: None,
+            shift_taps: Default::default(),
             navigation: Default::default(),
             worker: Worker::start(egui::Context::default()),
             conns: Vec::new(),
@@ -7606,6 +7851,8 @@ mod tests {
             object_browser: crate::ui::object_browser::ObjectBrowser::default(),
             table_model: None,
             save_on_row_change: false,
+            query_history: Default::default(),
+            filter_history: Default::default(),
             dialog: None,
             confirm_delete: None,
             confirm_analyze: None,
@@ -7625,8 +7872,13 @@ mod tests {
             last_autosave: None,
             console_file_dialog: None,
             show_about: false,
-            show_shortcuts: false,
             show_settings: false,
+            settings: Default::default(),
+            hover: Default::default(),
+            grid: Default::default(),
+            text_weight: Default::default(),
+            reopen_tabs: true,
+            keep_queries: true,
             script: None,
             session_monitors: Vec::new(),
             dashboards: Default::default(),
@@ -7638,15 +7890,29 @@ mod tests {
             native_menu: None,
             show_explorer: true,
             show_results: true,
+            services: Default::default(),
+            show_files: false,
+            files: Default::default(),
+            instance: None,
             dark: true,
             applied_dark: None,
+            themes: Vec::new(),
+            custom_theme: None,
             font_size: DEFAULT_FONT_SIZE,
             fonts: Default::default(),
             ui_font_size: theme::default_ui_font_size(),
             applied_fonts: None,
+            subpixel_text: false,
+            subpixel_supported: false,
             max_rows: 1000,
             auto_complete: true,
             status_msg: None,
+            workspaces: Default::default(),
+            workspace: crate::workspace::FIRST,
+            workspace_window: None,
+            next_workspace: None,
+            tabs: Default::default(),
+            written: Default::default(),
             last_conn_id: 0,
             demo_pending: false,
             demo_edit: None,
@@ -7662,6 +7928,8 @@ mod tests {
             demo_explorer_w: None,
             demo_window: None,
             lang: None,
+            main_menu: Default::default(),
+            projects_folder: None,
             perf: crate::ui::performance::Performance::new(None, Default::default(), false),
             modify: None,
             table_grants: Default::default(),
@@ -7816,7 +8084,7 @@ mod tests {
                     theme::install_fonts(ui.ctx());
                     return;
                 }
-                app.central(ui);
+                app.central(ui, Vec::new());
             },
             app,
         );
@@ -7829,6 +8097,9 @@ mod tests {
         let app = h.state_mut();
         app.restore_tabs(
             vec![PersistedConsole {
+                conflict: false,
+                pinned: false,
+                ddl: None,
                 editor_navigation: Default::default(),
                 routine_comment: None,
                 routine: None,
@@ -7998,6 +8269,7 @@ mod tests {
         let managed = c.file.take().unwrap();
         std::fs::remove_file(&managed.path).unwrap();
         c.file = Some(saved::ConsoleFile {
+            conflict: false,
             path: elsewhere.clone(),
             managed: false,
             saved: 0,
@@ -8020,7 +8292,7 @@ mod tests {
     #[test]
     fn interface_font_size_defaults_and_old_settings() {
         let size = |json: &str| {
-            serde_json::from_str::<Persisted>(json)
+            serde_json::from_str::<Settings>(json)
                 .unwrap()
                 .ui_font_size()
         };
@@ -8032,36 +8304,21 @@ mod tests {
             size(r#"{"interface_font_size":13.0,"ui_font_size":15.0}"#),
             13.0
         );
-        let saved = serde_json::to_string(&Persisted::default()).unwrap();
+        let saved = serde_json::to_string(&Settings::default()).unwrap();
         assert!(!saved.contains("\"ui_font_size\""), "{saved}");
     }
 
     #[test]
     fn view_and_auto_save_preferences_roundtrip_and_apply_to_new_tables() {
         use crate::ui::object_browser::ObjectLayout;
-        let defaults: Persisted = serde_json::from_str("{}").unwrap();
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
         assert!(!defaults.save_on_row_change);
         assert_eq!(defaults.object_layout, ObjectLayout::List);
-        #[derive(Default)]
-        struct MemoryStorage(std::collections::BTreeMap<String, String>);
-        impl eframe::Storage for MemoryStorage {
-            fn get_string(&self, key: &str) -> Option<String> {
-                self.0.get(key).cloned()
-            }
-            fn set_string(&mut self, key: &str, value: String) {
-                self.0.insert(key.into(), value);
-            }
-            fn remove_string(&mut self, key: &str) {
-                self.0.remove(key);
-            }
-            fn flush(&mut self) {}
-        }
         let mut app = tabs_app();
         app.save_on_row_change = true;
         app.object_browser.layout = ObjectLayout::Grid;
-        let mut storage = MemoryStorage::default();
-        eframe::App::save(&mut app, &mut storage);
-        let restored: Persisted = eframe::get_value(&storage, STORAGE_KEY).unwrap();
+        let saved = serde_json::to_string(&app.settings()).unwrap();
+        let restored: Settings = serde_json::from_str(&saved).unwrap();
         assert!(restored.save_on_row_change);
         assert_eq!(restored.object_layout, ObjectLayout::Grid);
         let mut app = tabs_app();
@@ -8334,7 +8591,7 @@ mod tests {
                         .show(ui, |ui| {
                             explorer::show(ui, &mut app.explorer, &app.conns);
                         });
-                    egui::CentralPanel::default().show(ui, |ui| app.central(ui));
+                    egui::CentralPanel::default().show(ui, |ui| app.central(ui, Vec::new()));
                 },
                 app,
             );
@@ -8604,7 +8861,7 @@ mod tests {
     ) -> egui_kittest::Harness<'static, DataCraftApp> {
         let mut first = true;
         let mut h = egui_kittest::Harness::builder()
-            .with_size(vec2(560.0, 620.0))
+            .with_size(vec2(860.0, 620.0))
             .build_ui_state(
                 move |ui, app: &mut DataCraftApp| {
                     if std::mem::take(&mut first) {
@@ -8640,7 +8897,7 @@ mod tests {
         h.run();
         h.get_by_label("File ⏵").click();
         h.run();
-        h.get_by_label("Settings…").click();
+        h.get_by_label_contains("Settings…").click();
         h.run();
         assert!(h.state().show_settings);
     }
@@ -8654,29 +8911,118 @@ mod tests {
         let mut app = tabs_app();
         app.fonts.editor = Some("Menlo".into());
         let mut h = settings_harness(app, false);
-        assert!(h.query_by_label("Interface:").is_some());
-        assert!(h.query_by_label("Editor:").is_some());
         use egui_kittest::kittest::NodeT;
-        let shown: Vec<String> = h
-            .get_all_by_role(Role::ComboBox)
-            .map(|c| c.accesskit_node().value().unwrap_or_default().to_owned())
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                format!("{} (default)", theme::default_ui_font()),
-                "Menlo".into()
-            ]
-        );
+        let shown = |h: &egui_kittest::Harness<'static, DataCraftApp>| {
+            let combo = h.get_by_role(Role::ComboBox);
+            combo
+                .accesskit_node()
+                .value()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(h.query_by_label("Interface font").is_some());
+        assert_eq!(shown(&h), format!("{} (default)", theme::default_ui_font()));
+        h.get_by_label("Editor").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Editor font").is_some());
+        assert_eq!(shown(&h), "Menlo");
         // The editor's default is JetBrains Mono.
-        h.get_all_by_role(Role::ComboBox)
-            .nth(1)
-            .expect("editor font combo")
-            .click();
+        h.get_by_role(Role::ComboBox).click();
         h.run_steps(3);
         h.get_by_label("JetBrains Mono (default)").click();
         h.run_steps(3);
         assert_eq!(h.state().fonts.editor, None);
+    }
+
+    #[test]
+    fn settings_find_options_and_change_the_grid() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let mut app = tabs_app();
+        app.save_on_row_change = true;
+        let mut h = settings_harness(app, true);
+        h.get_by_role(Role::TextInput).focus();
+        h.run_steps(2);
+        h.event(egui::Event::Text("row HEI".into()));
+        h.run_steps(3);
+        // The only page with it opens.
+        assert_eq!(h.state().settings.page, settings::Page::Grid);
+        assert!(h.query_by_label("Editor").is_none());
+        h.get_by_label("Comfortable").click();
+        h.run_steps(3);
+        assert_eq!(h.state().grid.row_height(), 27.0);
+        h.get_by_label("Restore defaults").click();
+        h.run_steps(3);
+        assert_eq!(h.state().grid, Default::default());
+        assert!(!h.state().save_on_row_change);
+        // The shortcuts open on their page.
+        h.state_mut().open_settings(settings::Page::Keymap);
+        h.run_steps(3);
+        assert!(h.query_by_label("Query History").is_some());
+        assert!(h.query_by_label("Restore defaults").is_none());
+    }
+
+    #[test]
+    fn tabs_stay_closed_at_startup_when_asked_except_unsaved_consoles() {
+        let tab = |text: &str, file: Option<std::path::PathBuf>, table: bool| PersistedConsole {
+            text: text.into(),
+            conn: Some(1),
+            file: file.map(|path| (path, true)),
+            table: table.then(|| ("main".into(), "notes".into())),
+            ..serde_json::from_str(r#"{"title":"t","text":"","conn":null}"#).unwrap()
+        };
+        let saved = std::env::temp_dir().join(format!("dc-tabs-{}.sql", uuid::Uuid::new_v4()));
+        std::fs::write(&saved, "SELECT 1").unwrap();
+        let tabs = || {
+            vec![
+                tab("SELECT 1", Some(saved.clone()), false),
+                tab("SELECT 2", None, false),
+                tab("SELECT 3", Some("/nowhere/x.sql".into()), false),
+                tab("", None, false),
+            ]
+        };
+        for (reopen, expected) in [(true, 4), (false, 2)] {
+            let mut app = tabs_app();
+            app.consoles.clear();
+            app.reopen_tabs = reopen;
+            app.restore_tabs(tabs(), 3);
+            assert_eq!(app.consoles.len(), expected);
+            assert!(app.active < expected);
+        }
+        assert!(!tab("", None, true).only_copy(), "a table is on its server");
+        std::fs::remove_file(saved).unwrap();
+    }
+
+    #[test]
+    fn settings_from_older_versions_get_the_defaults() {
+        let old: Settings = serde_json::from_str(r#"{"max_rows":500}"#).unwrap();
+        assert_eq!(old.max_rows, 500);
+        assert_eq!(old.grid, Default::default());
+        assert_eq!(old.explorer_settings, Default::default());
+        assert!(old.reopen_tabs && old.explorer_settings.counts && old.grid.information);
+        let grid: crate::ui::grid_settings::GridSettings =
+            serde_json::from_str(r#"{"font_size":15.0}"#).unwrap();
+        assert_eq!((grid.font_size, grid.null_text.as_str()), (15.0, "<null>"));
+    }
+
+    #[test]
+    fn settings_pick_the_antialiasing_where_the_graphics_support_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = tabs_app();
+        app.subpixel_supported = false;
+        let h = settings_harness(app, true);
+        assert!(h.query_by_label("Antialiasing").is_none());
+        let mut app = tabs_app();
+        app.subpixel_supported = true;
+        app.subpixel_text = false;
+        let mut h = settings_harness(app, true);
+        h.get_by_label_contains("Greyscale").click();
+        h.run_steps(3);
+        // The one in use again: picking the other is global, for every test.
+        assert!(h.query_by_label("Subpixel").is_some());
+        h.get_by_label("Greyscale").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("Subpixel").is_none() && !h.state().subpixel_text);
     }
 
     /// Writes Settings with the font pickers to target/branding-snapshots.
@@ -8706,5 +9052,37 @@ mod tests {
             .save(dir.join("font-settings-system.png"))
             .unwrap();
         theme::set_ui_font_size(theme::DEFAULT_UI_FONT_SIZE);
+    }
+
+    #[test]
+    fn the_main_menu_is_where_it_was_chosen() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut h = navigation::tests::harness(tabs_app());
+        h.run_steps(3);
+        let menus = |h: &egui_kittest::Harness<'_, DataCraftApp>| {
+            // A submenu has an arrow after its name.
+            h.query_all_by_label_contains(tr("Help")).count()
+        };
+        let before = menus(&h);
+        let button = h.get_by_label(tr("Main menu"));
+        assert_eq!(button.rect().center().x, 20.0, "over the left stripe");
+        button.click();
+        h.run_steps(3);
+        assert_eq!(menus(&h), before + 1);
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        for menu in [MainMenu::Merged, MainMenu::Separate] {
+            h.state_mut().main_menu = menu;
+            h.run_steps(3);
+            assert!(h.query_by_label(tr("Main menu")).is_none());
+            h.get_by_label(tr("File")).click();
+            h.run_steps(3);
+            assert!(h.query_by_label(tr("New data source…")).is_some());
+            h.get_by_label(tr("View")).hover();
+            h.run_steps(3);
+            assert!(h.query_by_label(tr("New data source…")).is_none());
+            h.key_press(Key::Escape);
+            h.run_steps(3);
+        }
     }
 }

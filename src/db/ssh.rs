@@ -262,7 +262,9 @@ pub fn local_host(host: &str) -> String {
 pub async fn shared(cfg: &ConnectionConfig) -> anyhow::Result<Arc<Tunnel>> {
     let to = destination(cfg)?;
     let mut hasher = DefaultHasher::new();
-    (&cfg.ssh, &to).hash(&mut hasher);
+    // A tunnel runs on the runtime that opened it, and each open workspace has its own.
+    let runtime = tokio::runtime::Handle::current().id();
+    (&cfg.ssh, &to, runtime).hash(&mut hasher);
     let key = hasher.finish();
     if let Some(t) = TUNNELS.lock().unwrap().get(&key).and_then(Weak::upgrade) {
         return Ok(t);

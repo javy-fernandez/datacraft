@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::sql::error_position::At;
 use anyhow::{Context, anyhow};
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use futures_util::TryStreamExt;
@@ -23,15 +24,19 @@ pub struct MsSession {
 /// Readable message for server errors (without tiberius' `Debug`).
 fn ms_error(e: tiberius::error::Error) -> anyhow::Error {
     match e {
-        tiberius::error::Error::Server(t) => anyhow!(trf(
-            "Error {code} (level {level}, line {line}): {message}",
-            &[
-                ("code", &t.code()),
-                ("level", &t.class()),
-                ("line", &t.line()),
-                ("message", &t.message())
-            ]
-        )),
+        tiberius::error::Error::Server(t) => super::SqlError {
+            at: At::Line(t.line() as usize),
+            message: trf(
+                "Error {code} (level {level}, line {line}): {message}",
+                &[
+                    ("code", &t.code()),
+                    ("level", &t.class()),
+                    ("line", &t.line()),
+                    ("message", &t.message()),
+                ],
+            ),
+        }
+        .into(),
         other => anyhow!(other.to_string()),
     }
 }

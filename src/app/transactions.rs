@@ -33,6 +33,10 @@ pub(super) enum TxThen {
         delete: Vec<ConnId>,
         close_dialog: bool,
     },
+    /// Change to another workspace.
+    Workspace(u64),
+    /// Take a connection out of the workspace.
+    HideConnection(ConnId),
     Quit,
 }
 
@@ -114,6 +118,8 @@ impl DataCraftApp {
                 delete,
                 close_dialog,
             } => self.apply_connections(save, delete, close_dialog),
+            TxThen::Workspace(id) => self.give_way(id),
+            TxThen::HideConnection(conn) => self.hide_connection(conn),
             TxThen::Quit => {
                 self.quit_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -382,12 +388,16 @@ impl DataCraftApp {
     /// Quitting with open transactions (or commits in flight): the close is cancelled and the
     /// confirmation asked.
     pub(super) fn guard_quit(&mut self, ctx: &egui::Context) {
-        if self.quit_confirmed || !ctx.input(|i| i.viewport().close_requested()) {
+        if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
         let all = self.consoles.iter().map(|c| c.id).collect();
-        if !self.tx_guard(all, TxThen::Quit) {
+        if !self.quit_confirmed && !self.tx_guard(all, TxThen::Quit) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        } else if let Some(id) = self.hidden_with_tx() {
+            // Asked about one workspace after another, each on screen.
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.show_workspace(id, super::workspace_tabs::Then::Quit);
         }
     }
 
@@ -468,6 +478,12 @@ impl DataCraftApp {
             TxThen::Connections { .. } => tr(
                 "Commit the changes or roll them back before the data source is saved or deleted.",
             ),
+            TxThen::Workspace(_) => {
+                tr("Commit the changes or roll them back before changing the workspace.")
+            }
+            TxThen::HideConnection(_) => {
+                tr("Commit the changes or roll them back before removing the connection.")
+            }
             TxThen::Quit => tr("Commit the changes or roll them back before DataCraft quits."),
         };
         let busy = running.first().and_then(title).map(|name| {

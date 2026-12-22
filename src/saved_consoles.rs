@@ -17,6 +17,9 @@ pub struct ConsoleFile {
     pub managed: bool,
     /// Hash of the text last written or read, to save only changes.
     pub saved: u64,
+    /// Another program changed it while the tab had changes too: neither is written over the
+    /// other until the user chooses.
+    pub conflict: bool,
 }
 
 /// A console file listed in the Database Explorer.

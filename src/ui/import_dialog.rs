@@ -407,7 +407,7 @@ impl ImportDialog {
         let p = theme::pal(ui);
         let headers = self.file_headers();
         let sample = self.data_rows().first().cloned().unwrap_or_default();
-        ui.label(RichText::new(tr("Columns")).font(theme::bold(13.0)));
+        ui.label(RichText::new(tr("Columns")).font(theme::title(13.0)));
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
             .id_salt("import_map")

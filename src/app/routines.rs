@@ -345,10 +345,7 @@ impl DataCraftApp {
             return;
         };
         match result {
-            Ok(def) => {
-                let i = self.new_console(Some(r.conn), Some(format!("{}.sql", r.name)), def.ddl);
-                self.consoles[i].db = Some(r.db);
-            }
+            Ok(def) => self.open_ddl(crate::ui::console::DdlSource::Routine(r), def.ddl),
             Err(e) => self.error(e),
         }
     }
@@ -582,7 +579,7 @@ mod tests {
                         crate::ui::theme::apply(ui.ctx(), true);
                         return;
                     }
-                    app.central(ui);
+                    app.central(ui, Vec::new());
                 },
                 app,
             );
@@ -931,6 +928,9 @@ mod tests {
         );
         let editor = app.consoles[first].routine.as_ref().unwrap();
         let persisted = crate::app::PersistedConsole {
+            conflict: false,
+            pinned: false,
+            ddl: None,
             editor_navigation: Default::default(),
             routine_comment: Some(editor.comment.clone()),
             routine: Some((
