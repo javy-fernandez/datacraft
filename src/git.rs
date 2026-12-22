@@ -43,6 +43,25 @@ pub struct Repo {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Branch {
+    /// With the server's name before it, if it is of one.
+    pub name: String,
+    pub remote: bool,
+    /// The one it is linked to on a server.
+    pub upstream: String,
+    pub ahead: u32,
+    pub behind: u32,
+    pub current: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct Branches {
+    pub all: Vec<Branch>,
+    /// The names of the last ones used here, without the current one.
+    pub recent: Vec<String>,
+}
+
 impl Repo {
     /// How a file changed, or what is in a folder.
     pub fn change(&self, path: &Path) -> Option<Change> {
@@ -319,6 +338,110 @@ impl Repo {
         self.run(&args).map(|_| ())
     }
 
+    /// Asks the servers for their branches, without changing any here.
+    pub fn fetch(&self) -> Result<(), String> {
+        self.run(&["fetch", "--quiet", "--all"]).map(|_| ())
+    }
+
+    /// Brings the branch to where it is on the server, if nothing was committed here meanwhile:
+    /// joining the two may need more than a click.
+    pub fn update(&self) -> Result<(), String> {
+        self.run(&["pull", "--quiet", "--ff-only"]).map(|_| ())
+    }
+
+    /// The branches here and on the servers.
+    pub fn branches(&self) -> Result<Branches, String> {
+        let mut command = git(&self.root);
+        // Its words are read below.
+        command.env("LC_ALL", "C");
+        command.args(["for-each-ref", "refs/heads", "refs/remotes"]);
+        command.arg(
+            "--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(symref)",
+        );
+        let output = command.output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(said(&output));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let all: Vec<Branch> = text.lines().filter_map(|l| self.branch(l)).collect();
+        // "checkout: moving from one to other", the last one first.
+        let log = self.run(&["log", "--walk-reflogs", "--format=%gs", "-n", "300", "HEAD"]);
+        let mut recent: Vec<String> = Vec::new();
+        for line in log.unwrap_or_default().lines() {
+            let moved = line.strip_prefix("checkout: moving from ");
+            let Some((from, _)) = moved.and_then(|l| l.split_once(" to ")) else {
+                continue;
+            };
+            let known = all
+                .iter()
+                .any(|b| !b.remote && !b.current && b.name == from);
+            if known && !recent.iter().any(|r| r == from) {
+                recent.push(from.to_owned());
+                if recent.len() == 5 {
+                    break;
+                }
+            }
+        }
+        Ok(Branches { all, recent })
+    }
+
+    /// A branch from its line of `git for-each-ref`.
+    fn branch(&self, line: &str) -> Option<Branch> {
+        let mut fields = line.split('\0');
+        let name = fields.next()?;
+        let (upstream, track) = (fields.next()?, fields.next()?);
+        if !fields.next()?.is_empty() {
+            return None; // Another name of a branch, as origin/HEAD.
+        }
+        let local = name.strip_prefix("refs/heads/");
+        let count = |what: &str| {
+            let counts = track.split(", ").find_map(|t| t.strip_prefix(what));
+            counts.and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+        };
+        Some(Branch {
+            name: local.or(name.strip_prefix("refs/remotes/"))?.to_owned(),
+            remote: local.is_none(),
+            upstream: upstream.to_owned(),
+            ahead: count("ahead"),
+            behind: count("behind"),
+            current: self.on_branch && local == Some(&self.head),
+        })
+    }
+
+    /// Changes to a branch; to one of a server, through the one here with its name. The changes
+    /// not committed come along, and if they cannot, nothing is changed. Gives its name.
+    pub fn switch(&self, branch: &Branch) -> Result<String, String> {
+        let mut name = branch.name.as_str();
+        if branch.remote {
+            let remotes = self.run(&["remote"])?;
+            let inside = |r: &str| branch.name.strip_prefix(r)?.strip_prefix('/');
+            name = remotes.lines().find_map(inside).unwrap_or(name);
+            let here = format!("refs/heads/{name}");
+            if self
+                .run(&["show-ref", "--verify", "--quiet", &here])
+                .is_err()
+            {
+                let args = [
+                    "switch",
+                    "--quiet",
+                    "--track",
+                    "--create",
+                    name,
+                    &branch.name,
+                ];
+                return self.run(&args).map(|_| name.to_owned());
+            }
+        }
+        self.run(&["switch", "--quiet", "--no-guess", name])?;
+        Ok(name.to_owned())
+    }
+
+    /// Makes a branch from where it is now, and changes to it.
+    pub fn create_branch(&self, name: &str) -> Result<(), String> {
+        self.run(&["switch", "--quiet", "--create", name])
+            .map(|_| ())
+    }
+
     /// Runs `git` and gives what it says.
     fn run(&self, args: &[&str]) -> Result<String, String> {
         let output = git(&self.root).args(args).output();
@@ -515,6 +638,38 @@ pub mod tests {
         assert_eq!(repo().ahead, 1);
         repo().push().unwrap();
         assert_eq!(repo().ahead, 0);
+        // Another copy sends one more, and the first is brought up to it.
+        let other = dir.join("other");
+        run(&dir, &["clone", "-q", "-b", "main", "server", "other"]);
+        run(&other, &["switch", "-q", "-c", "feat/ț"]);
+        run(&other, &["push", "-q", "origin", "feat/ț"]);
+        run(&other, &["switch", "-q", "main"]);
+        run(&other, &["commit", "-q", "--allow-empty", "-m", "third"]);
+        run(&other, &["push", "-q"]);
+        repo().fetch().unwrap();
+        assert_eq!(repo().behind, 1);
+        let branches = repo().branches().unwrap();
+        let names: Vec<_> = branches.all.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["main", "origin/feat/ț", "origin/main"]);
+        let main = &branches.all[0];
+        assert!(main.current && main.behind == 1 && main.upstream == "origin/main");
+        repo().update().unwrap();
+        assert_eq!(repo().behind, 0);
+        assert_eq!(repo().switch(&branches.all[1]), Ok("feat/ț".into()));
+        assert!(repo().upstream);
+        assert_eq!(repo().branches().unwrap().recent, ["main"]);
+        // The one of the server is the one here.
+        assert_eq!(repo().switch(&branches.all[2]), Ok("main".into()));
+        assert_eq!(repo().head, "main");
+        // A change that would be lost keeps the branch.
+        repo().create_branch("other").unwrap();
+        std::fs::write(work.join("a.sql"), "2").unwrap();
+        run(&work, &["commit", "-q", "-a", "-m", "change"]);
+        std::fs::write(work.join("a.sql"), "3").unwrap();
+        assert!(repo().switch(&branches.all[0]).is_err());
+        assert_eq!(repo().head, "other");
+        run(&work, &["checkout", "-q", "--", "a.sql"]);
+        repo().switch(&branches.all[0]).unwrap();
         // What is on the server is not replaced.
         run(
             &work,

@@ -2170,7 +2170,6 @@
     "Not in Git": "Git に未登録",
     "Git branch": "Git ブランチ",
     "Git: a commit, not a branch": "Git: ブランチではなくコミット",
-    "Changed files": "変更されたファイル",
     "Commits to push: {count}": "プッシュ待ちのコミット: {count}",
     "Commits to pull: {count}": "プル待ちのコミット: {count}",
     "Commit…": "コミット…",
@@ -2190,6 +2189,19 @@
     "Push": "プッシュ",
     "Pushed": "プッシュしました",
     "Could not push: {error}": "プッシュできませんでした: {error}",
-    "The repository has no remote": "リポジトリにリモートがありません"
+    "The repository has no remote": "リポジトリにリモートがありません",
+    "Search branches": "ブランチを検索",
+    "Ask the server for news": "サーバーの最新情報を取得 (fetch)",
+    "Update Project": "プロジェクトを更新",
+    "New Branch…": "新しいブランチ…",
+    "New Branch": "新しいブランチ",
+    "From {branch}": "{branch} から",
+    "Recent": "最近",
+    "Local branches": "ローカルブランチ",
+    "Remote branches": "リモートブランチ",
+    "Now on {branch}": "{branch} に切り替えました",
+    "The branches are up to date with the server": "ブランチはサーバーと同期されています",
+    "The project is up to date": "プロジェクトは最新です",
+    "Git could not do it": "Git は実行できませんでした"
   }
 }

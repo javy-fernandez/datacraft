@@ -2170,7 +2170,6 @@
     "Not in Git": "未纳入 Git",
     "Git branch": "Git 分支",
     "Git: a commit, not a branch": "Git：处于提交，而非分支",
-    "Changed files": "已更改的文件",
     "Commits to push: {count}": "待推送的提交：{count}",
     "Commits to pull: {count}": "待拉取的提交：{count}",
     "Commit…": "提交…",
@@ -2190,6 +2189,19 @@
     "Push": "推送",
     "Pushed": "已推送",
     "Could not push: {error}": "无法推送：{error}",
-    "The repository has no remote": "仓库没有远程仓库"
+    "The repository has no remote": "仓库没有远程仓库",
+    "Search branches": "搜索分支",
+    "Ask the server for news": "从服务器获取最新信息 (fetch)",
+    "Update Project": "更新项目",
+    "New Branch…": "新建分支…",
+    "New Branch": "新建分支",
+    "From {branch}": "基于 {branch}",
+    "Recent": "最近",
+    "Local branches": "本地分支",
+    "Remote branches": "远程分支",
+    "Now on {branch}": "已切换到 {branch}",
+    "The branches are up to date with the server": "分支信息已与服务器同步",
+    "The project is up to date": "项目已是最新",
+    "Git could not do it": "Git 无法完成此操作"
   }
 }

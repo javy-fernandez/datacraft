@@ -2170,7 +2170,6 @@
     "Not in Git": "No está en Git",
     "Git branch": "Rama de Git",
     "Git: a commit, not a branch": "Git: un commit, no una rama",
-    "Changed files": "Archivos modificados",
     "Commits to push: {count}": "Commits por enviar: {count}",
     "Commits to pull: {count}": "Commits por recibir: {count}",
     "Commit…": "Commit…",
@@ -2190,6 +2189,19 @@
     "Push": "Push",
     "Pushed": "Enviado",
     "Could not push: {error}": "No se pudo enviar: {error}",
-    "The repository has no remote": "El repositorio no tiene un remoto"
+    "The repository has no remote": "El repositorio no tiene un remoto",
+    "Search branches": "Buscar ramas",
+    "Ask the server for news": "Consultar las novedades del servidor (fetch)",
+    "Update Project": "Actualizar proyecto",
+    "New Branch…": "Nueva rama…",
+    "New Branch": "Nueva rama",
+    "From {branch}": "Desde {branch}",
+    "Recent": "Recientes",
+    "Local branches": "Ramas locales",
+    "Remote branches": "Ramas remotas",
+    "Now on {branch}": "Ahora en {branch}",
+    "The branches are up to date with the server": "Las ramas están al día con el servidor",
+    "The project is up to date": "El proyecto está al día",
+    "Git could not do it": "Git no pudo hacerlo"
   }
 }

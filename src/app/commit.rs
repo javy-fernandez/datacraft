@@ -50,6 +50,8 @@ struct Done {
     root: PathBuf,
     commit: Option<Result<String, String>>,
     push: Option<Result<(), String>>,
+    /// Another thing that was asked, and what to say of it.
+    other: Option<Result<String, String>>,
 }
 
 struct DiffTab {
@@ -84,7 +86,7 @@ impl State {
     }
 }
 
-fn in_background<T: Send + 'static>(
+pub(super) fn in_background<T: Send + 'static>(
     ctx: &egui::Context,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> mpsc::Receiver<T> {
@@ -98,7 +100,10 @@ fn in_background<T: Send + 'static>(
 }
 
 /// What came from the background, once. `None`: not yet. A thread that broke gives `broken`.
-fn take<T>(from: &mut Option<mpsc::Receiver<T>>, broken: impl FnOnce() -> T) -> Option<T> {
+pub(super) fn take<T>(
+    from: &mut Option<mpsc::Receiver<T>>,
+    broken: impl FnOnce() -> T,
+) -> Option<T> {
     let answer = match from.as_ref()?.try_recv() {
         Ok(answer) => answer,
         Err(mpsc::TryRecvError::Empty) => return None,
@@ -559,6 +564,7 @@ impl DataCraftApp {
             root: PathBuf::new(),
             commit: Some(Err(tr("Git was not found").into())),
             push: None,
+            other: None,
         };
         if let Some(done) = take(&mut self.commit.working, broken) {
             self.work_done(ctx, done);
@@ -605,11 +611,21 @@ impl DataCraftApp {
             Some(Err(e)) => {
                 let e = trf("Could not push: {error}", &[("error", &e)]);
                 let e = said.take().map_or(e.clone(), |s| format!("{s}\n{e}"));
-                self.error(e.clone());
-                self.commit.error = Some(e);
+                if self.commit.shown {
+                    self.commit.error = Some(e.clone());
+                } else {
+                    self.git.problem = Some(e.clone());
+                }
+                self.error(e);
             }
             None => {}
         }
+        match done.other {
+            Some(Ok(text)) => said = Some(text),
+            Some(Err(e)) => self.git.problem = Some(e),
+            None => {}
+        }
+        self.files.panel.refresh();
         if let Some(said) = said {
             self.info(said);
         }
@@ -626,12 +642,32 @@ impl DataCraftApp {
             self.commit.working = Some(in_background(ctx, move || Done {
                 push: Some(repo.push()),
                 commit: None,
+                other: None,
                 root: repo.root,
             }));
         }
     }
 
-    /// Something is being committed or pushed.
+    /// Does something else with a repository, in the background; it gives what to say.
+    pub(super) fn git_work(
+        &mut self,
+        ctx: &egui::Context,
+        repo: Repo,
+        work: impl FnOnce(&Repo) -> Result<String, String> + Send + 'static,
+    ) {
+        if self.commit.working.is_none() {
+            // The files may be replaced: what is in the tabs has to be on the disk.
+            self.autosave_consoles(None, true);
+            self.commit.working = Some(in_background(ctx, move || Done {
+                other: Some(work(&repo)),
+                commit: None,
+                push: None,
+                root: repo.root,
+            }));
+        }
+    }
+
+    /// Something is being done in Git.
     pub(super) fn git_busy(&self) -> bool {
         self.commit.working.is_some()
     }
@@ -693,6 +729,7 @@ impl DataCraftApp {
             Done {
                 push: (push && commit.is_ok()).then(|| repo.push()),
                 commit: Some(commit),
+                other: None,
                 root: repo.root,
             }
         }));

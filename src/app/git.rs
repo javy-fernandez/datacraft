@@ -21,6 +21,8 @@ pub(super) struct State {
     pub answers: u64,
     /// How long to wait for the next time.
     wait: Duration,
+    /// What Git could not do, to be read.
+    pub problem: Option<String>,
 }
 
 impl State {
@@ -106,104 +108,11 @@ impl DataCraftApp {
     }
 
     /// The repository of the file in the tab shown, or else the first one.
-    fn shown_repo(&self) -> Option<&Repo> {
+    pub(super) fn shown_repo(&self) -> Option<&Repo> {
         let repos = &self.files.panel.repos;
         let file = self.consoles.get(self.active).and_then(|c| c.file.as_ref());
         file.and_then(|f| repos.iter().find(|r| f.path.starts_with(&r.root)))
             .or(repos.first())
-    }
-
-    /// The branch, in the title bar, with the list of changed files.
-    pub(super) fn branch_button(&mut self, ui: &mut Ui) {
-        let Some(repo) = self.shown_repo() else {
-            return;
-        };
-        let p = theme::pal(ui);
-        let mut name: String = repo.head.chars().take(40).collect();
-        if name.len() < repo.head.len() {
-            name.push('…');
-        }
-        if repo.error.is_some() {
-            name = "Git".into();
-        }
-        for (count, arrow) in [(repo.ahead, '↑'), (repo.behind, '↓')] {
-            if count > 0 {
-                name.push_str(&format!(" {arrow}{count}"));
-            }
-        }
-        let font = FontId::proportional(theme::ui_px(13.0));
-        let resp = theme::flat_button(ui, Some(Ico::Branch), &name, font, true, true);
-        let mut about = vec![if repo.on_branch || repo.error.is_some() {
-            tr("Git branch").to_owned()
-        } else {
-            tr("Git: a commit, not a branch").to_owned()
-        }];
-        about.push(repo.root.display().to_string());
-        if repo.ahead > 0 {
-            let count = [("count", &repo.ahead as _)];
-            about.push(trf("Commits to push: {count}", &count));
-        }
-        if repo.behind > 0 {
-            let count = [("count", &repo.behind as _)];
-            about.push(trf("Commits to pull: {count}", &count));
-        }
-        let resp = resp.on_hover_text(about.join("\n"));
-        let mut open = None;
-        let mut push = false;
-        let busy = self.git_busy();
-        egui::Popup::menu(&resp).show(|ui| {
-            theme::menu(ui);
-            ui.set_width(360.0);
-            if let Some(error) = &repo.error {
-                ui.label(RichText::new(error).color(p.error));
-                return;
-            }
-            let changed = !repo.changes.is_empty();
-            let label = egui::Button::new(tr("Commit…"));
-            let label = label.shortcut_text(crate::shortcuts::format("⌘K"));
-            if ui.add_enabled(changed, label).clicked() {
-                open = Some(None);
-                ui.close();
-            }
-            let pushes = repo.on_branch && (repo.ahead > 0 || !repo.upstream) && !busy;
-            let pushes = pushes && !repo.commit.is_empty();
-            if ui
-                .add_enabled(pushes, egui::Button::new(tr("Push")))
-                .clicked()
-            {
-                push = true;
-                ui.close();
-            }
-            ui.separator();
-            let title = if repo.changes.is_empty() {
-                tr("No changes").to_owned()
-            } else {
-                format!("{} ({})", tr("Changed files"), repo.changes.len())
-            };
-            ui.label(RichText::new(title).color(p.muted));
-            egui::ScrollArea::vertical()
-                .max_height(400.0)
-                .show(ui, |ui| {
-                    for (path, change) in repo.changes.iter().take(500) {
-                        let shown = path.strip_prefix(&repo.root).unwrap_or(path);
-                        let text = RichText::new(shown.display().to_string());
-                        let text = text.color(p.change(*change));
-                        let button = egui::Button::new(text).truncate();
-                        let resp = ui.add(button).on_hover_text(commit::about(*change));
-                        if resp.clicked() {
-                            open = Some(Some(path.clone()));
-                            ui.close();
-                        }
-                    }
-                });
-        });
-        if push {
-            let repo = repo.clone();
-            self.push(ui.ctx(), repo);
-        } else if let Some(path) = open {
-            let repo = repo.clone();
-            self.open_commit(ui.ctx(), repo, path);
-        }
     }
 }
 
@@ -238,8 +147,8 @@ mod tests {
         h.run_steps(3);
         h.get_by_label("feat/prices").click();
         h.run_steps(3);
-        // The first is in Files.
-        h.get_all_by_label("prices.sql").last().unwrap().click();
+        assert!(h.query_by_label("No matches").is_none());
+        h.get_by_label_contains("Commit…").click();
         h.run_steps(3);
         assert!(h.state().commit.shown);
         h.state_mut().commit = Default::default();

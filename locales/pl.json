@@ -2170,7 +2170,6 @@
     "Not in Git": "Poza Gitem",
     "Git branch": "Gałąź Git",
     "Git: a commit, not a branch": "Git: commit, a nie gałąź",
-    "Changed files": "Zmienione pliki",
     "Commits to push: {count}": "Commity do wypchnięcia: {count}",
     "Commits to pull: {count}": "Commity do pobrania: {count}",
     "Commit…": "Commit…",
@@ -2190,6 +2189,19 @@
     "Push": "Push",
     "Pushed": "Wypchnięto",
     "Could not push: {error}": "Nie udało się wypchnąć: {error}",
-    "The repository has no remote": "Repozytorium nie ma zdalnego"
+    "The repository has no remote": "Repozytorium nie ma zdalnego",
+    "Search branches": "Szukaj gałęzi",
+    "Ask the server for news": "Pobierz nowości z serwera (fetch)",
+    "Update Project": "Zaktualizuj projekt",
+    "New Branch…": "Nowa gałąź…",
+    "New Branch": "Nowa gałąź",
+    "From {branch}": "Z {branch}",
+    "Recent": "Ostatnie",
+    "Local branches": "Gałęzie lokalne",
+    "Remote branches": "Gałęzie zdalne",
+    "Now on {branch}": "Teraz na {branch}",
+    "The branches are up to date with the server": "Gałęzie są zgodne z serwerem",
+    "The project is up to date": "Projekt jest aktualny",
+    "Git could not do it": "Git nie mógł tego zrobić"
   }
 }

@@ -67,6 +67,7 @@ use std::time::Instant;
 pub use windows::OpenElsewhere;
 use workspaces::{Settings, WorkspaceState};
 
+mod branches;
 mod commit;
 mod dashboards;
 mod ddl_tab;
@@ -514,6 +515,8 @@ pub struct DataCraftApp {
     demo_window: Option<egui::Vec2>,
     /// Language chosen by the user (`None` = follow the system).
     lang: Option<Lang>,
+    branches: branches::Menu,
+    new_branch: Option<branches::NewBranch>,
     commit: commit::State,
     git: git::State,
     main_menu: MainMenu,
@@ -808,6 +811,8 @@ impl DataCraftApp {
             demo_explorer_w: None,
             demo_window: None,
             lang: settings.lang,
+            branches: Default::default(),
+            new_branch: None,
             commit: Default::default(),
             git: Default::default(),
             main_menu: settings.main_menu,
@@ -4720,6 +4725,8 @@ impl DataCraftApp {
             || self.user_dialog.is_some()
             || self.show_about
             || self.show_settings
+            || self.new_branch.is_some()
+            || self.git.problem.is_some()
             || self.preview.as_ref().is_some_and(|p| p.visible)
             || self.confirm_discard.is_some()
             || self.safety.confirm.is_some()
@@ -6926,6 +6933,7 @@ impl DataCraftApp {
             }
         }
         self.settings_window(ctx, frame);
+        self.branch_dialogs(ctx, frame);
         self.show_workspace_window(ctx, frame);
         self.open_in_dialog(ctx, frame);
         self.files_dialogs(ctx, frame);
@@ -7997,6 +8005,8 @@ mod tests {
             demo_explorer_w: None,
             demo_window: None,
             lang: None,
+            branches: Default::default(),
+            new_branch: None,
             commit: Default::default(),
             git: Default::default(),
             main_menu: Default::default(),

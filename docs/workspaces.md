@@ -33,16 +33,23 @@ where they are, and the same folder can be in several workspaces.
 ### Git
 
 When a folder of the workspace is in a Git repository, the title bar has its branch, with the
-commits to push (↑) and to pull (↓), as of the last fetch. A click lists the changed files, and a
-click on one shows what changed in it. With several repositories, it is the one of the file in the tab
-in use.
+commits to push (↑) and to pull (↓), as of the last fetch. With several repositories, it is the one
+of the file in the tab in use. Its menu has:
+
+- the branches: the last ones used, those here and those of the servers, by folder. A click changes
+  to one, and typing looks for it. The changes not committed come along; if Git cannot take them,
+  it says so and the branch stays.
+- **Update Project** brings what others pushed, if nothing was committed here meanwhile. When both
+  sides have commits they have to be joined with another tool.
+- **New Branch…** makes one from where you are and changes to it.
+- the button next to the search only asks the servers for their branches (`git fetch`).
 
 In **Files**, the names have the colors of JetBrains' IDEs: blue for modified, green for added,
 orange for those not in Git, red for a merge conflict. A closed folder is blue if something in it
 changed.
 
 DataCraft asks the `git` installed on the computer, every few seconds while its window is in use.
-Nothing is fetched. Without `git`, none of this is shown.
+Nothing is fetched unless you ask. Without `git`, none of this is shown.
 
 ### Commit
 

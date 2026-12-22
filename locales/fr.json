@@ -2170,7 +2170,6 @@
     "Not in Git": "Pas dans Git",
     "Git branch": "Branche Git",
     "Git: a commit, not a branch": "Git : un commit, pas une branche",
-    "Changed files": "Fichiers modifiés",
     "Commits to push: {count}": "Commits à pousser : {count}",
     "Commits to pull: {count}": "Commits à tirer : {count}",
     "Commit…": "Commit…",
@@ -2190,6 +2189,19 @@
     "Push": "Push",
     "Pushed": "Poussé",
     "Could not push: {error}": "Push impossible : {error}",
-    "The repository has no remote": "Le dépôt n’a pas de dépôt distant"
+    "The repository has no remote": "Le dépôt n’a pas de dépôt distant",
+    "Search branches": "Rechercher des branches",
+    "Ask the server for news": "Récupérer les nouveautés du serveur (fetch)",
+    "Update Project": "Mettre à jour le projet",
+    "New Branch…": "Nouvelle branche…",
+    "New Branch": "Nouvelle branche",
+    "From {branch}": "À partir de {branch}",
+    "Recent": "Récentes",
+    "Local branches": "Branches locales",
+    "Remote branches": "Branches distantes",
+    "Now on {branch}": "Maintenant sur {branch}",
+    "The branches are up to date with the server": "Les branches sont à jour avec le serveur",
+    "The project is up to date": "Le projet est à jour",
+    "Git could not do it": "Git n’a pas pu le faire"
   }
 }
