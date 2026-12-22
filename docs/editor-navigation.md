@@ -30,7 +30,7 @@ Open **Navigate** in the application menu, SQL toolbar, or editor context menu f
 | Jump to a numbered bookmark | Physical Ctrl+Shift+0…9 |
 | Next/previous highlighted issue | F2 / Shift+F2 |
 | Select a referenced object in Database Explorer | Command+Alt+B on macOS; Alt+Shift+B elsewhere |
-| Open a reference's DDL or local declaration | Command+B or Command-click |
+| Open a reference's DDL or local declaration | Command+B, Command-click or middle click |
 
 The switcher scrolls only when the selected row changes, so an idle switcher stops repainting. Esc or its close button cancels and returns focus to the current editor. Losing application focus also cancels, including when the operating system misses Control release. A quick Ctrl+Tab press and release switches immediately even when both arrive in one frame.
 

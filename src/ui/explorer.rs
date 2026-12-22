@@ -18,8 +18,30 @@ use crate::db::table_structure::Group;
 pub use conn_groups::ConnectionLayout;
 use conn_groups::Entry;
 
+/// Settings → Database Explorer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ExplorerSettings {
+    pub row_height: crate::ui::grid_settings::RowHeight,
+    /// A single click opens a table, not only selects it.
+    pub single_click: bool,
+    /// The number of objects next to databases, schemas and folders.
+    pub counts: bool,
+}
+
+impl Default for ExplorerSettings {
+    fn default() -> Self {
+        Self {
+            row_height: Default::default(),
+            single_click: false,
+            counts: true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ExplorerState {
+    pub settings: ExplorerSettings,
     pub backups: Vec<crate::db::backup::BackupRecord>,
     /// Finished restores, for the restore dialog's history.
     pub restores: Vec<crate::db::restore::RestoreRecord>,
@@ -35,6 +57,15 @@ pub struct ExplorerState {
     pub selected_table: Option<TableRef>,
     /// true if the last click was inside the panel ("focused" selection in blue).
     pub focused: bool,
+    /// Quick search: what was typed over the tree. Its rows are not filtered, only found.
+    search: Option<String>,
+    /// The search matches no row.
+    search_missed: bool,
+    /// The rows of this frame (key, whether the search matches), kept while a key moves the
+    /// selection.
+    rows: Option<Vec<(String, bool)>>,
+    /// The row the keyboard selected, to be scrolled into view.
+    follow: Option<String>,
     table_objects: std::collections::HashMap<(TableRef, Group), table_structure::MetadataNode>,
     next_metadata_request: u64,
     /// Width of the tree rows in this frame (the visible one or that of the longest row).
@@ -189,7 +220,6 @@ pub enum ExplorerAction {
     Hide,
 }
 
-const ROW_H: f32 = 24.0;
 const INDENT: f32 = 18.0;
 
 struct RowOut {
@@ -213,8 +243,10 @@ struct RowSpec<'a> {
 }
 
 fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut {
+    let row_h = (state.settings.row_height).points(crate::ui::theme::ui_px(13.0));
     let spec = RowSpec {
         depth: spec.depth + state.depth_offset,
+        badge: spec.badge.filter(|_| state.settings.counts),
         ..spec
     };
     let p = pal(ui);
@@ -253,7 +285,33 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
     needed += 14.0;
     state.widest_row = state.widest_row.max(needed);
     let width = state.row_width.max(needed);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, row_h), Sense::click());
+    let found = state
+        .search
+        .as_deref()
+        .and_then(|query| find_ignoring_case(spec.label, query));
+    if let Some(rows) = state.rows.as_mut() {
+        rows.push((spec.key.to_owned(), found.is_some()));
+    }
+    if state.follow.as_deref() == Some(spec.key) {
+        let visible = Rect::from_x_y_ranges(ui.clip_rect().x_range(), rect.y_range());
+        ui.scroll_to_rect(visible, None);
+        state.follow = None;
+    }
+    let none = egui::Modifiers::NONE;
+    let key_toggled = spec.expandable
+        && (row_shortcut(ui, state, spec.key, none, egui::Key::Enter)
+            || row_shortcut(
+                ui,
+                state,
+                spec.key,
+                none,
+                if spec.expanded {
+                    egui::Key::ArrowLeft
+                } else {
+                    egui::Key::ArrowRight
+                },
+            ));
     if state.reveal.as_deref() == Some(spec.key) {
         ui.scroll_to_rect(rect, Some(egui::Align::Center));
         state.reveal = None;
@@ -267,7 +325,7 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
         )
     });
     if !ui.is_rect_visible(rect) {
-        let mut toggled = false;
+        let mut toggled = key_toggled;
         if resp.double_clicked() && spec.expandable {
             toggled = true;
         }
@@ -291,7 +349,7 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
     let x0 = rect.left() + 12.0 + spec.depth as f32 * INDENT;
     let cy = rect.center().y;
     let chevron_rect = Rect::from_min_size(pos2(x0, cy - 8.0), Vec2::splat(16.0));
-    let mut toggled = false;
+    let mut toggled = key_toggled;
     if spec.expandable {
         let ico = if spec.expanded {
             Ico::ChevronDown
@@ -323,6 +381,18 @@ fn tree_row(ui: &mut Ui, state: &mut ExplorerState, spec: RowSpec<'_>) -> RowOut
     let painter = ui.painter_at(rect);
     let label_pos = pos2(icon_rect.right() + 6.0, cy - label_galley.size().y / 2.0);
     let label_right = label_pos.x + label_galley.size().x;
+    if let Some((start, end)) = found {
+        let width = |chars: usize| {
+            let part: String = spec.label.chars().take(chars).collect();
+            let font = FontId::proportional(crate::ui::theme::ui_px(13.0));
+            painter.layout_no_wrap(part, font, text_color).size().x
+        };
+        let mark = Rect::from_x_y_ranges(
+            label_pos.x + width(start)..=label_pos.x + width(end),
+            cy - 9.0..=cy + 9.0,
+        );
+        painter.rect_filled(mark, 3.0, p.search_match);
+    }
     painter.galley(label_pos, label_galley, text_color);
     let mut x = label_right + 6.0;
     if let Some(b) = spec.badge {
@@ -377,6 +447,173 @@ fn selected_db(state: &ExplorerState, conns: &[ConnState]) -> Option<String> {
         .map(|d| d.name.clone())
 }
 
+/// The first place where `query` is in `text`, in characters.
+fn find_ignoring_case(text: &str, query: &str) -> Option<(usize, usize)> {
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let text: Vec<char> = text.chars().map(lower).collect();
+    let query: Vec<char> = query.chars().map(lower).collect();
+    if query.is_empty() {
+        return None;
+    }
+    text.windows(query.len())
+        .position(|w| w == query)
+        .map(|start| (start, start + query.len()))
+}
+
+/// The tree has the keyboard: the last click was in the explorer, and no text field, menu or
+/// dialog takes the keys.
+fn has_keyboard(ui: &Ui, state: &ExplorerState) -> bool {
+    state.focused
+        && ui.is_enabled()
+        && !ui.ctx().text_edit_focused()
+        && !egui::Popup::is_any_open(ui.ctx())
+        && ui.memory(|m| m.top_modal_layer().is_none())
+}
+
+/// Where the keyboard moves the selection.
+#[derive(Clone, Copy)]
+enum Step {
+    /// The search changed: stay on a row that still matches, else go to the next one.
+    Search,
+    Next,
+    Previous,
+}
+
+/// Typing over the tree searches it, as in DataGrip: arrows go through the matches, Esc ends.
+/// Without a search the arrows go through the rows. Taken before the grid sees the keys.
+fn tree_keys(ui: &Ui, state: &mut ExplorerState) -> Option<Step> {
+    if !has_keyboard(ui, state) || ui.input(|i| i.pointer.any_pressed()) {
+        state.search = None;
+        return None;
+    }
+    ui.input_mut(|i| {
+        let none = egui::Modifiers::NONE;
+        if i.consume_key(egui::Modifiers::COMMAND, egui::Key::F) {
+            state.search.get_or_insert_default();
+        }
+        if state.search.is_some() && i.consume_key(none, egui::Key::Escape) {
+            state.search = None;
+        }
+        let mut step = None;
+        i.events.retain(|event| {
+            let egui::Event::Text(text) = event else {
+                return true;
+            };
+            // A space alone doesn't start a search.
+            if state.search.is_some() || !text.trim().is_empty() {
+                state.search.get_or_insert_default().push_str(text);
+                step = Some(Step::Search);
+            }
+            false
+        });
+        if let Some(search) = state.search.as_mut()
+            && i.consume_key(none, egui::Key::Backspace)
+        {
+            search.pop();
+            step = Some(Step::Search);
+            if search.is_empty() {
+                state.search = None;
+                step = None;
+            }
+        }
+        if i.consume_key(none, egui::Key::ArrowDown) {
+            step = Some(Step::Next);
+        }
+        if i.consume_key(none, egui::Key::ArrowUp) {
+            step = Some(Step::Previous);
+        }
+        step
+    })
+}
+
+impl ExplorerState {
+    /// Selects the row a key leads to, once the rows of the frame are known.
+    fn step(&mut self, ctx: &egui::Context, step: Step) {
+        let rows = self.rows.take().unwrap_or_default();
+        let searching = self.search.as_ref().is_some_and(|s| !s.is_empty());
+        let current = rows
+            .iter()
+            .position(|(key, _)| self.selected.as_deref() == Some(key));
+        let count = rows.len();
+        let fits = |i: &usize| !searching || rows[*i].1;
+        let target = match (step, current) {
+            (Step::Search, at) => {
+                let from = at.unwrap_or(0);
+                (0..count).map(|n| (from + n) % count).find(fits)
+            }
+            // Matches go round; plain rows end at the edges.
+            (Step::Next, at) if searching => {
+                let from = at.map_or(0, |i| i + 1);
+                (0..count).map(|n| (from + n) % count).find(fits)
+            }
+            (Step::Previous, at) if searching => {
+                let from = at.unwrap_or(0) + count;
+                (1..=count).map(|n| (from - n) % count).find(fits)
+            }
+            (Step::Next, at) => at.map_or(Some(0), |i| Some(i + 1)),
+            (Step::Previous, at) => at.map_or(Some(0), |i| i.checked_sub(1)),
+        };
+        self.search_missed = searching && target.is_none();
+        if let Some((key, _)) = target.and_then(|i| rows.into_iter().nth(i)) {
+            self.selected_table = None;
+            self.follow = Some(key.clone());
+            self.selected = Some(key);
+            ctx.request_repaint();
+        }
+    }
+
+    /// The typed search, over the title of the panel so that no row is hidden.
+    fn search_box(&self, ui: &Ui, panel: Rect) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let p = pal(ui);
+        let painter = ui.painter();
+        let color = if self.search_missed { p.error } else { p.text };
+        let (shown, shown_color) = if search.is_empty() {
+            (tr("Search").to_owned(), p.muted)
+        } else {
+            (search.clone(), color)
+        };
+        let font = FontId::proportional(crate::ui::theme::ui_px(13.0));
+        let galley = painter.layout_no_wrap(shown, font, shown_color);
+        let size = vec2((galley.size().x + 40.0).max(140.0), 28.0);
+        let rect = Rect::from_min_size(panel.left_top() + vec2(8.0, 5.0), size);
+        painter.rect(
+            rect,
+            6.0,
+            p.popup_bg,
+            egui::Stroke::new(
+                1.0,
+                if self.search_missed {
+                    p.error
+                } else {
+                    p.accent
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let icon =
+            Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(16.0));
+        icons::paint(painter, icon, Ico::Search, p.icon, &p, true);
+        let at = pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0);
+        painter.galley(at, galley, shown_color);
+    }
+}
+
+/// Whether a shortcut of the selected row was pressed while the tree has the keyboard.
+fn row_shortcut(
+    ui: &Ui,
+    state: &ExplorerState,
+    key: &str,
+    modifiers: egui::Modifiers,
+    shortcut: egui::Key,
+) -> bool {
+    state.selected.as_deref() == Some(key)
+        && has_keyboard(ui, state)
+        && ui.input_mut(|i| i.consume_key(modifiers, shortcut))
+}
+
 /// F5 (#88): the schema of the selected row's database, or else the selected data source (or
 /// every connected one when nothing is selected) like the toolbar's Refresh.
 fn refresh_selection(
@@ -421,7 +658,7 @@ fn header(
                 ui.add(
                     egui::Label::new(
                         RichText::new(tr("Database Explorer"))
-                            .font(theme::bold(13.5))
+                            .font(theme::title(13.0))
                             .color(p.text),
                     )
                     .truncate(),
@@ -561,7 +798,7 @@ fn header(
                 }
             }
         }
-        if theme::icon_button(ui, Ico::Stop, active, tr("Disconnect")).clicked()
+        if theme::icon_button(ui, Ico::Disconnect, active, tr("Disconnect")).clicked()
             && let Some(id) = sel_conn
         {
             actions.push(ExplorerAction::Disconnect(id));
@@ -578,7 +815,7 @@ fn header(
         {
             actions.push(ExplorerAction::NewConsole(id, selected_db(state, conns)));
         }
-        if theme::icon_button(ui, Ico::Table, table.is_some(), tr("Edit Table Data")).clicked()
+        if theme::icon_button(ui, Ico::EditData, table.is_some(), tr("Edit Table Data")).clicked()
             && let Some(t) = table.clone()
         {
             actions.push(ExplorerAction::OpenTable(t));
@@ -595,7 +832,7 @@ fn header(
             actions.push(ExplorerAction::GenerateDdl(t));
         }
         theme::toolbar_separator(ui);
-        let eye = theme::icon_button(ui, Ico::Eye, true, tr("Filter Tables"));
+        let eye = theme::icon_button(ui, Ico::Filter, true, tr("Filter Tables"));
         if state.show_filter {
             ui.painter().rect_stroke(
                 eye.rect,
@@ -645,6 +882,9 @@ pub fn show(ui: &mut Ui, state: &mut ExplorerState, conns: &[ConnState]) -> Vec<
         refresh_selection(state, conns, &mut actions);
     }
 
+    let step = tree_keys(ui, state);
+    state.rows = step.map(|_| Vec::new());
+
     let filter = state.filter.trim().to_lowercase();
 
     // The tree fills everything below the header, with vertical and horizontal scroll.
@@ -684,6 +924,10 @@ pub fn show(ui: &mut Ui, state: &mut ExplorerState, conns: &[ConnState]) -> Vec<
                 state.layout.assign(drag.0, None);
             }
         });
+    if let Some(step) = step {
+        state.step(ui.ctx(), step);
+    }
+    state.search_box(ui, panel_rect);
     state.group_dialog_ui(ui.ctx());
     if (state.row_width - viewport_w.max(state.widest_row)).abs() > 0.5 {
         ui.ctx().request_repaint();
@@ -1791,7 +2035,8 @@ fn schema_rows(
             icon: Ico::Schema,
             label: &s.name,
             badge: None,
-            detail: (!s.tables.is_empty()).then_some((n.as_str(), pal(ui).muted)),
+            detail: (state.settings.counts && !s.tables.is_empty())
+                .then_some((n.as_str(), pal(ui).muted)),
             status: None,
             label_color: None,
         },
@@ -1890,10 +2135,13 @@ fn backup_rows(
             depth,
             expandable: true,
             expanded: open,
-            icon: Ico::History,
+            icon: Ico::Backup,
             label: tr("Backups"),
             badge: None,
-            detail: Some((&count, pal(ui).muted)),
+            detail: state
+                .settings
+                .counts
+                .then_some((count.as_str(), pal(ui).muted)),
             status: None,
             label_color: None,
         },
@@ -1935,7 +2183,7 @@ fn backup_rows(
                     depth: depth + 1,
                     expandable: false,
                     expanded: false,
-                    icon: Ico::History,
+                    icon: Ico::Backup,
                     label: &label,
                     badge: None,
                     detail: None,
@@ -2030,7 +2278,7 @@ fn object_groups(
                 icon: Ico::Folder,
                 label,
                 badge: None,
-                detail: Some((&n, p.muted)),
+                detail: state.settings.counts.then_some((n.as_str(), p.muted)),
                 status: None,
                 label_color: None,
             },
@@ -2164,7 +2412,7 @@ fn routine_group(
             icon: Ico::Folder,
             label,
             badge: None,
-            detail: Some((&n, p.muted)),
+            detail: state.settings.counts.then_some((n.as_str(), p.muted)),
             status: None,
             label_color: None,
         },
@@ -2279,6 +2527,11 @@ fn routine_row(
     if resp.double_clicked() {
         actions.push(ExplorerAction::EditRoutine(rref.clone()));
     }
+    if resp.middle_clicked()
+        || row_shortcut(ui, state, &key, egui::Modifiers::COMMAND, egui::Key::B)
+    {
+        actions.push(ExplorerAction::RoutineDdl(rref.clone()));
+    }
     resp.context_menu(|ui| {
         crate::ui::theme::menu(ui);
         if ui.button(tr("Execute…")).clicked() {
@@ -2334,6 +2587,17 @@ fn table_rows(
     };
     let has_structure =
         t.kind == ObjectKind::Table && Group::ALL.iter().any(|g| g.supported(table_context.driver));
+    if state.follow.as_deref() == Some(tkey.as_str()) {
+        state.selected_table = Some(tref.clone());
+    }
+    // Enter opens the data, it doesn't unfold the columns as in other rows.
+    let none = egui::Modifiers::NONE;
+    if row_shortcut(ui, state, &tkey, none, egui::Key::Enter)
+        || row_shortcut(ui, state, &tkey, none, egui::Key::F4)
+    {
+        state.search = None;
+        actions.push(ExplorerAction::OpenTable(tref.clone()));
+    }
     let row = tree_row(
         ui,
         state,
@@ -2354,10 +2618,29 @@ fn table_rows(
         state.selected_table = Some(tref.clone());
         actions.push(ExplorerAction::InspectObject(tref.clone(), t.kind));
     }
-    if row.resp.double_clicked() {
+    let opened = if state.settings.single_click {
+        // The second click of a double click would load it again.
+        row.resp.clicked() && !row.resp.double_clicked() && !row.toggled
+    } else {
+        row.resp.double_clicked()
+    };
+    if opened {
         actions.push(ExplorerAction::OpenTable(tref.clone()));
     } else if row.toggled {
         toggle(state, &tkey, open);
+    }
+    if t.kind == ObjectKind::Table
+        && table_context.can_change()
+        && row_shortcut(ui, state, &tkey, egui::Modifiers::NONE, egui::Key::F2)
+    {
+        actions.push(ExplorerAction::RenameTable(tref.clone()));
+    }
+    if crate::ui::table_menu::has_ddl(table_context.driver)
+        && (row.resp.middle_clicked()
+            || row_shortcut(ui, state, &tkey, egui::Modifiers::COMMAND, egui::Key::B))
+    {
+        state.selected_table = Some(tref.clone());
+        actions.push(ExplorerAction::GenerateDdl(tref.clone()));
     }
     row.resp.context_menu(|ui| {
         crate::ui::theme::menu(ui);
@@ -2718,6 +3001,125 @@ mod tests {
     }
 
     #[test]
+    fn typing_searches_the_tree_and_keys_act_on_the_selected_row() {
+        let mut connection = ConnState::new(ConnectionConfig::new(1, Driver::MariaDb));
+        connection.status = ConnStatus::Connected;
+        let table = |name: &str| TableInfo {
+            name: name.into(),
+            kind: ObjectKind::Table,
+            columns: Vec::new(),
+        };
+        connection.databases.push(DatabaseInfo {
+            name: "shop".into(),
+            current: true,
+            schemas: Some(vec![SchemaInfo {
+                name: "shop".into(),
+                tables: ["clients", "order_items", "orders", "payments"]
+                    .map(table)
+                    .into(),
+            }]),
+        });
+        let mut explorer = ExplorerState::default();
+        for key in ["c:1", "d:1:shop", "g:1:shop:shop:t"] {
+            explorer.expanded.insert(key.into());
+        }
+        let mut first = true;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 600.0))
+            .build_ui_state(
+                move |ui, state: &mut (ExplorerState, Vec<String>)| {
+                    if std::mem::take(&mut first) {
+                        theme::install_fonts(ui.ctx());
+                        theme::apply(ui.ctx(), true);
+                        return;
+                    }
+                    for action in show(ui, &mut state.0, std::slice::from_ref(&connection)) {
+                        state.1.push(match action {
+                            ExplorerAction::OpenTable(t) => format!("open {}", t.table),
+                            ExplorerAction::GenerateDdl(t) => format!("ddl {}", t.table),
+                            ExplorerAction::RenameTable(t) => format!("rename {}", t.table),
+                            _ => continue,
+                        });
+                    }
+                    // Nothing typed over the tree may reach the grid.
+                    if state.0.focused {
+                        assert!(ui.input(|i| {
+                            !i.events.iter().any(|e| matches!(e, egui::Event::Text(_)))
+                        }));
+                    }
+                },
+                (explorer, Vec::new()),
+            );
+        let selected = |h: &egui_kittest::Harness<'_, (ExplorerState, Vec<String>)>| {
+            h.state().0.selected_table.as_ref().map(|t| t.table.clone())
+        };
+        let press = |h: &mut egui_kittest::Harness<'_, _>, key| {
+            h.key_press(key);
+            h.run_steps(3);
+        };
+        h.run_steps(3);
+        h.get_by_label("clients").click();
+        h.run_steps(3);
+        for text in ["o", "R", "d"] {
+            h.event(egui::Event::Text(text.into()));
+            h.run_steps(3);
+        }
+        assert_eq!(h.state().0.search.as_deref(), Some("oRd"));
+        assert_eq!(selected(&h).as_deref(), Some("order_items"));
+        press(&mut h, egui::Key::ArrowDown);
+        assert_eq!(selected(&h).as_deref(), Some("orders"));
+        press(&mut h, egui::Key::ArrowDown);
+        assert_eq!(selected(&h).as_deref(), Some("order_items"), "goes round");
+        press(&mut h, egui::Key::ArrowUp);
+        assert_eq!(selected(&h).as_deref(), Some("orders"));
+        // All the rows stay listed.
+        assert!(h.query_by_label("payments").is_some());
+        h.event(egui::Event::Text("x".into()));
+        h.run_steps(3);
+        assert!(h.state().0.search_missed);
+        assert_eq!(selected(&h).as_deref(), Some("orders"));
+        press(&mut h, egui::Key::Backspace);
+        assert!(!h.state().0.search_missed);
+        press(&mut h, egui::Key::Escape);
+        assert!(h.state().0.search.is_none());
+        press(&mut h, egui::Key::ArrowDown);
+        assert_eq!(selected(&h).as_deref(), Some("payments"));
+        press(&mut h, egui::Key::Enter);
+        press(&mut h, egui::Key::F4);
+        press(&mut h, egui::Key::F2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
+        h.run_steps(3);
+        assert_eq!(
+            h.state().1,
+            [
+                "open payments",
+                "open payments",
+                "rename payments",
+                "ddl payments"
+            ]
+        );
+        // One click opens a table when Settings says so.
+        h.state_mut().1.clear();
+        h.get_by_label("orders").click();
+        h.run_steps(3);
+        assert!(h.state().1.is_empty());
+        h.state_mut().0.settings.single_click = true;
+        h.get_by_label("clients").click();
+        h.run_steps(3);
+        assert_eq!(h.state().1, ["open clients"]);
+        // Ctrl+F belongs to the tree while it has the keyboard, and to others after that.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+        h.run_steps(3);
+        assert_eq!(h.state().0.search.as_deref(), Some(""));
+        h.state_mut().0.focused = false;
+        h.run_steps(2);
+        assert!(h.state().0.search.is_none());
+        h.event(egui::Event::Text("o".into()));
+        h.run_steps(2);
+        assert!(h.state().0.search.is_none());
+    }
+
+    #[test]
     fn database_folders_start_collapsed_and_backup_targets_the_context_database() {
         let mut connection = ConnState::new(ConnectionConfig::new(1, Driver::MariaDb));
         connection.status = ConnStatus::Connected;
@@ -2900,7 +3302,11 @@ mod tests {
             current: true,
             schemas: Some(vec![SchemaInfo {
                 name: "public".into(),
-                tables: Vec::new(),
+                tables: vec![TableInfo {
+                    name: "orders".into(),
+                    kind: ObjectKind::Table,
+                    columns: Vec::new(),
+                }],
             }]),
         });
         let routine = |name: &str, kind| RoutineInfo {
@@ -2942,6 +3348,8 @@ mod tests {
                                 format!("execute {}({})", r.name, r.signature)
                             }
                             ExplorerAction::EditRoutine(r) => format!("edit {}", r.name),
+                            ExplorerAction::RoutineDdl(r) => format!("ddl {}", r.name),
+                            ExplorerAction::GenerateDdl(t) => format!("ddl {}", t.table),
                             ExplorerAction::DropRoutine(r) => {
                                 format!("drop {:?} {}", r.kind, r.name)
                             }
@@ -3004,6 +3412,17 @@ mod tests {
                 "edit add_tax"
             ]
         );
+
+        // A middle click opens the DDL without the menu.
+        h.state_mut().1.clear();
+        h.state_mut().0.expanded.insert("g:1:shop:public:t".into());
+        h.run_steps(2);
+        for name in ["add_tax", "orders"] {
+            h.get_by_label(name)
+                .click_button(egui::PointerButton::Middle);
+            h.run_steps(2);
+        }
+        assert_eq!(h.state().1, ["ddl add_tax", "ddl orders"]);
 
         // Filtering by name finds routines too.
         h.state_mut().0.expanded.clear();

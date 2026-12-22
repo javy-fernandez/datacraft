@@ -5,6 +5,11 @@ use crate::i18n::tr;
 use crate::ui::{icons::Ico, theme};
 use egui::Ui;
 
+/// The text of a toggle: also readable over the selection color.
+fn choice(ui: &Ui, text: &str) -> egui::RichText {
+    egui::RichText::new(text).color(theme::pal(ui).text)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operator {
     Equal,
@@ -97,6 +102,16 @@ impl Condition {
             second: String::new(),
         }
     }
+
+    /// A comparison of `column` with one value.
+    pub fn comparing(column: String, operator: Operator, value: String) -> Self {
+        Self {
+            operator,
+            value,
+            ..Self::new(column)
+        }
+    }
+
     fn sql(&self, driver: Driver, columns: &[ColumnInfo]) -> Result<Option<String>, &'static str> {
         if !self.enabled {
             return Ok(None);
@@ -214,7 +229,7 @@ impl Connector {
         if has_next {
             let response = ui.add_sized(
                 egui::vec2(48.0, 22.0),
-                egui::Button::new(self.keyword()).selected(*self == Self::Or),
+                egui::Button::new(choice(ui, self.keyword())).selected(*self == Self::Or),
             );
             if response
                 .on_hover_text(tr(
@@ -249,6 +264,11 @@ impl From<Node> for FilterRow {
     }
 }
 
+/// A row's button, no taller than its fields.
+fn small_button(ui: &mut egui::Ui, icon: Ico, enabled: bool, tip: &str) -> egui::Response {
+    theme::icon_button_sized(ui, icon, enabled, tip, 20.0)
+}
+
 impl Group {
     fn sql(&self, driver: Driver, columns: &[ColumnInfo]) -> Result<Option<String>, &'static str> {
         let mut clauses = Vec::new();
@@ -271,7 +291,7 @@ impl Group {
 
     fn show(&mut self, ui: &mut Ui, columns: &[ColumnInfo], depth: usize) {
         ui.horizontal(|ui| {
-            if theme::add_button(ui, Ico::Plus, tr("Add condition")).clicked() {
+            if theme::tool_button(ui, Ico::Plus, tr("Add condition"), false).clicked() {
                 self.children.push(
                     Node::Condition(Condition::new(
                         columns.first().map(|c| c.name.clone()).unwrap_or_default(),
@@ -281,7 +301,7 @@ impl Group {
             }
             if ui
                 .add_enabled_ui(depth < 8, |ui| {
-                    theme::add_button(ui, Ico::Folder, tr("Add group"))
+                    theme::tool_button(ui, Ico::Group, tr("Add group"), false)
                 })
                 .inner
                 .clicked()
@@ -302,7 +322,7 @@ impl Group {
                     ui.horizontal(|ui| {
                         ui.strong(")");
                         row.connector.show(ui, index + 1 < len);
-                        if ui.small_button("×").clicked() {
+                        if small_button(ui, Ico::Close, true, tr("Remove")).clicked() {
                             remove = Some(index);
                         }
                     });
@@ -348,7 +368,7 @@ impl Group {
                             ui.add(egui::TextEdit::singleline(&mut c.second).desired_width(140.0));
                         }
                         row.connector.show(ui, index + 1 < len);
-                        if ui.small_button("×").clicked() {
+                        if small_button(ui, Ico::Close, true, tr("Remove")).clicked() {
                             remove = Some(index);
                         }
                     });
@@ -388,28 +408,131 @@ pub struct FilterSort {
     pub where_text: String,
     pub order_text: String,
     pub pending: Option<(String, String)>,
+    pub bar: FilterBar,
     error: Option<String>,
 }
 
+/// The WHERE / ORDER BY row above the grid: a draft of the filter the table is showing.
+#[derive(Clone, Default)]
+pub struct FilterBar {
+    pub where_text: String,
+    pub order_text: String,
+    /// The table's filter when the draft was last taken from it.
+    applied: (String, String),
+    pub error: Option<String>,
+}
+
+/// `text` can't end the query it is put into or start another statement.
+fn check_expression(
+    driver: Driver,
+    where_text: &str,
+    order_text: &str,
+) -> Result<(), &'static str> {
+    for (keyword, text) in [("WHERE", where_text), ("ORDER BY", order_text)] {
+        if !text.trim().is_empty()
+            && crate::sql::split_statements(
+                &format!("SELECT * FROM dc_filter {keyword} {text}"),
+                driver,
+            )
+            .len()
+                != 1
+        {
+            return Err(tr("Filter text must be a single SQL expression"));
+        }
+    }
+    Ok(())
+}
+
 impl FilterSort {
+    /// Shows the table's filter in the bar when something else changed it (the builder, a
+    /// foreign-key jump), keeping what is being typed otherwise.
+    pub fn sync_bar(&mut self, where_clause: &str, order_by: &str) {
+        if self.bar.applied.0 != where_clause || self.bar.applied.1 != order_by {
+            self.bar.applied = (where_clause.into(), order_by.into());
+            self.revert_bar();
+        }
+    }
+
+    pub fn revert_bar(&mut self) {
+        (self.bar.where_text, self.bar.order_text) = self.bar.applied.clone();
+        self.bar.error = None;
+    }
+
+    /// Leaves the bar's text pending, to be applied. The Filter & Sort panel follows it: it
+    /// stays on Builder while its conditions still say the same, else it shows the text.
+    pub fn apply_bar(&mut self, driver: Driver, columns: &[ColumnInfo]) -> bool {
+        let sql = (self.bar.where_text.clone(), self.bar.order_text.clone());
+        if let Err(error) = check_expression(driver, &sql.0, &sql.1) {
+            self.bar.error = Some(error.into());
+            return false;
+        }
+        self.bar.error = None;
+        if self.text_mode || self.builder_sql(driver, columns).as_ref() != Ok(&sql) {
+            self.text_mode = true;
+            (self.where_text, self.order_text) = sql.clone();
+        }
+        self.pending = Some(sql);
+        true
+    }
+
+    /// Narrows the bar's filter with one more condition and leaves it pending. The builder gets
+    /// it as a row of its own while it still says the same as the bar.
+    pub fn add_condition(
+        &mut self,
+        driver: Driver,
+        columns: &[ColumnInfo],
+        condition: Condition,
+    ) -> bool {
+        let predicate = match condition.sql(driver, columns) {
+            Ok(sql) => sql.unwrap_or_default(),
+            Err(error) => {
+                self.bar.error = Some(error.into());
+                return false;
+            }
+        };
+        let current = self.bar.where_text.trim().to_owned();
+        let builder = !self.text_mode
+            && self
+                .builder_sql(driver, columns)
+                .is_ok_and(|(filter, _)| filter == current);
+        if builder {
+            // AND binds tighter than OR: the conditions so far go into a group.
+            if self
+                .filter
+                .children
+                .iter()
+                .any(|row| row.connector == Connector::Or)
+            {
+                let group = std::mem::take(&mut self.filter);
+                self.filter.children.push(Node::Group(group).into());
+            }
+            self.filter.children.push(Node::Condition(condition).into());
+            if let Ok((filter, _)) = self.builder_sql(driver, columns) {
+                self.bar.where_text = filter;
+            }
+        } else if current.is_empty() {
+            self.bar.where_text = predicate;
+        } else {
+            // The new condition goes first: a comment at the end of the text can't swallow it.
+            let or = current
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| word.eq_ignore_ascii_case("or"));
+            self.bar.where_text = if or || current.contains("||") {
+                format!("{predicate} AND ({current})")
+            } else {
+                format!("{predicate} AND {current}")
+            };
+        }
+        self.apply_bar(driver, columns)
+    }
+
     pub fn sql(
         &self,
         driver: Driver,
         columns: &[ColumnInfo],
     ) -> Result<(String, String), &'static str> {
         if self.text_mode {
-            for (keyword, text) in [("WHERE", &self.where_text), ("ORDER BY", &self.order_text)] {
-                if !text.trim().is_empty()
-                    && crate::sql::split_statements(
-                        &format!("SELECT * FROM dc_filter {keyword} {text}"),
-                        driver,
-                    )
-                    .len()
-                        != 1
-                {
-                    return Err(tr("Filter text must be a single SQL expression"));
-                }
-            }
+            check_expression(driver, &self.where_text, &self.order_text)?;
             return Ok((self.where_text.clone(), self.order_text.clone()));
         }
         self.builder_sql(driver, columns)
@@ -452,7 +575,7 @@ impl FilterSort {
                         ui.horizontal(|ui| {
                             ui.strong(tr("Filter"));
                             if ui
-                                .selectable_label(!self.text_mode, tr("Builder"))
+                                .selectable_label(!self.text_mode, choice(ui, tr("Builder")))
                                 .clicked()
                             {
                                 if self.text_mode
@@ -467,7 +590,10 @@ impl FilterSort {
                                     self.text_mode = false;
                                 }
                             }
-                            if ui.selectable_label(self.text_mode, tr("Text")).clicked() {
+                            if ui
+                                .selectable_label(self.text_mode, choice(ui, tr("Text")))
+                                .clicked()
+                            {
                                 if !self.text_mode
                                     && let Ok((w, o)) = self.sql(driver, columns)
                                 {
@@ -495,7 +621,8 @@ impl FilterSort {
                         ui.horizontal(|ui| {
                             ui.strong(tr("Sort By"));
                             if !self.text_mode
-                                && theme::add_button(ui, Ico::Plus, tr("Add sort column")).clicked()
+                                && theme::tool_button(ui, Ico::Plus, tr("Add sort column"), false)
+                                    .clicked()
                             {
                                 self.sort.push(SortRule {
                                     enabled: true,
@@ -541,19 +668,24 @@ impl FilterSort {
                                                     tr("Descending"),
                                                 );
                                             });
-                                        if ui
-                                            .add_enabled(index > 0, egui::Button::new("↑"))
+                                        if small_button(ui, Ico::MoveUp, index > 0, tr("Move up"))
                                             .clicked()
                                         {
                                             swap = Some((index, index - 1));
                                         }
-                                        if ui
-                                            .add_enabled(index + 1 < len, egui::Button::new("↓"))
-                                            .clicked()
+                                        if small_button(
+                                            ui,
+                                            Ico::MoveDown,
+                                            index + 1 < len,
+                                            tr("Move down"),
+                                        )
+                                        .clicked()
                                         {
                                             swap = Some((index, index + 1));
                                         }
-                                        if ui.small_button("×").clicked() {
+                                        if small_button(ui, Ico::Close, true, tr("Remove"))
+                                            .clicked()
+                                        {
                                             remove = Some(index);
                                         }
                                     });
@@ -566,7 +698,7 @@ impl FilterSort {
                             }
                         }
                         ui.horizontal(|ui| {
-                            if theme::tool_button(ui, Ico::Submit, tr("Apply"), false).clicked() {
+                            if theme::tool_button(ui, Ico::Apply, tr("Apply"), false).clicked() {
                                 match self.sql(driver, columns) {
                                     Ok(sql) => {
                                         self.pending = Some(sql);
@@ -576,7 +708,9 @@ impl FilterSort {
                                     Err(error) => self.error = Some(error.into()),
                                 }
                             }
-                            if theme::tool_button(ui, Ico::Revert, tr("Clear"), false).clicked() {
+                            if theme::tool_button(ui, Ico::ClearFilter, tr("Clear"), false)
+                                .clicked()
+                            {
                                 self.filter = Group::default();
                                 self.sort.clear();
                                 self.where_text.clear();
@@ -669,6 +803,102 @@ mod tests {
             ..Default::default()
         };
         assert!(raw.sql(Driver::Sqlite, &columns).is_err());
+    }
+
+    #[test]
+    fn the_bar_follows_the_table_and_keeps_a_draft() {
+        let columns = [ColumnInfo {
+            name: "id".into(),
+            data_type: "int".into(),
+            nullable: false,
+            primary_key: true,
+        }];
+        let mut f = FilterSort::default();
+        f.sync_bar("id > 1", "id DESC");
+        assert_eq!(f.bar.where_text, "id > 1");
+        // Typing survives the next frames; Esc restores what is applied.
+        f.bar.where_text = "id > 2".into();
+        f.sync_bar("id > 1", "id DESC");
+        assert_eq!(f.bar.where_text, "id > 2");
+        f.revert_bar();
+        assert_eq!(f.bar.where_text, "id > 1");
+        // Another statement is refused, semicolons inside a string are not.
+        f.bar.where_text = "1=1; DROP TABLE t".into();
+        assert!(!f.apply_bar(Driver::MariaDb, &columns));
+        assert!(f.bar.error.is_some() && f.pending.is_none());
+        f.bar.where_text = "note = 'a;b'".into();
+        assert!(f.apply_bar(Driver::MariaDb, &columns));
+        assert!(f.bar.error.is_none() && f.text_mode);
+        assert_eq!(f.where_text, "note = 'a;b'");
+        assert_eq!(f.pending, Some(("note = 'a;b'".into(), "id DESC".into())));
+    }
+
+    #[test]
+    fn a_cell_condition_narrows_the_filter() {
+        let columns = ["id", "status"].map(|name| ColumnInfo {
+            name: name.into(),
+            data_type: "text".into(),
+            nullable: true,
+            primary_key: false,
+        });
+        let driver = Driver::MariaDb;
+        let paid = || Condition::comparing("status".into(), Operator::Equal, "pa'id".into());
+        // Rows of the builder, which keeps showing them.
+        let mut f = FilterSort::default();
+        assert!(f.add_condition(driver, &columns, paid()));
+        assert_eq!(f.bar.where_text, "(`status` = 'pa''id')");
+        let null = Condition::comparing("id".into(), Operator::Null, String::new());
+        assert!(f.add_condition(driver, &columns, null.clone()));
+        assert_eq!(f.bar.where_text, "(`status` = 'pa''id' AND `id` IS NULL)");
+        assert!(!f.text_mode && f.filter.children.len() == 2);
+        assert_eq!(f.pending.as_ref().unwrap().0, f.bar.where_text);
+        // An OR stays together.
+        f.filter.children[0].connector = Connector::Or;
+        let (filter, _) = f.builder_sql(driver, &columns).unwrap();
+        f.sync_bar(&filter, "");
+        assert!(f.add_condition(driver, &columns, paid()));
+        assert_eq!(
+            f.bar.where_text,
+            "((`status` = 'pa''id' OR `id` IS NULL) AND `status` = 'pa''id')"
+        );
+        // Text written by hand is kept, also when it isn't applied yet.
+        for (text, expected) in [
+            ("id > 1", "`id` IS NULL AND id > 1"),
+            ("id > 1 or id < 0", "`id` IS NULL AND (id > 1 or id < 0)"),
+            ("order_id = 1", "`id` IS NULL AND order_id = 1"),
+        ] {
+            f.bar.where_text = text.into();
+            assert!(f.add_condition(driver, &columns, null.clone()));
+            assert_eq!(f.bar.where_text, expected);
+            assert!(f.text_mode);
+        }
+        // A column the table doesn't have changes nothing.
+        let other = Condition::comparing("x".into(), Operator::Null, String::new());
+        f.pending = None;
+        assert!(!f.add_condition(driver, &columns, other));
+        assert!(f.bar.error.is_some() && f.pending.is_none());
+    }
+
+    #[test]
+    fn an_unchanged_bar_keeps_the_builder() {
+        let columns = [ColumnInfo {
+            name: "id".into(),
+            data_type: "int".into(),
+            nullable: false,
+            primary_key: true,
+        }];
+        let mut f = FilterSort {
+            sort: vec![SortRule {
+                enabled: true,
+                column: "id".into(),
+                descending: true,
+            }],
+            ..Default::default()
+        };
+        let (w, o) = f.sql(Driver::MariaDb, &columns).unwrap();
+        f.sync_bar(&w, &o);
+        assert!(f.apply_bar(Driver::MariaDb, &columns));
+        assert!(!f.text_mode);
     }
 
     #[test]
@@ -879,7 +1109,7 @@ mod tests {
         assert!(h.query_by_label("All (AND)").is_none());
         assert!(h.query_by_label("Any (OR)").is_none());
         let connector = h.get_all_by_label("AND").nth(2).unwrap();
-        let remove = h.get_all_by_label("×").nth(2).unwrap();
+        let remove = h.get_all_by_label("Remove").nth(2).unwrap();
         assert!(connector.rect().right() <= remove.rect().left());
         assert!((connector.rect().center().y - remove.rect().center().y).abs() < 2.0);
         connector.click();
